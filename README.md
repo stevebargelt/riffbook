@@ -23,9 +23,23 @@ The Session window is layout A: the Interview pane at a fixed width, the Work pa
 
 Jobs run on your own `claude` login (any `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_PROFILE` is removed from their environment) and load stevieb-kit, mattpocock-skills and pstack from `~/.claude/plugins/installed_plugins.json`. With no login, the Interview pane asks you to run `claude auth login` in a terminal; Riffbook never signs you in itself. If the Interviewer's plugin (mattpocock-skills) is not installed, or a turn ends on any other error, the Interview pane says why the Interviewer stopped, and your next turn starts a fresh one.
 
+### Package it as a Mac app
+
+On an Apple silicon Mac:
+
+```sh
+pnpm package    # builds, then writes release/mac-arm64/Riffbook.app (signed ad hoc)
+```
+
+Open `release/mac-arm64/Riffbook.app` from the Finder by double-clicking it. It is signed ad hoc and not notarized. A copy you built yourself opens without a warning. A copy you downloaded may be blocked: then choose System Settings → Privacy & Security → **Open Anyway**. The Agent SDK and its darwin-arm64 `claude` binary are unpacked beside `app.asar`, in `app.asar.unpacked`, and Jobs run that binary from there. An app opened from the Finder gets a bare `PATH`, so each Job gets the one your interactive login shell (`$SHELL -ilc`) sets, and `git`, `gh` and `node` work in it.
+
+### Check the packaged app live
+
+Run `pnpm package`, open `release/mac-arm64/Riffbook.app` from the Finder and do the Interviewer check below in it. Then check a Job's tools: `ps -E -o command= -p $(pgrep -f 'app.asar.unpacked/.*claude' | head -1) | tr ' ' '\n' | grep '^PATH='` prints the Job's `PATH`, which matches `zsh -ilc 'echo PATH=$PATH'`, and running `PATH=<that value> sh -c 'command -v git gh node'` prints all three.
+
 ### Check the Interviewer live
 
-CI never runs the real Agent SDK. To check it, sign in (`claude auth status` shows you are), run `pnpm start`, type "A tiny app that reminds me to water my plants" and send it. Within about 20 seconds a question appears in the transcript and the Questions tab lists it with its tag, recommended answer and long form. Answer it; the next question appears after your turn.
+CI never runs the real Agent SDK. To check it, sign in (`claude auth status` shows you are), run `pnpm start`, pick a Project in the Project picker, click **New Session** on its Project home, type "A tiny app that reminds me to water my plants" and send it. Within about 20 seconds a question appears in the transcript and the Questions tab lists it with its tag, recommended answer and long form. Answer it; the next question appears after your turn.
 
 ### Check "New project…" live
 
@@ -63,6 +77,6 @@ flowchart LR
 ```
 
 - **Main process** (`src/main`): opens the window, forks the agent host (telling it the app-data folder in `RIFFBOOK_APP_DATA`), shows the "Add folder…" dialog when the agent host asks for one, and joins the agent host to the renderer with a `MessageChannelMain`, a fresh one on each page load. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
-- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder`, `new-project` and the rest) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock and the environment. The adapters it builds read and write the disk: `app-data.ts` keeps Sessions in the app-data folder, `project-folders.ts` finds Projects, `new-project.ts` makes "New project…" with the owner's `gh` (found on their login shell's PATH), and `world.ts` itself reads the installed plugins list. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop` and `reply` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. `job-setup.ts` builds each Job's environment, plugin list and voice contract. The SDK is kept out of the bundle and loaded from `node_modules`.
+- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder`, `new-project` and the rest) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock and the environment. The adapters it builds read and write the disk: `app-data.ts` keeps Sessions in the app-data folder, `project-folders.ts` finds Projects, `new-project.ts` makes "New project…" with the owner's `gh` (found on their login shell's PATH), and `world.ts` itself reads the installed plugins list. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop` and `reply` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. `job-setup.ts` builds each Job's environment (with the `PATH` read from the login shell's output), plugin list and voice contract, and works out which `claude` binary a packaged Job runs. The SDK is kept out of the bundle and loaded from `node_modules`; in the packaged app, `world.ts` points each Job at the `claude` binary in `app.asar.unpacked`, since one inside `app.asar` cannot be run.
 - **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters)`. It starts the open Session's Interviewer, keeps the question queue, and enforces that only the Job that asked a question can drop it. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
 - **Renderer** (`src/renderer`): draws the view model, setting text as text, never HTML. It has no Node (`contextIsolation`, `sandbox`); its preload only forwards the port.
