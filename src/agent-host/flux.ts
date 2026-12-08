@@ -9,6 +9,8 @@ import type { TurnDetection, TurnEvent, TurnEvents } from "../engine/adapters";
 export const EOT_TIMEOUT_MS = 3_000;
 /** Frames kept while the socket opens: 2 s of 80 ms frames. Older ones are dropped. */
 const MAX_QUEUED_FRAMES = 25;
+/** After a socket closes without opening (a wrong key, no network), the wait before the next try. */
+export const RETRY_MS = 5_000;
 
 /** The part of a WebSocket the adapter uses, so a test can stand in for the network. */
 export interface FluxSocket {
@@ -72,11 +74,14 @@ export function fluxTurnEvents(deps: {
   openSocket: OpenSocket;
   deepgramKey: () => string | undefined;
   log: (message: string) => void;
+  /** The clock's time in ms, for the wait after a failed open. */
+  now: () => number;
 }): TurnEvents & { keyChanged(): void } {
   const handlers = new Set<(event: TurnEvent) => void>();
   let detection: TurnDetection = { eotThreshold: 0.7, keyterms: [] };
   let socket: FluxSocket | undefined;
   let queued: ArrayBuffer[] = [];
+  let retryAt = 0;
 
   const close = () => {
     const old = socket;
@@ -86,8 +91,10 @@ export function fluxTurnEvents(deps: {
   };
 
   const open = (key: string) => {
+    let wasOpen = false;
     const opened: FluxSocket = deps.openSocket(fluxUrl(detection), ["token", key], {
       open: () => {
+        wasOpen = true;
         for (const frame of queued.splice(0)) opened.send(frame);
       },
       message: (data) => {
@@ -99,6 +106,10 @@ export function fluxTurnEvents(deps: {
         if (socket === opened) {
           socket = undefined;
           queued = [];
+          if (!wasOpen) {
+            retryAt = deps.now() + RETRY_MS;
+            deps.log(`Deepgram Flux: could not connect; trying again in ${RETRY_MS / 1000} s`);
+          }
         }
       },
     });
@@ -112,6 +123,7 @@ export function fluxTurnEvents(deps: {
     },
     sendAudio(frame) {
       if (!socket) {
+        if (deps.now() < retryAt) return;
         const key = deps.deepgramKey();
         if (!key) return;
         open(key);
@@ -135,6 +147,9 @@ export function fluxTurnEvents(deps: {
         socket.send(JSON.stringify({ type: "Configure", thresholds: { eot_threshold: next.eotThreshold } }));
       } else close();
     },
-    keyChanged: close,
+    keyChanged() {
+      retryAt = 0;
+      close();
+    },
   };
 }

@@ -33,7 +33,7 @@ class StubSocket implements FluxSocket {
 
 function setUp(options: { key?: string } = { key: "dg-key" }) {
   const sockets: StubSocket[] = [];
-  const state = { key: options.key };
+  const state = { key: options.key, now: 0 };
   const flux = fluxTurnEvents({
     openSocket: (url, protocols, on) => {
       const socket = new StubSocket(url, protocols, on);
@@ -42,6 +42,7 @@ function setUp(options: { key?: string } = { key: "dg-key" }) {
     },
     deepgramKey: () => state.key,
     log: () => {},
+    now: () => state.now,
   });
   const events: TurnEvent[] = [];
   flux.subscribe((event) => events.push(event));
@@ -151,5 +152,31 @@ describe("Deepgram Flux adapter", () => {
     flux.sendAudio(frame());
 
     expect(sockets.map((s) => s.protocols[1])).toEqual(["dg-key", "dg-key", "new-key"]);
+  });
+
+  it("waits 5 s before trying again after a socket closes without opening, such as on a wrong key", () => {
+    const { flux, sockets, state } = setUp();
+    flux.sendAudio(frame());
+    sockets[0]!.close();
+
+    state.now = 4_999;
+    flux.sendAudio(frame());
+    expect(sockets).toHaveLength(1);
+
+    state.now = 5_000;
+    flux.sendAudio(frame());
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("tries a newly entered key at once, without waiting out a failed open", () => {
+    const { flux, sockets, state } = setUp();
+    flux.sendAudio(frame());
+    sockets[0]!.close();
+
+    state.key = "right-key";
+    flux.keyChanged();
+    flux.sendAudio(frame());
+
+    expect(sockets.map((s) => s.protocols[1])).toEqual(["dg-key", "right-key"]);
   });
 });

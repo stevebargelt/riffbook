@@ -110,6 +110,7 @@ export function realAdapters(): SessionAdapters {
     },
     deepgramKey: storedKeys.deepgramKey,
     log: (message) => console.error(message),
+    now: () => systemClock.now(),
   });
   const keys: Keys = {
     hasDeepgramKey: storedKeys.hasDeepgramKey,

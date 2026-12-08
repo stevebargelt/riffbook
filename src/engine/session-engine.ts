@@ -216,7 +216,20 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       speaking = "";
     }
     place = next;
+    tuneFlux();
     changed();
+  };
+
+  /** What Flux was last told: the open Project's name joins the owner's keyterms. */
+  let tuned = "";
+  const tuneFlux = () => {
+    const name = currentProject()?.name;
+    const keyterms = [...new Set([...(name ? [name] : []), ...settings.keyterms])];
+    const detection = { eotThreshold: settings.eotThreshold, keyterms };
+    const key = JSON.stringify(detection);
+    if (key === tuned) return;
+    tuned = key;
+    turnEvents.configure(detection);
   };
 
   const changed = () => {
@@ -382,7 +395,7 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
   };
 
   turnEvents.subscribe(onTurnEvent);
-  turnEvents.configure({ eotThreshold: settings.eotThreshold, keyterms: [...settings.keyterms] });
+  tuneFlux();
 
   return {
     showProjects,
@@ -473,8 +486,7 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
         next.keyterms.join("\n") !== settings.keyterms.join("\n");
       if (!fluxChanged && next.holdMs === settings.holdMs) return;
       settings = next;
-      if (fluxChanged)
-        turnEvents.configure({ eotThreshold: settings.eotThreshold, keyterms: [...settings.keyterms] });
+      if (fluxChanged) tuneFlux();
       changed();
     },
     setDeepgramKey(key) {

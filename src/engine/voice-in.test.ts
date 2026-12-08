@@ -251,7 +251,24 @@ describe("Session engine: voice settings, applied live", () => {
     const { engine, fakes } = setUp();
 
     expect(engine.viewModel().voice.settings).toEqual({ holdMs: 1_500, eotThreshold: 0.7, keyterms: [] });
-    expect(fakes.turnEvents.configured).toEqual([{ eotThreshold: 0.7, keyterms: [] }]);
+    expect(fakes.turnEvents.configured).toEqual([
+      { eotThreshold: 0.7, keyterms: [] },
+      { eotThreshold: 0.7, keyterms: ["recipes"] },
+    ]);
+  });
+
+  it("gives Flux the open Project's name as a keyterm, ahead of the owner's, and drops it on the picker", () => {
+    const { engine, fakes } = setUp();
+    engine.changeSettings({ keyterms: ["PWHL", "recipes"] });
+
+    engine.showProjects();
+
+    expect(fakes.turnEvents.configured.slice(1)).toEqual([
+      { eotThreshold: 0.7, keyterms: ["recipes"] },
+      { eotThreshold: 0.7, keyterms: ["recipes", "PWHL"] },
+      { eotThreshold: 0.7, keyterms: ["PWHL", "recipes"] },
+    ]);
+    expect(engine.viewModel().voice.settings.keyterms).toEqual(["PWHL", "recipes"]);
   });
 
   it("a new hold applies to the next end of turn without restarting the Session", () => {
@@ -274,9 +291,9 @@ describe("Session engine: voice settings, applied live", () => {
     engine.changeSettings({ eotThreshold: 0.85 });
     engine.changeSettings({ keyterms: [" Riffbook ", "PWHL", "", "LED"] });
 
-    expect(fakes.turnEvents.configured.slice(1)).toEqual([
-      { eotThreshold: 0.85, keyterms: [] },
-      { eotThreshold: 0.85, keyterms: ["Riffbook", "PWHL", "LED"] },
+    expect(fakes.turnEvents.configured.slice(2)).toEqual([
+      { eotThreshold: 0.85, keyterms: ["recipes"] },
+      { eotThreshold: 0.85, keyterms: ["recipes", "Riffbook", "PWHL", "LED"] },
     ]);
     expect(engine.viewModel().voice.settings).toEqual({
       holdMs: 1_500,
@@ -296,7 +313,7 @@ describe("Session engine: voice settings, applied live", () => {
     engine.changeSettings({ holdMs: Number.POSITIVE_INFINITY });
 
     expect(engine.viewModel().voice.settings).toEqual({ holdMs: 1_500, eotThreshold: 0.7, keyterms: [] });
-    expect(fakes.turnEvents.configured).toHaveLength(1);
+    expect(fakes.turnEvents.configured).toHaveLength(2);
   });
 
   it("gives out settings a listener cannot use to change the Session", () => {
