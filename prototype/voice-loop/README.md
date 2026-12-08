@@ -12,7 +12,7 @@ stops speech on the first non-backchannel word (barge-in).
 ## Run
 
     pnpm install
-    printf 'DEEPGRAM_API_KEY=...\nELEVENLABS_API_KEY=...\n' > .env.local   # gitignored
+    ./setup-keys.sh   # walks you through both keys, checks them, writes .env.local (gitignored)
     pnpm start
 
 Without keys it still runs: typed turns only, questions shown not spoken.
