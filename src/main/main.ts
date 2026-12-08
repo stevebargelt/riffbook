@@ -3,6 +3,7 @@
 
 import { app, BrowserWindow, MessageChannelMain, utilityProcess, type UtilityProcess } from "electron";
 import * as path from "node:path";
+import { ENGINE_PORT, RENDERER_PORT } from "../shared/ports";
 import { sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
@@ -25,8 +26,8 @@ function openSessionWindow(): void {
   window.webContents.on("did-finish-load", () => {
     agentHost ??= startAgentHost();
     const { port1, port2 } = new MessageChannelMain();
-    agentHost.postMessage({ type: "renderer-port" }, [port1]);
-    window.webContents.postMessage("engine-port", null, [port2]);
+    agentHost.postMessage({ type: RENDERER_PORT }, [port1]);
+    window.webContents.postMessage(ENGINE_PORT, null, [port2]);
   });
 
   void window.loadFile(path.join(__dirname, "renderer", "index.html"));

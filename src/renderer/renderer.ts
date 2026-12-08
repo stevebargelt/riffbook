@@ -3,6 +3,7 @@
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
 import type { ViewModel } from "../engine/view-model";
+import { ENGINE_PORT } from "../shared/ports";
 
 const transcript = document.getElementById("transcript") as HTMLOListElement;
 const form = document.getElementById("turn-form") as HTMLFormElement;
@@ -11,7 +12,7 @@ const textBox = document.getElementById("turn-text") as HTMLTextAreaElement;
 let engine: MessagePort | undefined;
 
 window.addEventListener("message", (event) => {
-  if (event.source !== window || event.data !== "engine-port") return;
+  if (event.source !== window || event.data !== ENGINE_PORT) return;
   const [port] = event.ports;
   if (!port) return;
   engine?.close();

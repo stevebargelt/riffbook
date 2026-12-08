@@ -3,6 +3,7 @@
 
 import type { MessagePortMain } from "electron";
 import { createSessionEngine } from "../engine/session-engine";
+import { RENDERER_PORT } from "../shared/ports";
 import { linkRenderer } from "./renderer-link";
 import { realAdapters } from "./world";
 
@@ -10,7 +11,7 @@ const engine = createSessionEngine(realAdapters());
 
 process.parentPort.on("message", (event: { data: unknown; ports: MessagePortMain[] }) => {
   const [port] = event.ports;
-  if (!port || (event.data as { type?: unknown } | null)?.type !== "renderer-port") return;
+  if (!port || (event.data as { type?: unknown } | null)?.type !== RENDERER_PORT) return;
   const unlink = linkRenderer(engine, {
     send: (message) => port.postMessage(message),
     onMessage: (handler) => port.on("message", (messageEvent) => handler(messageEvent.data)),

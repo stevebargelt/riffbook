@@ -36,8 +36,15 @@ export interface Jobs {
 }
 
 /** The Project's issue tracker (GitHub). */
+/** An issue to open in the Project's issue tracker. */
+export interface NewIssue {
+  title: string;
+  body: string;
+  labels: string[];
+}
+
 export interface IssueTracker {
-  createIssue(issue: { title: string; body: string; labels: string[] }): Promise<{ number: number }>;
+  createIssue(issue: NewIssue): Promise<{ number: number }>;
 }
 
 /** Runs prototypes for the Web view. */

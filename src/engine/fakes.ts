@@ -5,6 +5,7 @@ import type {
   Clock,
   IssueTracker,
   Jobs,
+  NewIssue,
   PrototypeRunner,
   SessionAdapters,
   Speech,
@@ -28,6 +29,7 @@ export class FakeClock implements Clock {
 
   setTimeout(callback: () => void, ms: number): () => void {
     const id = this.nextId++;
+    // A negative delay fires at once, as the real clock's `setTimeout` treats it.
     this.timers.push({ id, due: this.time + Math.max(0, ms), callback });
     return () => {
       this.timers = this.timers.filter((timer) => timer.id !== id);
@@ -86,9 +88,9 @@ export class FakeJobs implements Jobs {
 
 /** Numbers issues from 1, as a new GitHub repo would. */
 export class FakeIssueTracker implements IssueTracker {
-  readonly issues: Array<{ number: number; title: string; body: string; labels: string[] }> = [];
+  readonly issues: Array<NewIssue & { number: number }> = [];
 
-  async createIssue(issue: { title: string; body: string; labels: string[] }): Promise<{ number: number }> {
+  async createIssue(issue: NewIssue): Promise<{ number: number }> {
     const number = this.issues.length + 1;
     this.issues.push({ number, ...issue, labels: [...issue.labels] });
     return { number };
