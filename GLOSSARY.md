@@ -11,6 +11,11 @@ _Avoid_: workspace
 
 **Playbook**: the Skills the agent may reach for in a Session, and the default route it starts on. The agent chooses which Skill fits as it listens.
 
+**Job**: a piece of work an agent does alongside the conversation in a **Session**, fed the transcript as it grows. It can add questions to the question queue.
+_Avoid_: task
+
+**Interviewer**: the **Job** running the Session's active **Voiced skill**; it writes the questions the owner hears.
+
 **Step**: one stage on a Playbook's route, such as Interview, Spec, Prototype, Tickets or Build.
 
 **Interview pane**: the live transcript of a **Session**, both sides, with the controls for talking and typing.
