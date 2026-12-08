@@ -303,7 +303,7 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     // Stands in for gh: logs its arguments and folder, clones (makes `<name>/.git`) and prints the URL.
     writeFileSync(
       path.join(bin, "gh"),
-      '#!/bin/sh\necho "$* in $PWD" >> "$HOME/gh.log"\nmkdir -p "$3/.git"\necho "https://github.com/owner/$3"\n',
+      '#!/bin/sh\necho "$* in $PWD, GH_PROMPT_DISABLED=$GH_PROMPT_DISABLED" >> "$HOME/gh.log"\nmkdir -p "$3/.git"\necho "https://github.com/owner/$3"\n',
       { mode: 0o755 },
     );
     const host = runAgentHost({
@@ -327,7 +327,7 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
 
     const code = path.join(home, "code");
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
-      `repo create plants --public --clone in ${code}\n`,
+      `repo create plants --public --clone in ${code}, GH_PROMPT_DISABLED=1\n`,
     );
     expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
       "# Home\n- plants: `~/code/plants`, https://github.com/owner/plants\n",

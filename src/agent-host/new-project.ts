@@ -4,6 +4,7 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import type { ProjectRef } from "../engine/adapters";
+import { BAD_REPO_NAME, isRepoName } from "../engine/repo-name";
 
 /** Runs the GitHub CLI with `args` in `cwd`; resolves to its stdout, rejects with why it failed. */
 export type RunGh = (args: string[], cwd: string) => Promise<string>;
@@ -12,7 +13,7 @@ export type RunGh = (args: string[], cwd: string) => Promise<string>;
  * Creates a new Project named `name`: `gh repo create <name> --public --clone` in `codeDir`, then
  * the pointer line `- <name>: \`~/code/<name>\`, <repo URL>` at the end of `homeDir`'s `AGENTS.md`
  * (made if missing; a line already there is not added again). Refuses before touching GitHub when
- * `codeDir/<name>` exists or `name` is not one folder name.
+ * `codeDir/<name>` exists or `isRepoName` refuses `name`.
  */
 export function newProjectCreator(options: { codeDir: string; homeDir: string; gh: RunGh }) {
   const { codeDir, homeDir, gh } = options;
@@ -23,15 +24,17 @@ export function newProjectCreator(options: { codeDir: string; homeDir: string; g
 
   return async (name: string): Promise<ProjectRef> => {
     const folder = path.join(codeDir, name);
-    if (name === "" || name.startsWith(".") || path.dirname(folder) !== codeDir) {
-      throw new Error(`${JSON.stringify(name)} is not a repo name`);
-    }
+    if (!isRepoName(name)) throw new Error(`${JSON.stringify(name)}: ${BAD_REPO_NAME}`);
     if (exists(folder)) throw new Error(`${shown(folder)} already exists`);
     mkdirSync(codeDir, { recursive: true });
 
     const out = await gh(["repo", "create", name, "--public", "--clone"], codeDir);
     if (!exists(path.join(folder, ".git"))) {
-      throw new Error(`gh made the repo but did not clone it to ${shown(folder)}`);
+      // The public repo is made, so trying again cannot finish: say what is left and how.
+      throw new Error(
+        `gh made the repo but did not clone it to ${shown(folder)}. To finish, run ` +
+          `\`gh repo clone ${name} ${shown(folder)}\` and add its pointer line to ${shown(path.join(homeDir, "AGENTS.md"))}.`,
+      );
     }
     const url = out.match(/https:\/\/\S+/)?.[0];
     addLine(path.join(homeDir, "AGENTS.md"), `- ${name}: \`${shown(folder)}\`${url ? `, ${url}` : ""}`);

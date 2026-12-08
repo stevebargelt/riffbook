@@ -9,6 +9,7 @@ import type {
   SessionRecord,
   TranscriptEntry,
 } from "./adapters";
+import { BAD_REPO_NAME, isRepoName } from "./repo-name";
 import type { QuestionView, Screen, SessionSummary, ViewModel } from "./view-model";
 
 /** The one Playbook v1 has; every Session runs it. */
@@ -17,13 +18,6 @@ const TITLE_LENGTH = 60;
 
 /** The Skill the Interviewer starts on, until the Playbook names it. */
 const STARTING_INTERVIEWER = "mattpocock-skills:grilling";
-
-/**
- * A name GitHub takes for a repo, and `~/code` lists: letters, digits, `-`, `_` and `.`, at most
- * 100, not starting with `.` (the scan skips dot-folders).
- */
-const REPO_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
-const BAD_NAME = "A repo name is 1 to 100 letters, digits, '-', '_' or '.', and does not start with '.'.";
 
 const TAG_ORDER: Record<QuestionTag, number> = { blocking: 0, useful: 1, "nice-to-know": 2 };
 
@@ -270,9 +264,15 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
         : `The Interviewer stopped: ${failure.message}. Send a turn to start it again.`;
   };
 
+  /** While "New project…" is creating, the owner waits on its confirm, to see how it ends. */
+  const creatingProject = () => place.kind === "new-project" && place.creating;
+
   return {
-    showProjects,
+    showProjects() {
+      if (!creatingProject()) showProjects();
+    },
     pickProject(path) {
+      if (creatingProject()) return;
       const project = listProjects().find((p) => p.path === path);
       if (project) go({ kind: "project", project });
     },
@@ -303,8 +303,8 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       if (place.kind !== "new-project" || place.creating) return;
       const name = text.trim();
       const path = projects.newProjectPath(name);
-      const error = !REPO_NAME.test(name)
-        ? BAD_NAME
+      const error = !isRepoName(name)
+        ? BAD_REPO_NAME
         : projects.inspect(path) || projects.scan().some((p) => p.path === path)
           ? `~/code/${name} already exists.`
           : null;
@@ -320,15 +320,11 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
         project = await projects.create(name);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
-        if (place === creating)
-          go({ ...creating, creating: false, error: `Could not create ${name}: ${why}` });
+        go({ ...creating, creating: false, error: `Could not create ${name}: ${why}` });
         return;
       }
-      // Open the new Project only if the owner is still waiting on it; else leave them be,
-      // refreshing the picker if that is what shows. (`place` has moved on while awaiting.)
-      const now = place as Place;
-      if (now === creating) go({ kind: "project", project });
-      else if (now.kind === "projects") showProjects();
+      // Nothing leaves the confirm while creating, so the owner is still waiting on it.
+      go({ kind: "project", project });
     },
     showProjectHome() {
       const project = currentProject();

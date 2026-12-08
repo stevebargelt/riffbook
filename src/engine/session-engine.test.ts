@@ -226,7 +226,7 @@ describe('Session engine: "New project…"', () => {
   it("refuses a name GitHub or ~/code would not take, or one already under ~/code, and says why", () => {
     const { engine } = setUp();
 
-    for (const name of ["", "my app", ".dotfiles", "..", "a/b", "x".repeat(101)]) {
+    for (const name of ["", "my app", ".dotfiles", "..", "a/b", "-foo", "foo.git", "x".repeat(101)]) {
       const shown = named(engine, name);
       expect(shown.confirm).toBeNull();
       expect(shown.error).toMatch(/letters, digits/);
@@ -265,17 +265,22 @@ describe('Session engine: "New project…"', () => {
     expect(screen(engine, "project").project.path).toBe(PLANTS);
   });
 
-  it("does not pull the owner out of a Session they opened while it was creating, and lists the new Project", async () => {
-    const { engine } = setUp();
+  it("keeps the owner on the confirm while creating, so how it ends is never missed", async () => {
+    const { engine, fakes } = setUp();
     named(engine);
+    fakes.projects.createFailure = "HTTP 502";
 
     const creating = engine.createNewProject();
-    const id = startSession(engine, RECIPES);
+    engine.showProjects();
+    engine.pickProject(RECIPES);
+    engine.newProject();
     await creating;
 
-    expect(screen(engine, "session").session.id).toBe(id);
-    engine.showProjects();
-    expect(screen(engine, "projects").projects.map((p) => p.path)).toContain(PLANTS);
+    expect(screen(engine, "new-project")).toMatchObject({
+      name: "plants",
+      creating: false,
+      error: "Could not create plants: HTTP 502",
+    });
   });
 
   it('is offered on the picker only: "New project…" anywhere else is ignored', () => {

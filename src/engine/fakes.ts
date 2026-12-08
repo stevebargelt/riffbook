@@ -19,6 +19,7 @@ import type {
   TurnEvent,
   TurnEvents,
 } from "./adapters";
+import { BAD_REPO_NAME, isRepoName } from "./repo-name";
 
 /** A clock that moves only when the test calls `advance`, firing due timers in order. */
 export class FakeClock implements Clock {
@@ -189,16 +190,14 @@ export class FakeProjectSource implements ProjectSource {
   }
 
   /**
-   * Like the real one (`newProjectCreator`), refuses a name that is not one folder and a path
-   * already taken; else the clone is a repo the scan finds.
+   * Like the real one (`newProjectCreator`), refuses a name `isRepoName` refuses and a path
+   * already taken, with the same messages; else the clone is a repo the scan finds.
    */
   async create(name: string): Promise<ProjectRef> {
-    if (name === "" || name.startsWith(".") || name.includes("/")) {
-      throw new Error(`${JSON.stringify(name)} is not a repo name`);
-    }
+    if (!isRepoName(name)) throw new Error(`${JSON.stringify(name)}: ${BAD_REPO_NAME}`);
     const folder = this.newProjectPath(name);
     if (this.repos.includes(folder) || this.folders.includes(folder)) {
-      throw new Error(`${folder} already exists`);
+      throw new Error(`~/code/${name} already exists`);
     }
     if (this.createFailure !== undefined) throw new Error(this.createFailure);
     this.created.push(name);

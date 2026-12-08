@@ -211,8 +211,8 @@ describe('"New project…" on disk', () => {
     const create = newProjectCreator({ codeDir, homeDir: home, gh });
 
     await expect(create("recipes")).rejects.toThrow("~/code/recipes already exists");
-    for (const name of ["", "..", ".hidden", "a/b", "../escape"]) {
-      await expect(create(name)).rejects.toThrow("is not a repo name");
+    for (const name of ["", "..", ".hidden", "a/b", "../escape", "-foo", "plants.git"]) {
+      await expect(create(name)).rejects.toThrow("A repo name is 1 to 100 letters");
     }
     expect(calls).toEqual([]);
   });
@@ -224,8 +224,32 @@ describe('"New project…" on disk', () => {
     const failing = newProjectCreator({ codeDir, homeDir: home, gh: standInGh({ fail: "HTTP 401" }).gh });
     await expect(failing("plants")).rejects.toThrow("HTTP 401");
     const noClone = newProjectCreator({ codeDir, homeDir: home, gh: standInGh({ clone: false }).gh });
-    await expect(noClone("plants")).rejects.toThrow("did not clone it to ~/code/plants");
+    await expect(noClone("plants")).rejects.toThrow(
+      "did not clone it to ~/code/plants. To finish, run `gh repo clone plants ~/code/plants` and add its pointer line to ~/AGENTS.md.",
+    );
 
     expect(readdirSync(home)).toEqual(["code"]);
+  });
+
+  it("adds a pointer line once, after a last line with no newline or with CRLF, and without a URL when gh prints none", async () => {
+    const home = tempDir();
+    const codeDir = path.join(home, "code");
+    const agents = path.join(home, "AGENTS.md");
+    writeFileSync(agents, "# Home\r\n- plants: `~/code/plants`, https://github.com/owner/plants");
+    const { gh } = standInGh();
+
+    await newProjectCreator({ codeDir, homeDir: home, gh })("plants");
+    expect(readFileSync(agents, "utf8")).toBe(
+      "# Home\r\n- plants: `~/code/plants`, https://github.com/owner/plants",
+    );
+
+    const quiet: RunGh = async (args, cwd) => {
+      mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+      return "";
+    };
+    await newProjectCreator({ codeDir, homeDir: home, gh: quiet })("ledger");
+    expect(readFileSync(agents, "utf8")).toBe(
+      "# Home\r\n- plants: `~/code/plants`, https://github.com/owner/plants\n- ledger: `~/code/ledger`\n",
+    );
   });
 });
