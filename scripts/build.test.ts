@@ -279,6 +279,18 @@ describe("handing the renderer's port from process to process", () => {
     expect(sdk.queries[0]!.options.env).toMatchObject({ PATH: "/opt/homebrew/bin:/usr/bin:/bin" });
   });
 
+  it("the agent host still starts the Job, on its own PATH, when the owner's shell hangs ignoring SIGTERM", () => {
+    const sdk = standInAgentSdk();
+    const shell = path.join(ownerHome(), "stuck-zsh");
+    // Stands in for an interactive shell stuck in a startup file: it ignores SIGTERM, as one does.
+    writeFileSync(shell, "#!/bin/sh\ntrap '' TERM\nwhile :; do :; done\n", { mode: 0o755 });
+    const { typeTurn } = sessionHost(sdk, { HOME: ownerHome(), SHELL: shell, PATH: "/usr/bin:/bin" });
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options.env).toMatchObject({ PATH: "/usr/bin:/bin" });
+  }, 30_000);
+
   it("the packaged agent host runs the claude binary unpacked beside app.asar, not the one inside it", () => {
     const sdk = standInAgentSdk();
     const resources = packagedResources();

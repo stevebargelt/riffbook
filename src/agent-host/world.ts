@@ -33,6 +33,8 @@ function loginShellPath(): string | undefined {
     const output = execFileSync(shell, ["-ilc", PRINT_PATH], {
       encoding: "utf8",
       timeout: 5_000,
+      // An interactive shell ignores SIGTERM, so one stuck in a startup file would outlive the timeout.
+      killSignal: "SIGKILL",
       stdio: ["ignore", "pipe", "ignore"],
     });
     return pathFromShellOutput(output);
