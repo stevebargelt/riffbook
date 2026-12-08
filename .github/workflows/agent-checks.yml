@@ -1,0 +1,305 @@
+name: Agent checks
+
+# The repository's one "Owner checks" issue (label owner-checks): every check after a merge
+# in one place, grouped by sitting, the most held-up first (why one issue: the personal
+# home's own ADR on owner checks, not in the Kit). .github/agent-runner/owner-checks.py keeps it.
+# - list: a merged pull request's "## Checks after merge" items join the issue; the owner's
+#   ticks and "wait <id>: ..." / "ready <id>" comments are applied and the order rebuilt.
+# - prove: after each deploy to dev, and daily, an agent proves the [dev] items on dev, ticks
+#   what passes with its evidence, files a ready-for-agent bug for what fails, and closes
+#   older checks a newer one covers.
+# - fail: the owner's "fail <id>: <what they saw>" comment becomes a ready-for-agent bug.
+# Installed by the Kit's runners/github-actions/bin/install-agent-action; change the template there.
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: '23 13 * * *'
+  issue_comment:
+    types: [created]
+  issues:
+    types: [edited]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  list:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.merged) ||
+      (github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'owner-checks') && github.event.sender.type != 'Bot') ||
+      (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'owner-checks') &&
+       github.event.comment.user.login == github.repository_owner &&
+       (startsWith(github.event.comment.body, 'wait ') || startsWith(github.event.comment.body, 'ready ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/agent-runner
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          t=.github/agent-runner/owner-checks.py
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) python3 "$t" add-pr "$PR" ;;
+            issue_comment) python3 "$t" comment "$COMMENT" ;;
+            *) python3 "$t" rank ;;
+          esac
+
+  prove:
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      id-token: write
+      actions: read
+    concurrency:
+      group: agent-checks-prove
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Repair: any recently merged pull request whose items are missing, then what is left to do.
+      # After a deploy the agent runs only for [dev] items, and only when the deploy really
+      # deployed: Deploy Dev App also ends "success" when it skips (main moved on, CI not green),
+      # and 4 of 19 runs after it in meatgeekv2 settled nothing. The daily and manual runs
+      # also review the owner list and the waiting items.
+      - id: todo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WR_ID: ${{ github.event.workflow_run.id }}
+          WR_SHA: ${{ github.event.workflow_run.head_sha }}
+          # The repository's variables, for the agent: its token cannot list them (403).
+          VARS: ${{ toJSON(vars) }}
+        run: |
+          set -euo pipefail
+          t=.github/agent-runner/owner-checks.py
+          python3 "$t" sync --days 7
+          python3 "$t" rank
+          echo "issue=$(python3 "$t" issue)" >> "$GITHUB_OUTPUT"
+          jq 'with_entries(select(.key | test("TOKEN|SECRET|KEY$") | not))' <<<"$VARS" > "$RUNNER_TEMP/repo-vars.json"
+          dev=$(python3 "$t" list --kind dev --state open | wc -l)
+          live=$(python3 "$t" list --state open | wc -l)
+          waiting=$(python3 "$t" list --state waiting | wc -l)
+          echo "dev checks: $dev, open items: $live, waiting: $waiting"
+          if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
+            if (( dev > 0 || live > 1 || waiting > 0 )); then echo "run=true" >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+          (( dev > 0 )) || { echo "no dev checks: nothing for a deploy to prove"; exit 0; }
+          # Did the deploy deploy? Its acceptance (or verify, smoke, test) job ran; a deploy with
+          # none of those counts when any job ran. A failed acceptance still runs the agent.
+          ran=$(gh run view "$WR_ID" --json jobs --jq '
+            [.jobs[] | select(.name | test("accept|verif|smoke|test"; "i"))] as $a
+            | (if ($a | length) > 0 then $a else .jobs end)
+            | map(select(.conclusion != "skipped")) | length')
+          (( ran > 0 )) || { echo "the deploy skipped its acceptance: nothing new on dev"; exit 0; }
+          # The same items after the same deploy were already tried and nothing changed.
+          fp=$( { echo "$WR_SHA"; python3 "$t" list --state open; python3 "$t" list --state waiting; } | sha256sum | cut -c1-16)
+          echo "fp=$fp" >> "$GITHUB_OUTPUT"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - id: seen
+        if: steps.todo.outputs.fp != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/owner-checks-seen
+          key: owner-checks-seen-${{ steps.todo.outputs.fp }}
+          lookup-only: true
+
+      - id: go
+        env:
+          RUN: ${{ steps.todo.outputs.run }}
+          SEEN: ${{ steps.seen.outputs.cache-hit }}
+        run: |
+          if [[ "$RUN" == true && "$SEEN" != true ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$SEEN" == true ]]; then
+            echo "Same items after the same deploy already tried with nothing settled: skipping" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The agent's GitHub token is minted when the action starts; the rules tell it this time.
+      - id: start
+        if: steps.go.outputs.run == 'true'
+        run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
+
+      - id: claude
+        if: steps.go.outputs.run == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # A dev deploy that follows an agent's auto-merge has claude[bot] as its actor.
+          allowed_bots: "claude,claude[bot],github-actions,github-actions[bot]"
+          plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
+          plugins: mattpocock-skills@claude-plugins-official
+          settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
+          claude_args: |
+            --model opus
+            --allowedTools "Read,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched."
+          prompt: |
+            You keep issue #${{ steps.todo.outputs.issue }} in ${{ github.repository }}, its "Owner checks": every check
+            after a merge. Its tool is `python3 .github/agent-runner/owner-checks.py` (read its --help first). Never edit
+            the issue body yourself; the tool rebuilds it. You change no code and open no pull request.
+            The repository's variables (your token cannot list them) are in ${{ runner.temp }}/repo-vars.json.
+            ${{ github.event_name == 'workflow_run' && format('This run follows the dev deploy of {0}: do step 1 only; the daily run does step 2.', github.event.workflow_run.head_sha) || '' }}
+
+            1. Dev checks: `list --kind dev --state open`. Skip an item whose pull request has not reached dev yet (it
+               merged after the last successful dev deploy). Prove each of the others on dev, read-only: logs, Application
+               Insights and metrics with azread when the rules above offer it, the dev API and web app with curl, CI and
+               workflow runs with gh. Then, for each:
+               - Passed: `set <id> done --note "<what showed it, in one line>"`.
+               - Failed, clearly (the evidence contradicts what the check expects): file a bug in this repository. Its
+                 body is an agent brief: what the check expected, what you found (the command and its output), the
+                 spec and pull request it came from, and how to tell it is fixed. Add the `ready-for-agent` label last.
+                 Then `set <id> failed --note "#<bug>"`.
+               - Not provable from here (it needs a device, a workflow dispatched, the owner's account, or data that
+                 is not there): `move <id> <phone|browser|device|account|judgement> --note "<why, and what you saw>"`.
+               Post one comment on issue #${{ steps.todo.outputs.issue }} with, for each item you settled, its id, the
+               query or command you ran, and the result that decided it. That comment is the evidence.
+            2. Owner checks: `list --state open` and `list --state waiting`.
+               - Where an item does not meet the owner-check format in --help (a missing "Before you start", a step
+                 that points to a doc, a value left for the owner to find, a step that leans on another item),
+                 rewrite it with `text <id> --text "..."`, looking up in the code and docs every command, value
+                 and click path it needs.
+               - Where a newer item checks the same behaviour as an older one, `set <older> covered --note "<newer id>"`.
+               - Where an item tests a vendor's platform rather than our code or config (an alert fires, a push
+                 arrives, a role removal is refused), `set <id> dropped --note "<the vendor behaviour it tests>"`.
+               - Where an open item cannot be done yet (it needs an unmerged pull request, hardware not delivered,
+                 prod not applied, a third party), `set <id> waiting --note "<what it needs>"`. Where a waiting item's
+                 need is now met, `set <id> open`. Check, don't guess: look at the pull request, issue or resource.
+            3. Say in your reply what you settled and what you left.
+
+      # Nothing settled: remember these items after this deploy, so a second run for the same
+      # deploy (Deploy Dev App can finish twice within seconds) skips.
+      - id: after
+        if: steps.go.outputs.run == 'true' && steps.todo.outputs.fp != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WR_SHA: ${{ github.event.workflow_run.head_sha }}
+          BEFORE: ${{ steps.todo.outputs.fp }}
+        run: |
+          set -euo pipefail
+          t=.github/agent-runner/owner-checks.py
+          fp=$( { echo "$WR_SHA"; python3 "$t" list --state open; python3 "$t" list --state waiting; } | sha256sum | cut -c1-16)
+          if [[ "$fp" == "$BEFORE" ]]; then mkdir -p "$RUNNER_TEMP/owner-checks-seen"; echo "$fp" > "$RUNNER_TEMP/owner-checks-seen/fp"; echo "unchanged=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.after.outputs.unchanged == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/owner-checks-seen
+          key: owner-checks-seen-${{ steps.todo.outputs.fp }}
+
+      # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
+      - name: Save the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          KEY: ${{ vars.AGENT_LOG_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -f "$EXECUTION_FILE" ]] || { echo "no transcript"; exit 0; }
+          [[ -n "$KEY" ]] || { echo "::warning::AGENT_LOG_KEY is not set, so the transcript is not saved"; exit 0; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) p=linux-amd64 ;; Linux-ARM64) p=linux-arm64 ;; macOS-ARM64) p=darwin-arm64 ;; *) p=darwin-amd64 ;;
+          esac
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: agent-transcript-${{ steps.todo.outputs.issue }}-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.json.age
+          retention-days: 30
+          if-no-files-found: ignore
+
+  fail:
+    if: >-
+      github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'owner-checks') &&
+      github.event.comment.user.login == github.repository_owner && startsWith(github.event.comment.body, 'fail ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: start
+        run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
+
+      - id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
+          plugins: mattpocock-skills@claude-plugins-official
+          settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
+          claude_args: |
+            --model opus
+            --allowedTools "Read,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched."
+          prompt: |
+            The owner reports a failed check on issue #${{ github.event.issue.number }} ("Owner checks") in
+            ${{ github.repository }}. Their comment (${{ github.event.comment.html_url }}):
+
+            ${{ github.event.comment.body }}
+
+            The issue's tool is `python3 .github/agent-runner/owner-checks.py` (read its --help first). Never edit the
+            issue body yourself. You change no code and open no pull request.
+            1. Find the item: `list --id <id>`. Read its spec issue and the pull request that added it.
+            2. File a bug in this repository. Its body is an agent brief: what the check expected, what the owner
+               saw (quote them), the spec and pull request, where in the code the behaviour lives as far as you can
+               tell from reading it, and how to tell it is fixed. When what to fix is clear enough for an agent, add
+               the `ready-for-agent` label last. When it is not (you can't tell what is wrong from the code and the
+               owner's words), label it `needs-info` and ask the owner the one question that would settle it.
+            3. `set <id> failed --note "#<bug>"`.
+            4. Reply to the owner's comment in one line: the bug's number, and whether an agent has started on it.
+
+      # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
+      - name: Save the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          KEY: ${{ vars.AGENT_LOG_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -f "$EXECUTION_FILE" ]] || { echo "no transcript"; exit 0; }
+          [[ -n "$KEY" ]] || { echo "::warning::AGENT_LOG_KEY is not set, so the transcript is not saved"; exit 0; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) p=linux-amd64 ;; Linux-ARM64) p=linux-arm64 ;; macOS-ARM64) p=darwin-arm64 ;; *) p=darwin-amd64 ;;
+          esac
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: agent-transcript-${{ github.event.issue.number }}-fail-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.json.age
+          retention-days: 30
+          if-no-files-found: ignore

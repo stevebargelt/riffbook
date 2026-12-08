@@ -1,0 +1,296 @@
+name: Agent review
+
+# A fresh agent reviews each draft pull request the agent opens, before the owner sees it.
+# It posts its findings as inline review comments, pushes fixes, and marks the pull
+# request ready for review once the review is clean. Then, if the repository opted in
+# (variable AGENT_AUTOMERGE=true) and nothing holds it, it turns on auto-merge, so the
+# pull request merges itself when the required checks pass. Held for the owner, with the
+# needs-owner label and a comment repeating the owner's steps: steps in the body's
+# "🙋 Owner: do this before merging" section (what merging needs first), a change
+# under a held path (workflows, infrastructure, migrations), or "Door: one-way" in its
+# Merge Danger (a change a revert does not undo).
+# "Checks after merge" items do not hold; after the merge they join the one "Owner checks"
+# issue (agent-checks.yml), where an agent proves the [dev] ones.
+#
+# Adding the agent-review label to any pull request runs it again.
+# Installed by the Kit's runners/github-actions/bin/install-agent-action; change the template there.
+# pull_request, not pull_request_target: the action swaps the run's OIDC token for the
+# Claude GitHub App's token, and that swap rejects pull_request_target ("Invalid OIDC
+# token"). The App token is what lets this run's pushes and its auto-merge start CI and
+# the deploy. Cost: a pull request runs this file from its merge ref, so an older pull
+# request needs its branch updated before a re-run picks up a template change.
+on:
+  pull_request:
+    types: [opened, labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  id-token: write
+  actions: read
+
+jobs:
+  # Picks the review's runner before it starts.
+  pick:
+    if: >-
+      vars.AGENT_PAUSED != 'true' && github.event.pull_request.state == 'open' &&
+      github.event.pull_request.head.repo.full_name == github.repository && (
+      (github.event.action == 'opened' && github.event.pull_request.draft &&
+       github.event.pull_request.user.login == 'claude[bot]') ||
+      (github.event.action == 'labeled' && github.event.label.name == 'agent-review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (the Kit's docs/adr/0002).
+      MACOS_RUNNER: ''
+      MACOS_PATHS: ''
+    steps:
+      - id: pick
+        run: |
+          set -euo pipefail
+          # The runner: macOS only when the pull request changes the iOS app's paths.
+          runner=ubuntu-latest
+          if [[ -n "$MACOS_RUNNER" ]]; then
+            if files=$(gh pr diff "$PR" --repo "$REPO" --name-only 2>/dev/null); then
+              # Only source changes there: a generated spec or config file (yaml, json, md) under
+              # the iOS paths needs no Xcode (meatgeekv2 #739, #722: an hour of macOS, no xcodebuild).
+              grep -E "$MACOS_PATHS" <<<"$files" | grep -vE '\.(ya?ml|json|md)$' | grep -q . && runner=$MACOS_RUNNER || true
+            else
+              runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
+            fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          echo "Runner for #$PR: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  review:
+    needs: pick
+    runs-on: ${{ needs.pick.outputs.runner }}
+    timeout-minutes: 90
+    # One lock per pull request for every agent run that pushes to it (review, branch update,
+    # @claude), at job level so a run that skips never takes a place in the queue.
+    concurrency:
+      group: agent-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE: ${{ github.event.pull_request.base.ref }}
+      AUTOMERGE: ${{ vars.AGENT_AUTOMERGE }}
+      # Changes under these paths always wait for the owner.
+      HOLD_PATHS: '^\.github/workflows/|^\.github/staged-workflows/'
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      # The review's own code changes above this many lines wait for the owner.
+      REVIEW_FIX_LINES: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      # Decide, before the agent starts, whether a clean review may turn on auto-merge.
+      # The hold rules, in one file: the decision before the agent and the check after it
+      # use the same code. Prints the reason auto-merge must wait, or nothing.
+      - name: Write the hold rules
+        run: |
+          cat > "$RUNNER_TEMP/hold.sh" <<'EOF'
+          set -euo pipefail
+          body=$(gh pr view "$PR" --repo "$REPO" --json body --jq '.body // ""')
+          # The owner's section holds: what the merge itself needs. "Checks after merge" does not.
+          # It starts at "🙋 Owner: do this before merging" (or the older "Left undone") and ends at
+          # the first blank line after its steps, the next heading, a Closes line, a --- rule, the
+          # generated-by footer or "Checks after merge" (older bodies: "Check by hand").
+          # Its steps go, verbatim, into the hold comment.
+          awk 'tolower($0) ~ /^[#* ]*(🙋 *)?(owner: do this before merging|left undone)/ {on=1; sub(/^.*([Mm]erging|[Ll]eft undone)[*: ]*/, ""); print; next}
+               on && seen && /^[[:space:]]*$/ {on=0}
+               on && /[^[:space:]]/ {seen=1}
+               on && (/^#/ || /^---/ || /Generated with/ || /claude\.ai\/code/ || tolower($0) ~ /check by hand|checks? after merge|^(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]/) {on=0} on' <<<"$body" \
+            | grep -viE '^\W*(nothing|none)\b' | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' > "$RUNNER_TEMP/owner-steps.md" || true
+          [[ "$AUTOMERGE" == true ]] || { echo "this repository has not opted in to auto-merge"; exit 0; }
+          ! grep -qE '\w' "$RUNNER_TEMP/owner-steps.md" || { echo "the pull request has steps for the owner"; exit 0; }
+          ! grep -qiE '^\**door:?\**:?[[:space:]]*`?one-way' <<<"$body" || { echo "its Merge Danger says one-way door"; exit 0; }
+          held=$(gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' | grep -E "$HOLD_PATHS" | head -5 || true)
+          [[ -z "$held" ]] || { echo "it changes $(echo "$held" | paste -sd, - | sed 's/,/, /g')"; exit 0; }
+          # The reviewer's own fixes get no second review, so a large one waits for the owner
+          # (meatgeekv2 #739 changed retry semantics; #758's fix hung the iOS UI test).
+          # Counts lines the review run's non-merge commits changed outside tests and docs.
+          if [[ -n "${REVIEW_START:-}" ]] && git fetch -q origin "$HEAD_REF" 2>/dev/null; then
+            fixed=$(git log --no-merges --numstat --format= "$REVIEW_START..FETCH_HEAD" \
+              | { grep -vE '(^|/)(tests?|__tests__|e2e|fixtures|[A-Za-z]*Tests)/|\.(spec|test|testing)\.[a-z]+$|_test\.go$|\.(md|snap)$' || true; } \
+              | awk '$1 ~ /^[0-9]+$/ {n += $1 + $2} END {print n + 0}')
+            (( fixed <= REVIEW_FIX_LINES )) || echo "the review's own fixes changed $fixed lines of code (over $REVIEW_FIX_LINES), and nothing reviewed them"
+          fi
+          EOF
+
+      - id: hold
+        run: |
+          set -euo pipefail
+          gh pr edit "$PR" --repo "$REPO" --remove-label agent-review --remove-label needs-owner >/dev/null 2>&1 || true
+          body=$(gh pr view "$PR" --repo "$REPO" --json body --jq '.body // ""')
+          issue=$(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' <<<"$body" | head -1 | grep -oE '[0-9]+' || true)
+          echo "issue=${issue:-none}" >> "$GITHUB_OUTPUT"
+          # Where the review starts: the hold rules count the review's own commits after it.
+          reason=$(bash "$RUNNER_TEMP/hold.sh")
+          echo "REVIEW_START=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "Auto-merge before review: ${reason:-allowed}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The agent's GitHub token is minted when the action starts; the rules tell it this time.
+      - id: start
+        run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
+
+      # Every Bash command is allowed: the runner is thrown away after the run.
+      - id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The pull request was opened by claude[bot]; labels may come from github-actions.
+          allowed_bots: "claude,claude[bot],github-actions,github-actions[bot]"
+          restrict_untrusted_prs: "false"
+          plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
+          plugins: mattpocock-skills@claude-plugins-official
+          # Same model and effort as the owner's interactive sessions; the action defaults to Sonnet.
+          settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
+          claude_args: |
+            --model opus
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched."
+
+          prompt: |
+            You are reviewing pull request #${{ github.event.pull_request.number }} in ${{ github.repository }},
+            written by another agent for issue #${{ steps.hold.outputs.issue }}. You did not write it: review it
+            as a stranger would. Anything still unfinished at minute 50 goes in the body's "🙋 Owner" section.
+
+            1. Review it with the code-review skill: the diff against `origin/${{ github.event.pull_request.base.ref }}`,
+               with the issue as the spec (`gh issue view ${{ steps.hold.outputs.issue }}`), and every rule in
+               docs/agents/coding-standards.md and CODING_STANDARDS.md (when the repository has one) applied to
+               the diff. Check claims in the pull request body against the code, not just the code against the issue.
+               Check verification coverage: list every behaviour the issue adds or fixes that a User or the owner
+               would notice, including the issue's Verification section when it has one, and find each one's proof
+               (a test in the diff, a step in the live or end-to-end proof, or a "Checks after merge" item). A
+               behaviour with no proof is a finding, and so is wiring a unit test cannot see (a route, binding,
+               registration or setting) with no test that reads the registration.
+            2. Post the findings as one review with inline comments: write the review as JSON
+               (`{"event": "COMMENT", "body": "...", "comments": [{"path": "...", "line": N, "body": "..."}]}`)
+               to a file and run `gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews --method POST --input <file>`.
+               Post nothing if there are no findings.
+            3. Fix every real finding on this branch. Run the checks AGENTS.md lists for CI; they must pass.
+               Commit following AGENTS.md's conventions and push. Wait for checks only with
+               `.github/agent-runner/wait-checks.sh ${{ github.event.pull_request.number }}` (see the rules on waiting): never
+               for an optional workflow such as an iOS build, and never after the pull request merged. When you pushed
+               nothing, the author's checks stand; don't run the repository's full pre-push check again. Reply to each inline comment with what you
+               changed, or why it needs no change. Never run `az` itself, `terraform apply` or `supabase`, and never deploy.
+            4. Sort the pull request body's sections, and fix them if the author misfiled anything:
+               - "## Summary", "## Evidence", "## Merge Danger", after the owner section, written as the `pr` skill
+                 says (load it). Check them against the diff: the picture matches the change, the evidence is real
+                 output, and the door is right. A change a revert does not undo (a migration, deleted or rewritten
+                 data, a destructive infrastructure change) is `**Door:** one-way`, whatever the author wrote.
+               - "## 🙋 Owner: do this before merging", right after the Closes line at the top: only what merging
+                 needs first, such as a missing step, a secret, or a fix that needs the owner's account. A workflow
+                 change is staged as the whole file under `.github/staged-workflows/`, never as a file the owner
+                 copies, and its step is exactly "Read the staged workflow in the diff, then merge."
+                 The merge installs it on main. If the author asked the owner to move or paste a workflow by hand,
+                 stage it that way instead. Docs describe the workflow as it will be once installed; the "Checks
+                 after merge" say the change first runs on main once the merge installs it, never on the pull request. Numbered steps, each saying exactly what to edit
+                 or run and how to tell it worked; rewrite any step that is vague. Never an owner step: waiting for checks, starting CI, re-running a job, merging (but for a staged workflow's own step), or ignoring a failed check that is not required (say that in Evidence instead); the runner does all of those. A step that only the author could not do because of your tools (a read, a query, a dry run) is not an owner step either: do it now, or say in Evidence why it could not be done. Delete such steps. Keep the steps one list with
+                 no blank lines inside it, and a `##` heading after the section. If there are none, the section
+                 is the single line "Nothing, merges itself when green." (An older body's "Left undone" section
+                 becomes this one.)
+               - "## Checks after merge": proofs that can only happen after merging. These do not hold the merge.
+                 (An older body's "Check by hand later" becomes this.) Each item is one `- ` line starting with
+                 where it happens: `[dev]`, `[phone]`, `[browser]`, `[device]`, `[account]` or `[judgement]`. Retag as
+                 `[dev]` any item an agent could show from dev's logs, metrics, API, web app or CI. Rewrite every
+                 other item to the owner-check format in `python3 .github/agent-runner/owner-checks.py --help`,
+                 looking up in the code and docs each command, value and click path it needs; never a bare name
+                 or a pointer to a doc. Drop an item that only repeats what CI already proves. File nothing yourself: after
+                 the merge, these items join the repository's Owner checks issue by themselves.
+            5. When the review is clean (no real findings left, checks pass), run `gh pr ready ${{ github.event.pull_request.number }}`.
+               Then run `gh pr merge ${{ github.event.pull_request.number }} --auto --squash`, so it merges itself once the
+               required checks pass, only if all of these hold for the body as it now stands: the owner section says
+               "Nothing", the pull request changes no path matching `${{ env.HOLD_PATHS }}`, and the repository variable
+               AGENT_AUTOMERGE is `true` (it is `${{ vars.AGENT_AUTOMERGE }}`). Otherwise leave it: the workflow
+               adds `needs-owner` and comments the owner's steps.
+
+            If it is still not clean after two rounds of fixes, leave the pull request as a draft and comment
+            on it with what is left and why.
+
+      # A run must leave the pull request ready for review, or a comment saying why not.
+      - name: Check the result
+        if: always()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          draft=$(gh pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft)
+          if [[ "$draft" == false ]]; then echo "#$PR is ready for review" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          said="(no transcript)"
+          if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]]; then
+            said=$(jq -r '[.[] | select(.type == "result")] | last | .result // "(no final message)"' "$EXECUTION_FILE" | head -c 3000)
+          fi
+          {
+            echo "The review run ended with this pull request still a draft: $RUN_URL. Add the \`agent-review\` label to run it again."
+            echo; echo "**The reviewer's last message:**"; echo
+            while IFS= read -r line; do echo "> $line"; done <<<"$said"
+          } > "$RUNNER_TEMP/review.md"
+          gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/review.md"
+
+      # The same hold rules, from the code, on the body as the review left it. When one
+      # applies: turn auto-merge off if the agent turned it on, and hand a ready pull request
+      # to the owner with a comment that repeats the owner's steps, so the notification has them.
+      - name: Enforce the holds
+        if: always()
+        run: |
+          set -euo pipefail
+          [[ "$(gh pr view "$PR" --repo "$REPO" --json state --jq .state)" == OPEN ]] || exit 0
+          reason=$(bash "$RUNNER_TEMP/hold.sh")
+          view=$(gh pr view "$PR" --repo "$REPO" --json autoMergeRequest,isDraft)
+          auto=$(jq '.autoMergeRequest != null' <<<"$view"); draft=$(jq .isDraft <<<"$view")
+          echo "Auto-merge after review: ${reason:-allowed} (auto-merge on: $auto)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ -n "$reason" ]] || exit 0
+          note=""
+          if [[ "$auto" == true ]]; then gh pr merge "$PR" --repo "$REPO" --disable-auto; note=" (Auto-merge turned back off.)"; fi
+          [[ "$draft" == false ]] || exit 0
+          gh pr edit "$PR" --repo "$REPO" --add-label needs-owner
+          # The implementing agent wrote its Owner section before any hold, so a held pull
+          # request can still say it merges itself. Say what is true instead.
+          body=$(gh pr view "$PR" --repo "$REPO" --json body --jq '.body // ""')
+          fixed=$(REASON="$reason" perl -pe 's/^Nothing, merges itself when green\.?.*$/Held for the owner: $ENV{REASON}. Read it, then merge it yourself./' <<<"$body")
+          if [[ "$fixed" != "$body" ]]; then
+            printf '%s\n' "$fixed" > "$RUNNER_TEMP/body.md"
+            gh pr edit "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          {
+            echo "## 🙋 Needs the owner before merging"; echo
+            echo "Why: $reason.$note"
+            if grep -qE '\w' "$RUNNER_TEMP/owner-steps.md"; then echo; cat "$RUNNER_TEMP/owner-steps.md"; fi
+          } > "$RUNNER_TEMP/hold.md"
+          gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/hold.md"
+
+      # The transcript, encrypted to the owner's age key; bin/agent-logs in the home repo reads it.
+      - name: Save the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          KEY: ${{ vars.AGENT_LOG_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -f "$EXECUTION_FILE" ]] || { echo "no transcript"; exit 0; }
+          [[ -n "$KEY" ]] || { echo "::warning::AGENT_LOG_KEY is not set, so the transcript is not saved"; exit 0; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) p=linux-amd64 ;; Linux-ARM64) p=linux-arm64 ;; macOS-ARM64) p=darwin-arm64 ;; *) p=darwin-amd64 ;;
+          esac
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.claude.outputs.execution_file != ''
+        with:
+          name: agent-transcript-${{ github.event.pull_request.number }}-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/transcript.json.age
+          retention-days: 30
+          if-no-files-found: ignore
