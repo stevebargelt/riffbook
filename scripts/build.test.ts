@@ -290,7 +290,117 @@ describe("handing the renderer's port from process to process", () => {
     expect(sdk.queries).toHaveLength(0);
     expect(lastViewModel().interview.notice).toContain("the mattpocock-skills plugin is not installed");
   });
+
+  it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {
+    const sdk = standInAgentSdk();
+    const shell = path.join(ownerHome(), "fake-zsh");
+    // Stands in for the owner's shell: greets, then sets the PATH their startup files would.
+    writeFileSync(
+      shell,
+      '#!/bin/sh\n[ "$1" = -ilc ] || exit 1\necho "Welcome back"\nPATH=/opt/homebrew/bin:/usr/bin:/bin; export PATH\nexec /bin/sh -c "$2"\n',
+      { mode: 0o755 },
+    );
+    const { typeTurn } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: shell, PATH: "/usr/bin:/bin" });
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options.env).toMatchObject({ PATH: "/opt/homebrew/bin:/usr/bin:/bin" });
+  });
+
+  it("the packaged agent host runs the claude binary unpacked beside app.asar, not the one inside it", () => {
+    const sdk = standInAgentSdk();
+    const resources = packagedResources();
+    const { typeTurn } = runAgentHost(
+      sdk,
+      { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
+      {
+        filename: path.join(resources, "app.asar", "dist", "agent-host.js"),
+        platform: "darwin",
+        arch: "arm64",
+      },
+    );
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options.pathToClaudeCodeExecutable).toBe(
+      path.join(
+        resources,
+        "app.asar.unpacked",
+        "node_modules",
+        "@anthropic-ai",
+        "claude-agent-sdk-darwin-arm64",
+        "claude",
+      ),
+    );
+  });
+
+  it("the agent host leaves the claude binary for the Agent SDK to find when it is not packaged", () => {
+    const sdk = standInAgentSdk();
+    // Run from the repository's dist/, as `pnpm start` does, where the real SDK is installed.
+    const { typeTurn } = runAgentHost(
+      sdk,
+      { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
+      { filename: path.join(root, "dist", "agent-host.js"), platform: process.platform, arch: process.arch },
+    );
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options).not.toHaveProperty("pathToClaudeCodeExecutable");
+  });
 });
+
+describe("packaging the Mac app", () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+
+  it("builds the bundles first, then an arm64 Riffbook.app from them", () => {
+    expect(pkg.scripts.package).toBe("pnpm build && electron-builder --mac --arm64 --publish never");
+    expect(pkg.build.productName).toBe("Riffbook");
+    expect(pkg.build.files).toContain("dist/**/*");
+    expect(pkg.build.mac.target).toEqual([{ target: "dir", arch: ["arm64"] }]);
+  });
+
+  it("signs the app ad hoc, without the hardened runtime an ad-hoc signature cannot launch with", () => {
+    expect(pkg.build.mac).toMatchObject({ identity: "-", hardenedRuntime: false });
+  });
+
+  it("unpacks the Agent SDK and its darwin-arm64 claude binary from app.asar, and keeps the SDK out of the bundles", () => {
+    expect(pkg.build.asar).toBe(true);
+    expect(pkg.build.asarUnpack).toEqual([
+      "node_modules/@anthropic-ai/claude-agent-sdk/**",
+      "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
+    ]);
+    const agentHost = readFileSync(path.join(outdir, "agent-host.js"), "utf8");
+    expect(agentHost).toContain('require("@anthropic-ai/claude-agent-sdk")');
+  });
+});
+
+/**
+ * The Resources folder of a packaged app as electron-builder lays it out: the SDK and its
+ * darwin-arm64 binary inside app.asar (here a plain folder) and unpacked beside it.
+ */
+function packagedResources(): string {
+  const resources = ownerHome();
+  for (const archive of ["app.asar", "app.asar.unpacked"]) {
+    const modules = path.join(resources, archive, "node_modules", "@anthropic-ai");
+    mkdirSync(path.join(modules, "claude-agent-sdk"), { recursive: true });
+    writeFileSync(
+      path.join(modules, "claude-agent-sdk", "package.json"),
+      JSON.stringify({
+        name: "@anthropic-ai/claude-agent-sdk",
+        main: "sdk.mjs",
+        exports: { ".": { default: "./sdk.mjs" } },
+      }),
+    );
+    writeFileSync(path.join(modules, "claude-agent-sdk", "sdk.mjs"), "");
+    mkdirSync(path.join(modules, "claude-agent-sdk-darwin-arm64"), { recursive: true });
+    writeFileSync(
+      path.join(modules, "claude-agent-sdk-darwin-arm64", "package.json"),
+      JSON.stringify({ name: "@anthropic-ai/claude-agent-sdk-darwin-arm64" }),
+    );
+    writeFileSync(path.join(modules, "claude-agent-sdk-darwin-arm64", "claude"), "");
+  }
+  return resources;
+}
 
 /** A home folder whose `~/.claude/plugins/installed_plugins.json` lists the given plugins. */
 function ownerHome(
@@ -363,7 +473,11 @@ function standInAgentSdk() {
 }
 
 /** Runs the bundled agent host with a stand-in Agent SDK and links it to a fake renderer port. */
-function runAgentHost(sdk: ReturnType<typeof standInAgentSdk>, env: Record<string, string>) {
+function runAgentHost(
+  sdk: ReturnType<typeof standInAgentSdk>,
+  env: Record<string, string>,
+  where?: { filename: string; platform: string; arch: string },
+) {
   let onParentMessage: ((event: { data: unknown; ports: unknown[] }) => void) | undefined;
   let onPortMessage: ((event: { data: unknown }) => void) | undefined;
   const sent: Array<{ viewModel: ViewModel }> = [];
@@ -374,7 +488,11 @@ function runAgentHost(sdk: ReturnType<typeof standInAgentSdk>, env: Record<strin
       process: {
         parentPort: { on: (_: string, handler: typeof onParentMessage) => (onParentMessage = handler) },
         env,
+        platform: where?.platform,
+        arch: where?.arch,
       },
+      // Where the bundle runs from; undefined (as in the other tests) finds no SDK to resolve.
+      __filename: where?.filename,
       setTimeout,
       clearTimeout,
       queueMicrotask,
