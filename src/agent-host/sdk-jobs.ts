@@ -21,6 +21,8 @@ export interface JobWorld {
   loginShellPath(): string | undefined;
   /** The text of `~/.claude/plugins/installed_plugins.json`, or null if missing. */
   installedPlugins(): string | null;
+  /** The `claude` binary to run, or undefined to let the Agent SDK find its own. */
+  claudeExecutable: string | undefined;
   /** The folder Jobs run in. */
   cwd: string;
 }
@@ -56,6 +58,7 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
     prompt: input,
     options: {
       cwd: world.cwd,
+      ...(world.claudeExecutable && { pathToClaudeCodeExecutable: world.claudeExecutable }),
       env: jobEnv(world.env, world.loginShellPath()),
       settingSources: [],
       plugins: jobPlugins(installedPlugins),
