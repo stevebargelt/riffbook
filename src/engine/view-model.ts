@@ -1,6 +1,8 @@
 // What the renderer draws, and all it ever receives: plain data, never raw agent events.
 // Text is data too: the renderer sets it as text, never as HTML.
 
+import type { QuestionTag } from "./adapters";
+
 export interface InterviewEntry {
   id: string;
   speaker: "owner" | "agent";
@@ -29,16 +31,37 @@ export interface MicState {
   live: boolean;
 }
 
+/** One open question, as the Questions tab shows it. */
+export interface QuestionView {
+  id: string;
+  spoken: string;
+  tag: QuestionTag;
+  recommended: string;
+  longForm: string;
+}
+
 export interface ViewModel {
   interview: {
     entries: InterviewEntry[];
     /** The words of the turn the owner is speaking now, before it ends; "" when none. */
     live: string;
+    /** A message the owner must act on, such as signing in to Claude; null when none. */
+    notice: string | null;
   };
   voice: {
     settings: VoiceSettings;
     mic: MicState;
     /** Whether a Deepgram key is stored. The key itself never leaves the agent host. */
     hasDeepgramKey: boolean;
+  };
+  work: {
+    questions: {
+      /** Questions already put to the owner and not yet dropped, oldest first. */
+      asked: QuestionView[];
+      /** Questions waiting to be asked, in the order they will be asked. */
+      queued: QuestionView[];
+    };
+    /** The Activity tab: the Interviewer's text output, as it streams. */
+    activity: string;
   };
 }

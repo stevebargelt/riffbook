@@ -4,6 +4,16 @@ import { createSessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
 import { linkRenderer, type HostMessage } from "./renderer-link";
 
+const emptyViewModel = {
+  interview: { entries: [], live: "", notice: null },
+  voice: {
+    settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
+    mic: { muted: false, mode: "open", holding: false, live: true },
+    hasDeepgramKey: false,
+  },
+  work: { questions: { asked: [], queued: [] }, activity: "" },
+};
+
 // A real MessageChannel stands in for Electron's: the link only needs send and receive.
 const open: MessagePort[] = [];
 afterEach(() => {
@@ -43,7 +53,7 @@ describe("agent host ↔ renderer link", () => {
     const [first] = await nextMessages(1);
 
     expect(first).toEqual({ type: "view-model", viewModel: engine.viewModel() });
-    expect(first!.viewModel.interview).toEqual({ entries: [], live: "" });
+    expect(first).toEqual({ type: "view-model", viewModel: emptyViewModel });
   });
 
   it("passes mic audio from the renderer to speech-to-text", async () => {

@@ -10,7 +10,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export async function build(outdir = path.join(root, "dist")) {
   await rm(outdir, { recursive: true, force: true });
-  const node = { bundle: true, platform: "node", format: "cjs", target: "node22", external: ["electron"] };
+  // The Agent SDK stays out of the bundle: it is loaded from node_modules with the
+  // `claude` binary it ships beside it.
+  const node = {
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    external: ["electron", "@anthropic-ai/claude-agent-sdk"],
+  };
 
   await Promise.all([
     esbuild({

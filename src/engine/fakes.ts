@@ -4,7 +4,10 @@
 import type {
   Clock,
   IssueTracker,
+  Job,
+  JobCalls,
   Jobs,
+  JobSpec,
   Keys,
   NewIssue,
   PrototypeRunner,
@@ -111,16 +114,55 @@ export class FakeSpeech implements Speech {
   }
 }
 
-export class FakeJobs implements Jobs {
+/**
+ * A Job the test scripts: it records the turns it is sent, and the test plays its tool
+ * calls through `calls`, the same object the real adapter's `ask`, `drop` and `reply`
+ * tools call. A real Job's subprocess can still finish a tool call after it is closed, so
+ * the test may play calls after `close` too.
+ */
+export class FakeJob implements Job {
   readonly turns: string[] = [];
   readonly liveWords: string[] = [];
+  closed = false;
+
+  constructor(
+    readonly spec: JobSpec,
+    private readonly engineCalls: JobCalls,
+  ) {}
+
+  /** The Job's tool calls, as the engine receives them. */
+  get calls(): JobCalls {
+    return this.engineCalls;
+  }
 
   sendTurn(text: string): void {
+    // As the real Job does, a closed Job drops the turn.
+    if (this.closed) return;
     this.turns.push(text);
   }
 
   sendLiveWords(text: string): void {
+    if (this.closed) return;
     this.liveWords.push(text);
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
+export class FakeJobs implements Jobs {
+  readonly started: FakeJob[] = [];
+
+  start(spec: JobSpec, calls: JobCalls): FakeJob {
+    const job = new FakeJob({ ...spec }, calls);
+    this.started.push(job);
+    return job;
+  }
+
+  /** The Jobs not yet closed. */
+  running(): FakeJob[] {
+    return this.started.filter((job) => !job.closed);
   }
 }
 

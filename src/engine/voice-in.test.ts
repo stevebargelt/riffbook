@@ -7,7 +7,12 @@ function setUp(startAt = 1_000) {
   const engine = createSessionEngine(fakes.adapters);
   const flux = fakes.turnEvents;
   const entries = () => engine.viewModel().interview.entries.map((e) => e.text);
-  return { engine, fakes, flux, entries };
+  /** The turns sent to the Jobs, without the Skill command the first one starts the Interviewer with. */
+  const sentTurns = () =>
+    fakes.jobs.started
+      .flatMap((job) => job.turns)
+      .map((turn) => turn.replace(/^\/mattpocock-skills:grilling /, ""));
+  return { engine, fakes, flux, entries, sentTurns };
 }
 
 const frame = () => new ArrayBuffer(2_560);
@@ -25,16 +30,27 @@ describe("Session engine: the live transcript", () => {
     expect(entries()).toEqual([]);
   });
 
-  it("sends live words to the Jobs as they grow, without starting a turn", () => {
-    const { fakes, flux } = setUp();
+  it("sends live words to the Interviewer as they grow, without starting a turn", () => {
+    const { engine, fakes, flux, sentTurns } = setUp();
+    engine.typedTurn("A recipe app");
 
     flux.emit({ type: "StartOfTurn" });
     flux.emit({ type: "Update", transcript: "offline" });
     flux.emit({ type: "Update", transcript: "offline" });
     flux.emit({ type: "Update", transcript: "offline mode" });
 
-    expect(fakes.jobs.liveWords).toEqual(["offline", "offline mode"]);
-    expect(fakes.jobs.turns).toEqual([]);
+    expect(fakes.jobs.started).toHaveLength(1);
+    expect(fakes.jobs.started[0]!.liveWords).toEqual(["offline", "offline mode"]);
+    expect(sentTurns()).toEqual(["A recipe app"]);
+  });
+
+  it("starts no Interviewer for live words alone", () => {
+    const { fakes, flux } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "offline" });
+
+    expect(fakes.jobs.started).toEqual([]);
   });
 
   it("tells listeners about each change to the live transcript", () => {
@@ -51,25 +67,25 @@ describe("Session engine: the live transcript", () => {
 
 describe("Session engine: end of a spoken turn", () => {
   it("ends the turn 1.5 s after Flux's EndOfTurn, not before", () => {
-    const { engine, fakes, flux, entries } = setUp(10_000);
+    const { engine, fakes, flux, entries, sentTurns } = setUp(10_000);
 
     flux.emit({ type: "StartOfTurn" });
     flux.emit({ type: "Update", transcript: "What about sync" });
     flux.emit({ type: "EndOfTurn", transcript: "What about sync?" });
     fakes.clock.advance(1_499);
     expect(entries()).toEqual([]);
-    expect(fakes.jobs.turns).toEqual([]);
+    expect(sentTurns()).toEqual([]);
 
     fakes.clock.advance(1);
     expect(engine.viewModel().interview.entries).toEqual([
-      { id: "turn-1", speaker: "owner", text: "What about sync?", at: 11_500 },
+      { id: "entry-1", speaker: "owner", text: "What about sync?", at: 11_500 },
     ]);
-    expect(fakes.jobs.turns).toEqual(["What about sync?"]);
+    expect(sentTurns()).toEqual(["What about sync?"]);
     expect(engine.viewModel().interview.live).toBe("");
   });
 
   it("new words inside the hold cancel it, and the turn carries on with them", () => {
-    const { fakes, flux, entries } = setUp();
+    const { fakes, flux, entries, sentTurns } = setUp();
 
     flux.emit({ type: "StartOfTurn" });
     flux.emit({ type: "EndOfTurn", transcript: "I want a recipe app" });
@@ -82,7 +98,7 @@ describe("Session engine: end of a spoken turn", () => {
     flux.emit({ type: "EndOfTurn", transcript: "that works offline" });
     fakes.clock.advance(1_500);
     expect(entries()).toEqual(["I want a recipe app that works offline"]);
-    expect(fakes.jobs.turns).toEqual(["I want a recipe app that works offline"]);
+    expect(sentTurns()).toEqual(["I want a recipe app that works offline"]);
   });
 
   it("new words alone inside the hold cancel it, without a StartOfTurn", () => {
@@ -118,13 +134,13 @@ describe("Session engine: end of a spoken turn", () => {
   });
 
   it('"go ahead" ends the turn at once, sends Flux ForceEndTurn, and leaves the words out', () => {
-    const { engine, fakes, flux, entries } = setUp();
+    const { engine, fakes, flux, entries, sentTurns } = setUp();
 
     flux.emit({ type: "StartOfTurn" });
     flux.emit({ type: "Update", transcript: "Make it dark mode. Go ahead" });
 
     expect(entries()).toEqual(["Make it dark mode."]);
-    expect(fakes.jobs.turns).toEqual(["Make it dark mode."]);
+    expect(sentTurns()).toEqual(["Make it dark mode."]);
     expect(fakes.turnEvents.forcedEnds).toBe(1);
     expect(engine.viewModel().interview.live).toBe("");
   });
@@ -167,30 +183,42 @@ describe("Session engine: end of a spoken turn", () => {
   });
 
   it("an empty EndOfTurn adds no turn", () => {
-    const { fakes, flux, entries } = setUp();
+    const { fakes, flux, entries, sentTurns } = setUp();
 
     flux.emit({ type: "StartOfTurn" });
     flux.emit({ type: "EndOfTurn", transcript: "   " });
     fakes.clock.advance(1_500);
 
     expect(entries()).toEqual([]);
-    expect(fakes.jobs.turns).toEqual([]);
+    expect(sentTurns()).toEqual([]);
   });
 });
 
 describe("Session engine: typed and spoken turns share one path", () => {
+  it("a spoken first turn starts the Interviewer, as a typed one does", () => {
+    const { fakes, flux } = setUp();
+
+    flux.emit({ type: "EndOfTurn", transcript: "A tiny plant app" });
+    fakes.clock.advance(1_500);
+
+    expect(fakes.jobs.started.map((job) => job.spec)).toEqual([
+      { skill: "mattpocock-skills:grilling", interviewer: true },
+    ]);
+    expect(fakes.jobs.started[0]!.turns).toEqual(["/mattpocock-skills:grilling A tiny plant app"]);
+  });
+
   it("a typed turn and a spoken one land in the Interview pane and the Jobs alike", () => {
-    const { engine, fakes, flux } = setUp(0);
+    const { engine, fakes, flux, sentTurns } = setUp(0);
 
     engine.typedTurn("typed");
     flux.emit({ type: "EndOfTurn", transcript: "spoken" });
     fakes.clock.advance(1_500);
 
     expect(engine.viewModel().interview.entries).toEqual([
-      { id: "turn-1", speaker: "owner", text: "typed", at: 0 },
-      { id: "turn-2", speaker: "owner", text: "spoken", at: 1_500 },
+      { id: "entry-1", speaker: "owner", text: "typed", at: 0 },
+      { id: "entry-2", speaker: "owner", text: "spoken", at: 1_500 },
     ]);
-    expect(fakes.jobs.turns).toEqual(["typed", "spoken"]);
+    expect(sentTurns()).toEqual(["typed", "spoken"]);
   });
 
   it("a typed turn sent during the hold goes after the held spoken words, which end at once", () => {

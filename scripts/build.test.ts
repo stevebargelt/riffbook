@@ -1,17 +1,28 @@
 // The Electron wiring no unit test can run: these read what is registered instead.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sessionWindowOptions } from "../src/main/window-options";
+import type { ViewModel } from "../src/engine/view-model";
 import { ENGINE_PORT, RENDERER_PORT, USER_DATA_ARG } from "../src/shared/ports";
 // @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
 
 const root = path.resolve(__dirname, "..");
+const emptyViewModel = {
+  interview: { entries: [], live: "", notice: null },
+  voice: {
+    settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
+    mic: { muted: false, mode: "open", holding: false, live: true },
+    hasDeepgramKey: false,
+  },
+  work: { questions: { asked: [], queued: [] }, activity: "" },
+};
+
 let outdir: string;
 
 beforeAll(async () => {
@@ -71,11 +82,17 @@ describe("the app's wiring", () => {
 });
 
 // Runs a bundled process against a stand-in `electron`, to read what it listens for and sends.
-function runBundle(file: string, electron: unknown, globals: Record<string, unknown> = {}): void {
+function runBundle(
+  file: string,
+  electron: unknown,
+  globals: Record<string, unknown> = {},
+  standIns: Record<string, unknown> = {},
+): void {
   const realRequire = createRequire(path.join(root, "package.json"));
   const code = readFileSync(path.join(outdir, file), "utf8");
+  const modules: Record<string, unknown> = { electron, ...standIns };
   runInNewContext(code, {
-    require: (id: string) => (id === "electron" ? electron : realRequire(id)),
+    require: (id: string) => (id in modules ? modules[id] : realRequire(id)),
     module: { exports: {} },
     exports: {},
     __dirname: outdir,
@@ -158,7 +175,7 @@ describe("handing the renderer's port from process to process", () => {
       runBundle(
         "agent-host.js",
         {},
-        { process: { parentPort, argv: ["node", "agent-host.js", USER_DATA_ARG, userData] } },
+        { process: { parentPort, env: {}, argv: ["node", "agent-host.js", USER_DATA_ARG, userData] } },
       );
 
       onParentMessage!({ data: { type: "something-else" }, ports: [port] });
@@ -166,11 +183,7 @@ describe("handing the renderer's port from process to process", () => {
       onParentMessage!({ data: { type: RENDERER_PORT }, ports: [port] });
 
       expect(started).toBe(true);
-      expect(sent).toHaveLength(1);
-      expect(sent[0]).toMatchObject({
-        type: "view-model",
-        viewModel: { interview: { entries: [], live: "" }, voice: { hasDeepgramKey: false } },
-      });
+      expect(sent).toEqual([{ type: "view-model", viewModel: emptyViewModel }]);
     } finally {
       rmSync(userData, { recursive: true, force: true });
     }
@@ -191,7 +204,7 @@ describe("handing the renderer's port from process to process", () => {
       runBundle(
         "agent-host.js",
         {},
-        { process: { parentPort, argv: ["node", "agent-host.js", USER_DATA_ARG, userData] } },
+        { process: { parentPort, env: {}, argv: ["node", "agent-host.js", USER_DATA_ARG, userData] } },
       );
       onParentMessage!({ data: { type: RENDERER_PORT }, ports: [port] });
 
@@ -242,4 +255,230 @@ describe("handing the renderer's port from process to process", () => {
     expect(renderer).toContain(`"mic-frames"`);
     expect(worklet).toContain(`registerProcessor("mic-frames"`);
   });
+
+  it("the agent host starts the Interviewer as an Agent SDK query on the owner's login, and its ask tool fills the queue", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome();
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, {
+      HOME: home,
+      ANTHROPIC_API_KEY: "sk-ant-not-the-owners-login",
+      ANTHROPIC_AUTH_TOKEN: "token",
+      ANTHROPIC_PROFILE: "work",
+      SHELL: "/nonexistent/shell",
+      PATH: "/usr/bin:/bin",
+    });
+
+    typeTurn("A tiny plant-watering app");
+    const query = sdk.queries[0]!;
+    expect(sdk.queries).toHaveLength(1);
+    expect(await query.nextInput()).toMatchObject({
+      type: "user",
+      message: { role: "user", content: "/mattpocock-skills:grilling A tiny plant-watering app" },
+    });
+    const { options } = query;
+    expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(options.env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(options.env).not.toHaveProperty("ANTHROPIC_PROFILE");
+    expect(options.env).toMatchObject({ PATH: "/usr/bin:/bin" });
+    expect(options.systemPrompt).toMatchObject({ type: "preset", preset: "claude_code" });
+    expect((options.systemPrompt as { append: string }).append).toContain("mcp__riff__ask");
+    expect(options.includePartialMessages).toBe(true);
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining(["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply"]),
+    );
+    expect(options.settingSources).toEqual([]);
+    expect(options.cwd).toBe(home);
+    expect(options.plugins).toEqual([
+      { type: "local", path: "/plugins/stevieb-kit/0.4.0" },
+      { type: "local", path: "/plugins/mattpocock-skills/2.1.0" },
+      { type: "local", path: "/plugins/pstack/1.0.0" },
+    ]);
+    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "reply"]);
+
+    const asked = await query.tools.ask!({
+      spoken: "Who waters the plants now? I'd guess you.",
+      tag: "blocking",
+      recommended: "Me",
+      long_form: "Decides whether it is a shared app.",
+    });
+
+    expect(asked).toEqual({ content: [{ type: "text", text: "queued as q1" }] });
+    expect(lastViewModel().work.questions.asked).toEqual([
+      {
+        id: "q1",
+        spoken: "Who waters the plants now? I'd guess you.",
+        tag: "blocking",
+        recommended: "Me",
+        longForm: "Decides whether it is a shared app.",
+      },
+    ]);
+    expect(await query.tools.drop!({ id: "q9", reason: "stale" })).toMatchObject({ isError: true });
+
+    query.emit({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Notes" } },
+    });
+    await settle();
+    expect(lastViewModel().work.activity).toBe("Notes");
+  });
+
+  it("the agent host tells the owner to run `claude auth login` when the Agent SDK finds no login", async () => {
+    const sdk = standInAgentSdk();
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
+    typeTurn("hi");
+
+    sdk.queries[0]!.emit({
+      type: "assistant",
+      error: "authentication_failed",
+      parent_tool_use_id: null,
+      message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] },
+    });
+    await settle();
+
+    expect(lastViewModel().interview.notice).toContain("claude auth login");
+    expect(sdk.queries[0]!.closed).toBe(true);
+  });
+
+  it("the agent host tells the owner why the Interviewer stopped when a turn ends on any other error", async () => {
+    const sdk = standInAgentSdk();
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
+    typeTurn("hi");
+
+    sdk.queries[0]!.emit({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "API Error: Rate limit reached",
+      permission_denials: [],
+      parent_tool_use_id: null,
+    });
+    await settle();
+
+    expect(lastViewModel().interview.notice).toBe(
+      "The Interviewer stopped: API Error: Rate limit reached. Send a turn to start it again.",
+    );
+    expect(sdk.queries[0]!.closed).toBe(true);
+  });
+
+  it("the agent host names the missing plugin instead of starting an Interviewer whose Skill is not installed", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome({ "pstack@stevieb": [{ installPath: "/plugins/pstack/1.0.0" }] });
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: home, SHELL: "/nonexistent/shell" });
+    typeTurn("hi");
+    await settle();
+
+    expect(sdk.queries).toHaveLength(0);
+    expect(lastViewModel().interview.notice).toContain("the mattpocock-skills plugin is not installed");
+  });
 });
+
+/** A home folder whose `~/.claude/plugins/installed_plugins.json` lists the given plugins. */
+function ownerHome(
+  plugins: Record<string, unknown> = {
+    "stevieb-kit@stevieb": [{ installPath: "/plugins/stevieb-kit/0.4.0" }],
+    "mattpocock-skills@claude-plugins-official": [{ installPath: "/plugins/mattpocock-skills/2.1.0" }],
+    "pstack@stevieb": [{ installPath: "/plugins/pstack/1.0.0" }],
+  },
+): string {
+  const home = mkdtempSync(path.join(tmpdir(), "riffbook-home-"));
+  mkdirSync(path.join(home, ".claude", "plugins"), { recursive: true });
+  writeFileSync(path.join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+  homes.push(home);
+  return home;
+}
+const homes: string[] = [];
+afterAll(() => homes.forEach((home) => rmSync(home, { recursive: true, force: true })));
+
+/** Lets the agent host's message loop take what was emitted. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
+
+/** Stands in for @anthropic-ai/claude-agent-sdk, recording each query and its tools. */
+function standInAgentSdk() {
+  const queries: Array<{
+    options: Record<string, unknown>;
+    tools: Record<string, ToolHandler>;
+    nextInput(): Promise<unknown>;
+    emit(message: unknown): void;
+    closed: boolean;
+  }> = [];
+  const module = {
+    // Records each tool's handler; unlike the real SDK it does not check arguments against the shape.
+    tool: (name: string, _description: string, _shape: unknown, handler: ToolHandler) => ({ name, handler }),
+    createSdkMcpServer: (server: { tools: Array<{ name: string; handler: ToolHandler }> }) => server,
+    query({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Record<string, unknown> }) {
+      const input = prompt[Symbol.asyncIterator]();
+      const outbox: unknown[] = [];
+      let wake: (() => void) | undefined;
+      const servers = options.mcpServers as Record<
+        string,
+        { tools: Array<{ name: string; handler: ToolHandler }> }
+      >;
+      const record = {
+        options,
+        tools: Object.fromEntries(servers.riff!.tools.map((t) => [t.name, t.handler])),
+        nextInput: async () => (await input.next()).value,
+        emit(message: unknown) {
+          outbox.push(message);
+          wake?.();
+        },
+        closed: false,
+      };
+      queries.push(record);
+      return {
+        close: () => {
+          record.closed = true;
+        },
+        async *[Symbol.asyncIterator]() {
+          for (;;) {
+            while (outbox.length) yield outbox.shift();
+            await new Promise<void>((resolve) => (wake = resolve));
+          }
+        },
+      };
+    },
+  };
+  return { module, queries };
+}
+
+/** Runs the bundled agent host with a stand-in Agent SDK and links it to a fake renderer port. */
+function runAgentHost(sdk: ReturnType<typeof standInAgentSdk>, env: Record<string, string>) {
+  let onParentMessage: ((event: { data: unknown; ports: unknown[] }) => void) | undefined;
+  let onPortMessage: ((event: { data: unknown }) => void) | undefined;
+  const sent: Array<{ viewModel: ViewModel }> = [];
+  const userData = mkdtempSync(path.join(tmpdir(), "riffbook-userdata-"));
+  homes.push(userData);
+  runBundle(
+    "agent-host.js",
+    {},
+    {
+      process: {
+        parentPort: { on: (_: string, handler: typeof onParentMessage) => (onParentMessage = handler) },
+        env,
+        argv: ["node", "agent-host.js", USER_DATA_ARG, userData],
+      },
+      setTimeout,
+      clearTimeout,
+      queueMicrotask,
+    },
+    { "@anthropic-ai/claude-agent-sdk": sdk.module },
+  );
+  onParentMessage!({
+    data: { type: RENDERER_PORT },
+    ports: [
+      {
+        postMessage: (message: { viewModel: ViewModel }) => sent.push(message),
+        on: (event: string, handler: typeof onPortMessage) => {
+          if (event === "message") onPortMessage = handler;
+        },
+        start: () => {},
+      },
+    ],
+  });
+  return {
+    typeTurn: (text: string) => onPortMessage!({ data: { type: "typed-turn", text } }),
+    lastViewModel: () => sent.at(-1)!.viewModel,
+  };
+}
