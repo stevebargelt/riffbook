@@ -7,11 +7,17 @@ import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sessionWindowOptions } from "../src/main/window-options";
+import type { ViewModel } from "../src/engine/view-model";
 import { ENGINE_PORT, RENDERER_PORT } from "../src/shared/ports";
 // @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
 
 const root = path.resolve(__dirname, "..");
+const emptyViewModel = {
+  interview: { entries: [], notice: null },
+  work: { questions: { asked: [], queued: [] }, activity: "" },
+};
+
 let outdir: string;
 
 beforeAll(async () => {
@@ -71,11 +77,17 @@ describe("the app's wiring", () => {
 });
 
 // Runs a bundled process against a stand-in `electron`, to read what it listens for and sends.
-function runBundle(file: string, electron: unknown, globals: Record<string, unknown> = {}): void {
+function runBundle(
+  file: string,
+  electron: unknown,
+  globals: Record<string, unknown> = {},
+  standIns: Record<string, unknown> = {},
+): void {
   const realRequire = createRequire(path.join(root, "package.json"));
   const code = readFileSync(path.join(outdir, file), "utf8");
+  const modules: Record<string, unknown> = { electron, ...standIns };
   runInNewContext(code, {
-    require: (id: string) => (id === "electron" ? electron : realRequire(id)),
+    require: (id: string) => (id in modules ? modules[id] : realRequire(id)),
     module: { exports: {} },
     exports: {},
     __dirname: outdir,
@@ -160,6 +172,170 @@ describe("handing the renderer's port from process to process", () => {
     onParentMessage!({ data: { type: RENDERER_PORT }, ports: [port] });
 
     expect(started).toBe(true);
-    expect(sent).toEqual([{ type: "view-model", viewModel: { interview: { entries: [] } } }]);
+    expect(sent).toEqual([{ type: "view-model", viewModel: emptyViewModel }]);
+  });
+
+  it("the agent host starts the Interviewer as an Agent SDK query on the owner's login, and its ask tool fills the queue", async () => {
+    const sdk = standInAgentSdk();
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, {
+      ANTHROPIC_API_KEY: "sk-ant-not-the-owners-login",
+      ANTHROPIC_AUTH_TOKEN: "token",
+      ANTHROPIC_PROFILE: "work",
+      SHELL: "/nonexistent/shell",
+      PATH: "/usr/bin:/bin",
+    });
+
+    typeTurn("A tiny plant-watering app");
+    const query = sdk.queries[0]!;
+    expect(sdk.queries).toHaveLength(1);
+    expect(await query.nextInput()).toMatchObject({
+      type: "user",
+      message: { role: "user", content: "/mattpocock-skills:grilling A tiny plant-watering app" },
+    });
+    const { options } = query;
+    expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(options.env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(options.env).not.toHaveProperty("ANTHROPIC_PROFILE");
+    expect(options.env).toMatchObject({ PATH: "/usr/bin:/bin" });
+    expect(options.systemPrompt).toMatchObject({ type: "preset", preset: "claude_code" });
+    expect((options.systemPrompt as { append: string }).append).toContain("mcp__riff__ask");
+    expect(options.includePartialMessages).toBe(true);
+    expect(options.allowedTools).toEqual(
+      expect.arrayContaining(["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply"]),
+    );
+    expect(options.settingSources).toEqual([]);
+    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "reply"]);
+
+    const asked = await query.tools.ask!({
+      spoken: "Who waters the plants now? I'd guess you.",
+      tag: "blocking",
+      recommended: "Me",
+      long_form: "Decides whether it is a shared app.",
+    });
+
+    expect(asked).toEqual({ content: [{ type: "text", text: "queued as q1" }] });
+    expect(lastViewModel().work.questions.asked).toEqual([
+      {
+        id: "q1",
+        spoken: "Who waters the plants now? I'd guess you.",
+        tag: "blocking",
+        recommended: "Me",
+        longForm: "Decides whether it is a shared app.",
+      },
+    ]);
+    expect(await query.tools.drop!({ id: "q9", reason: "stale" })).toMatchObject({ isError: true });
+
+    query.emit({
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Notes" } },
+    });
+    await settle();
+    expect(lastViewModel().work.activity).toBe("Notes");
+  });
+
+  it("the agent host tells the owner to run `claude auth login` when the Agent SDK finds no login", async () => {
+    const sdk = standInAgentSdk();
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, { SHELL: "/nonexistent/shell" });
+    typeTurn("hi");
+
+    sdk.queries[0]!.emit({
+      type: "assistant",
+      error: "authentication_failed",
+      parent_tool_use_id: null,
+      message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] },
+    });
+    await settle();
+
+    expect(lastViewModel().interview.notice).toContain("claude auth login");
+    expect(sdk.queries[0]!.closed).toBe(true);
   });
 });
+
+/** Lets the agent host's message loop take what was emitted. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
+
+/** Stands in for @anthropic-ai/claude-agent-sdk, recording each query and its tools. */
+function standInAgentSdk() {
+  const queries: Array<{
+    options: Record<string, unknown>;
+    tools: Record<string, ToolHandler>;
+    nextInput(): Promise<unknown>;
+    emit(message: unknown): void;
+    closed: boolean;
+  }> = [];
+  const module = {
+    tool: (name: string, _description: string, _shape: unknown, handler: ToolHandler) => ({ name, handler }),
+    createSdkMcpServer: (server: { tools: Array<{ name: string; handler: ToolHandler }> }) => server,
+    query({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Record<string, unknown> }) {
+      const input = prompt[Symbol.asyncIterator]();
+      const outbox: unknown[] = [];
+      let wake: (() => void) | undefined;
+      const servers = options.mcpServers as Record<
+        string,
+        { tools: Array<{ name: string; handler: ToolHandler }> }
+      >;
+      const record = {
+        options,
+        tools: Object.fromEntries(servers.riff!.tools.map((t) => [t.name, t.handler])),
+        nextInput: async () => (await input.next()).value,
+        emit(message: unknown) {
+          outbox.push(message);
+          wake?.();
+        },
+        closed: false,
+      };
+      queries.push(record);
+      return {
+        close: () => {
+          record.closed = true;
+        },
+        async *[Symbol.asyncIterator]() {
+          for (;;) {
+            while (outbox.length) yield outbox.shift();
+            await new Promise<void>((resolve) => (wake = resolve));
+          }
+        },
+      };
+    },
+  };
+  return { module, queries };
+}
+
+/** Runs the bundled agent host with a stand-in Agent SDK and links it to a fake renderer port. */
+function runAgentHost(sdk: ReturnType<typeof standInAgentSdk>, env: Record<string, string>) {
+  let onParentMessage: ((event: { data: unknown; ports: unknown[] }) => void) | undefined;
+  let onPortMessage: ((event: { data: unknown }) => void) | undefined;
+  const sent: Array<{ viewModel: ViewModel }> = [];
+  runBundle(
+    "agent-host.js",
+    {},
+    {
+      process: {
+        parentPort: { on: (_: string, handler: typeof onParentMessage) => (onParentMessage = handler) },
+        env,
+      },
+      setTimeout,
+      clearTimeout,
+    },
+    { "@anthropic-ai/claude-agent-sdk": sdk.module },
+  );
+  onParentMessage!({
+    data: { type: RENDERER_PORT },
+    ports: [
+      {
+        postMessage: (message: { viewModel: ViewModel }) => sent.push(message),
+        on: (event: string, handler: typeof onPortMessage) => {
+          if (event === "message") onPortMessage = handler;
+        },
+        start: () => {},
+      },
+    ],
+  });
+  return {
+    typeTurn: (text: string) => onPortMessage!({ data: { type: "typed-turn", text } }),
+    lastViewModel: () => sent.at(-1)!.viewModel,
+  };
+}

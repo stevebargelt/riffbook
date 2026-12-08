@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { jobEnv, jobPlugins, VOICE_CONTRACT } from "./job-setup";
+
+describe("a Job's environment", () => {
+  it("removes every variable that would replace the owner's Claude login", () => {
+    const env = jobEnv(
+      {
+        HOME: "/Users/owner",
+        ANTHROPIC_API_KEY: "sk-ant-key",
+        ANTHROPIC_AUTH_TOKEN: "token",
+        ANTHROPIC_PROFILE: "work",
+        ANTHROPIC_MODEL: "sonnet",
+      },
+      undefined,
+    );
+
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(env).not.toHaveProperty("ANTHROPIC_PROFILE");
+    expect(env).toMatchObject({ HOME: "/Users/owner", ANTHROPIC_MODEL: "sonnet" });
+  });
+
+  it("uses the login shell's PATH when it could be read, and keeps its own otherwise", () => {
+    expect(jobEnv({ PATH: "/usr/bin:/bin" }, "/opt/homebrew/bin:/usr/bin:/bin").PATH).toBe(
+      "/opt/homebrew/bin:/usr/bin:/bin",
+    );
+    expect(jobEnv({ PATH: "/usr/bin:/bin" }, undefined).PATH).toBe("/usr/bin:/bin");
+  });
+
+  it("leaves the agent host's own environment as it was", () => {
+    const own = { ANTHROPIC_API_KEY: "sk-ant-key" };
+
+    jobEnv(own, undefined);
+
+    expect(own).toEqual({ ANTHROPIC_API_KEY: "sk-ant-key" });
+  });
+});
+
+describe("a Job's plugins", () => {
+  const installed = JSON.stringify({
+    version: 2,
+    plugins: {
+      "pstack@stevieb": [{ scope: "user", installPath: "/plugins/pstack/1.0.0" }],
+      "other@claude-plugins-official": [{ scope: "user", installPath: "/plugins/other" }],
+      "mattpocock-skills@claude-plugins-official": [
+        { scope: "user", installPath: "/plugins/mattpocock-skills/2.1.0" },
+        { scope: "project", installPath: "/plugins/mattpocock-skills/old" },
+      ],
+      "stevieb-kit@stevieb": [{ scope: "user", installPath: "/plugins/stevieb-kit/0.4.0" }],
+    },
+  });
+
+  it("loads stevieb-kit, mattpocock-skills and pstack by path, and nothing else", () => {
+    expect(jobPlugins(installed)).toEqual([
+      { type: "local", path: "/plugins/stevieb-kit/0.4.0" },
+      { type: "local", path: "/plugins/mattpocock-skills/2.1.0" },
+      { type: "local", path: "/plugins/pstack/1.0.0" },
+    ]);
+  });
+
+  it("leaves out a plugin that is not installed", () => {
+    const onlyOne = JSON.stringify({
+      plugins: { "mattpocock-skills@x": [{ installPath: "/plugins/mattpocock-skills" }] },
+    });
+
+    expect(jobPlugins(onlyOne)).toEqual([{ type: "local", path: "/plugins/mattpocock-skills" }]);
+  });
+
+  it("loads none when the file is missing or unreadable", () => {
+    expect(jobPlugins(null)).toEqual([]);
+    expect(jobPlugins("not json")).toEqual([]);
+    expect(jobPlugins("{}")).toEqual([]);
+  });
+});
+
+describe("the voice contract", () => {
+  it("routes every question through ask, resolves with drop, and answers direct questions with reply first", () => {
+    expect(VOICE_CONTRACT).toContain("Every question for the owner goes through mcp__riff__ask");
+    expect(VOICE_CONTRACT).toContain("mcp__riff__drop");
+    expect(VOICE_CONTRACT).toContain("call mcp__riff__reply FIRST");
+  });
+});
