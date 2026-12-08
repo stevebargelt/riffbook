@@ -199,6 +199,7 @@ describe("Session engine: creating a Session", () => {
         startedAt: 7_000,
         playbook: "Discovery",
         jobs: [],
+        decisions: [],
         transcript: [],
       },
     ]);

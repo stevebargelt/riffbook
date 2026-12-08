@@ -1,6 +1,7 @@
 import type {
   AskedQuestion,
   ConductorCalls,
+  Decision,
   Job,
   JobCalls,
   JobFailure,
@@ -12,7 +13,7 @@ import type {
   TranscriptEntry,
 } from "./adapters";
 import type { Playbook } from "./playbook";
-import type { DecisionView, JobView, QuestionView, Screen, SessionSummary, ViewModel } from "./view-model";
+import type { JobView, QuestionView, Screen, SessionSummary, ViewModel } from "./view-model";
 
 const TITLE_LENGTH = 60;
 
@@ -24,6 +25,7 @@ const NOT_LOGGED_IN =
 const INTERVIEWER_PURPOSE = "interview the owner";
 const CONDUCTOR_PURPOSE = "choose the Interviewer and start and stop Jobs";
 const MID_TURN = "The owner is still talking: route only at turn end.";
+const NO_LINE = "A new Interviewer needs its one line announcing it.";
 
 /**
  * The Session engine: every rule of a Session, behind this interface. The agent host
@@ -70,7 +72,6 @@ interface Sitting {
   notice: string | null;
   /** Every Job of this sitting, the Conductor included, oldest first. */
   jobs: JobRecord[];
-  decisions: DecisionView[];
   interviewer: JobRecord | null;
   conductor: JobRecord | null;
   interviewerSkill: string;
@@ -101,15 +102,13 @@ interface JobRecord {
   text: string;
 }
 
-/** Purposes are compared by their words alone: no case, spacing or punctuation. */
-const samePurpose = (a: string, b: string) => {
-  const norm = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, " ")
-      .trim();
-  return norm(a) === norm(b);
-};
+/** A purpose's words alone: no case, spacing or punctuation. Purposes are compared by them. */
+const purposeWords = (purpose: string) =>
+  purpose
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+const samePurpose = (a: string, b: string) => purposeWords(a) === purposeWords(b);
 
 const shortName = (skill: string) => skill.split(":").pop()!;
 
@@ -130,7 +129,6 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     questions: [],
     notice: null,
     jobs: [],
-    decisions: [],
     interviewer: null,
     conductor: null,
     interviewerSkill: playbook.interviewers[0]!,
@@ -202,7 +200,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
               events: r.events,
               text: r.text,
             })),
-            decisions: sitting.decisions,
+            decisions: record.decisions ?? [],
             interviewer:
               sitting.jobs.length === 0 ? null : { skill: sitting.interviewerSkill, pinned: sitting.pinned },
           },
@@ -217,6 +215,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const { sitting } = place;
       for (const record of sitting.jobs)
         end(sitting, record, "stopped", "Stopped: the owner left the Session");
+      // A turn the owner was still in when they left never ends: it must not hold routing.
+      talking = false;
     }
     place = next;
     changed();
@@ -234,8 +234,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     appData.saveSession(record);
   };
 
-  const decide = (sitting: Sitting, text: string) => {
-    sitting.decisions.push({ id: `decision-${sitting.decisions.length + 1}`, text, at: clock.now() });
+  /** Records an override or pin in the Session's Decisions and keeps it in app data. */
+  const decide = (record: SessionRecord, text: string) => {
+    const decisions: Decision[] = (record.decisions ??= []);
+    decisions.push({ id: `decision-${decisions.length + 1}`, text, at: clock.now() });
+    appData.saveSession(record);
   };
 
   const announceBefore = (record: SessionRecord, sitting: Sitting, jobId: number) => {
@@ -369,10 +372,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const routing = (): string | null => (talking ? MID_TURN : null);
 
+  /**
+   * Closes the Interviewer and opens `skill` as the new one. Its line and first question are owed
+   * to the owner at once, even if the old Interviewer already asked after the last turn.
+   */
   const switchTo = (record: SessionRecord, sitting: Sitting, skill: string, line: string) => {
     const before = sitting.interviewer;
     if (before) end(sitting, before, "stopped", `Stopped: the Interviewer is now ${shortName(skill)}`);
     sitting.interviewerSkill = skill;
+    sitting.notice = null;
+    sitting.owed = true;
     const started = startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE);
     sitting.announcement = { line, for: started.id };
     started.job.sendTurn(`/${skill} The conversation so far:\n${transcript(record)}`);
@@ -392,7 +401,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (refused) return { ok: false, error: refused };
         if (!playbook.skills.includes(skill))
           return { ok: false, error: `${skill} is not a Skill the ${playbook.name} Playbook allows.` };
-        if (purpose.trim() === "") return { ok: false, error: "A Job needs a stated purpose." };
+        if (purposeWords(purpose) === "") return { ok: false, error: "A Job needs a stated purpose." };
         const twin = running(sitting).find((r) => r.role !== "conductor" && samePurpose(r.purpose, purpose));
         if (twin)
           return { ok: false, error: `A Job for "${twin.purpose}" is already running (${twin.skill}).` };
@@ -400,7 +409,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         started.job.sendTurn(
           `/${skill} ${purpose.trim()}\n\nThe conversation so far:\n${transcript(record)}`,
         );
-        if (byOwner) decide(sitting, `Start ${shortName(skill)}: ${purpose.trim()}`);
+        if (byOwner) decide(record, `Start ${shortName(skill)}: ${purpose.trim()}`);
         return done();
       },
       stopJob({ purpose, byOwner }) {
@@ -412,7 +421,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         );
         if (!target) return { ok: false, error: `No background Job for "${purpose}" is running.` };
         end(sitting, target, "stopped", byOwner ? "Stopped at the owner's word" : "Stopped by the Conductor");
-        if (byOwner) decide(sitting, `Stop ${shortName(target.skill!)}: ${target.purpose}`);
+        if (byOwner) decide(record, `Stop ${shortName(target.skill!)}: ${target.purpose}`);
         return done();
       },
       switchInterviewer({ skill, line, byOwner }) {
@@ -423,6 +432,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           return { ok: false, error: `${skill} cannot be Interviewer in the ${playbook.name} Playbook.` };
         if (skill === sitting.interviewerSkill && sitting.interviewer)
           return { ok: false, error: `${skill} is already the Interviewer.` };
+        if (line.trim() === "") return { ok: false, error: NO_LINE };
         if (sitting.pinned && !byOwner)
           return {
             ok: false,
@@ -430,7 +440,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           };
         if (byOwner) {
           decide(
-            sitting,
+            record,
             `Interviewer: ${shortName(skill)}${sitting.pinned ? ` (pin on ${shortName(sitting.interviewerSkill)} released)` : ""}`,
           );
           sitting.pinned = false;
@@ -442,13 +452,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (!live()) return gone;
         const refused = routing();
         if (refused) return { ok: false, error: refused };
+        if (sitting.pinned && (skill === null || skill === sitting.interviewerSkill))
+          return { ok: false, error: `${sitting.interviewerSkill} is already pinned.` };
         if (skill !== null && skill !== sitting.interviewerSkill) {
           if (!playbook.interviewers.includes(skill))
             return { ok: false, error: `${skill} cannot be Interviewer in the ${playbook.name} Playbook.` };
+          if (line.trim() === "") return { ok: false, error: NO_LINE };
           switchTo(record, sitting, skill, line);
         }
         sitting.pinned = true;
-        decide(sitting, `Pin the Interviewer: ${shortName(sitting.interviewerSkill)}`);
+        decide(record, `Pin the Interviewer: ${shortName(sitting.interviewerSkill)}`);
         return done();
       },
       unpin() {
@@ -457,7 +470,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (refused) return { ok: false, error: refused };
         if (!sitting.pinned) return { ok: false, error: "The Interviewer is not pinned." };
         sitting.pinned = false;
-        decide(sitting, `Release the pin on ${shortName(sitting.interviewerSkill)}`);
+        decide(record, `Release the pin on ${shortName(sitting.interviewerSkill)}`);
         return done();
       },
       text(delta) {
@@ -534,6 +547,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         startedAt: clock.now(),
         playbook: playbook.name,
         jobs: [],
+        decisions: [],
         transcript: [],
       };
       appData.saveSession(record);

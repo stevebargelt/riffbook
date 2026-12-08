@@ -1,7 +1,7 @@
 // What the renderer draws, and all it ever receives: plain data, never raw agent events.
 // Text is data too: the renderer sets it as text, never as HTML.
 
-import type { ProjectRef, QuestionTag, SessionState, TranscriptEntry } from "./adapters";
+import type { Decision, ProjectRef, QuestionTag, SessionState, TranscriptEntry } from "./adapters";
 
 export type { ProjectRef, SessionState };
 
@@ -41,12 +41,7 @@ export interface JobView {
 }
 
 /** An override or pin the owner made, as the Decisions tab shows it. */
-export interface DecisionView {
-  id: string;
-  text: string;
-  /** Milliseconds since the epoch, from the engine's clock. */
-  at: number;
-}
+export type DecisionView = Decision;
 
 export type Screen =
   /** The Project picker: Riffbook opens here. */

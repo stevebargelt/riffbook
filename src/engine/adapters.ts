@@ -177,7 +177,17 @@ export interface SessionRecord {
   playbook: string;
   /** The purposes of the Session's Jobs. */
   jobs: string[];
+  /** The owner's overrides and pins, oldest first; absent on records written before they were kept. */
+  decisions?: Decision[];
   transcript: TranscriptEntry[];
+}
+
+/** An override or pin the owner made, as the Decisions tab lists it. */
+export interface Decision {
+  id: string;
+  text: string;
+  /** Milliseconds since the epoch, from the engine's clock. */
+  at: number;
 }
 
 /** Riffbook's app data: kept outside every Project, so nothing in it is ever committed. */

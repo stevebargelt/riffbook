@@ -149,6 +149,42 @@ describe("the Conductor", () => {
     expect(agentLines().slice(2)).toEqual(["A watering button on each?"]);
   });
 
+  it("says a new Interviewer's line and first question at once, even when the old one already asked after the turn", () => {
+    const { conductor, interviewers, agentLines } = setUp();
+    interviewers()[0]!.calls.ask(question("Who waters them now?"));
+
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Switching to prototype.", byOwner: false });
+    interviewers()[0]!.calls.ask(question("Shall the first screen be a plant list?"));
+
+    expect(agentLines()).toEqual([
+      "Who waters them now?",
+      "Switching to prototype.",
+      "Shall the first screen be a plant list?",
+    ]);
+  });
+
+  it("refuses a switch with no line to announce it", () => {
+    const { conductor, interviewers, agentLines } = setUp();
+
+    expect(conductor().switchInterviewer({ skill: WAYFINDER, line: "  ", byOwner: false })).toEqual({
+      ok: false,
+      error: "A new Interviewer needs its one line announcing it.",
+    });
+    expect(conductor().pin({ skill: WAYFINDER, line: "" })).toMatchObject({ ok: false });
+    expect(interviewers().map((job) => job.spec.skill)).toEqual([GRILLING]);
+    expect(agentLines()).toEqual([]);
+  });
+
+  it("clears the stopped Interviewer's notice when a switch starts a new one", () => {
+    const { engine, fakes, conductor } = setUp();
+    fakes.jobs.started[0]!.calls.failed({ kind: "error", message: "boom" });
+    expect(session(engine).interview.notice).not.toBeNull();
+
+    conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping it.", byOwner: false });
+
+    expect(session(engine).interview.notice).toBeNull();
+  });
+
   it("sends later turns to the new Interviewer, not the old one", () => {
     const { engine, fakes, conductor, interviewers } = setUp();
     conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping it.", byOwner: false });
@@ -225,6 +261,63 @@ describe("pins and the owner's overrides", () => {
     expect(session(engine).work.interviewer).toEqual({ skill: WAYFINDER, pinned: false });
   });
 
+  it("refuses a second pin on the pinned Interviewer, so Decisions lists it once", () => {
+    const { conductor, decisions } = setUp();
+    conductor().pin({ skill: null, line: "" });
+
+    expect(conductor().pin({ skill: null, line: "" })).toEqual({
+      ok: false,
+      error: `${GRILLING} is already pinned.`,
+    });
+    expect(conductor().pin({ skill: GRILLING, line: "" })).toMatchObject({ ok: false });
+    expect(decisions()).toEqual(["Pin the Interviewer: grilling"]);
+  });
+
+  it("keeps the Decisions with the Session: reopened, it lists them again", () => {
+    const { engine, conductor, decisions } = setUp();
+    conductor().pin({ skill: null, line: "" });
+
+    engine.showProjectHome();
+    engine.openSession("1");
+
+    expect(decisions()).toEqual(["Pin the Interviewer: grilling"]);
+  });
+
+  it("opens a Session kept before Decisions were, with none", () => {
+    const fakes = createFakeAdapters({ startAt: 1_000 });
+    fakes.projects.repos = [PLANTS];
+    fakes.appData.saveSession({
+      id: "1",
+      projectPath: PLANTS,
+      state: "Talking",
+      startedAt: 500,
+      playbook: "Discovery",
+      jobs: [],
+      transcript: [],
+    });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+    engine.pickProject(PLANTS);
+    engine.openSession("1");
+    engine.typedTurn("hi");
+
+    expect(session(engine).work.decisions).toEqual([]);
+    expect(fakes.jobs.conductor().calls.pin({ skill: null, line: "" })).toEqual({ ok: true });
+    expect(session(engine).work.decisions.map((d) => d.text)).toEqual(["Pin the Interviewer: grilling"]);
+  });
+
+  it("routes again in the next Session after the owner left one mid-turn", () => {
+    const { engine, fakes } = setUp();
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+
+    engine.showProjectHome();
+    engine.newSession();
+    engine.typedTurn("A second idea");
+
+    expect(
+      fakes.jobs.conductor().calls.switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false }),
+    ).toEqual({ ok: true });
+  });
+
   it("records a Decision only for what the owner asked, not for the Conductor's own choices", () => {
     const { conductor, decisions } = setUp();
 
@@ -272,6 +365,16 @@ describe("background Jobs", () => {
       conductor().startJob({ skill: RESEARCH, purpose: "Research - soil sensors", byOwner: false }),
     ).toMatchObject({ ok: false });
     expect(fakes.jobs.running().filter((job) => !job.spec.interviewer)).toHaveLength(1);
+  });
+
+  it("refuses a purpose with no words in it", () => {
+    const { fakes, conductor } = setUp();
+
+    expect(conductor().startJob({ skill: RESEARCH, purpose: " ?! ", byOwner: false })).toEqual({
+      ok: false,
+      error: "A Job needs a stated purpose.",
+    });
+    expect(fakes.jobs.running().filter((job) => !job.spec.interviewer)).toEqual([]);
   });
 
   it("allows the purpose again once the first Job has stopped", () => {
