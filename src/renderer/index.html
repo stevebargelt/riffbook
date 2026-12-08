@@ -11,7 +11,22 @@
     <script defer src="renderer.js"></script>
   </head>
   <body>
-    <main class="layout">
+    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    <main class="screen picker" id="projects-screen" hidden>
+      <h1>Pick a Project</h1>
+      <p class="hint">Git repos under ~/code, and folders you have added.</p>
+      <ul class="list" id="project-list"></ul>
+      <button type="button" id="add-folder">Add folder…</button>
+    </main>
+    <main class="screen home" id="project-screen" hidden>
+      <div class="home-head">
+        <h1 id="project-name"></h1>
+        <button type="button" id="new-session">New Session</button>
+      </div>
+      <ul class="list" id="session-list"></ul>
+      <p class="hint" id="no-sessions">No Sessions yet.</p>
+    </main>
+    <main class="layout" id="session-screen" hidden>
       <section class="pane interview" aria-label="Interview pane">
         <header class="pane-head">Interview</header>
         <ol class="transcript" id="transcript" aria-live="polite"></ol>

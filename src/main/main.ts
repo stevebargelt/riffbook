@@ -1,9 +1,17 @@
-// The main process: owns windows, and joins each renderer to the agent host with a
-// MessagePort. It never sees the Session itself.
+// The main process: owns windows and dialogs, and joins each renderer to the agent host with
+// a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
+// app data lives (Electron's userData folder), and shows the "Add folder…" dialog for it.
 
-import { app, BrowserWindow, MessageChannelMain, utilityProcess, type UtilityProcess } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  MessageChannelMain,
+  utilityProcess,
+  type UtilityProcess,
+} from "electron";
 import * as path from "node:path";
-import { ENGINE_PORT, RENDERER_PORT } from "../shared/ports";
+import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../shared/ports";
 import { sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
@@ -11,6 +19,19 @@ let agentHost: UtilityProcess | undefined;
 function startAgentHost(): UtilityProcess {
   const host = utilityProcess.fork(path.join(__dirname, "agent-host.js"), [], {
     serviceName: "Riffbook agent host",
+    env: { ...process.env, [APP_DATA_ENV]: app.getPath("userData") },
+  });
+  host.on("message", (message: { type?: unknown; id?: unknown } | null) => {
+    if (message?.type !== CHOOSE_FOLDER) return;
+    const options = { title: "Add folder", properties: ["openDirectory" as const] };
+    const window = BrowserWindow.getFocusedWindow();
+    void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options)).then((result) =>
+      host.postMessage({
+        type: FOLDER_CHOSEN,
+        id: message.id,
+        path: result.canceled ? undefined : result.filePaths[0],
+      }),
+    );
   });
   host.on("exit", (code) => {
     if (agentHost === host) agentHost = undefined;

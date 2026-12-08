@@ -26,11 +26,119 @@ body {
   color: var(--text);
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* The `Project › Session` breadcrumb, above every screen. */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.crumbs button {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.crumbs button:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+
+/* The Project picker and the Project home. */
+.screen {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 32px;
+  max-width: 760px;
+}
+
+.screen h1 {
+  font-size: 20px;
+  margin: 0 0 6px;
+}
+
+.hint {
+  color: var(--muted);
+}
+
+.home-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.list {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.list button,
+.screen > button,
+.home-head button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.screen > button,
+.home-head button {
+  width: auto;
+  background: var(--owner);
+}
+
+.list .detail {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state {
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--line);
+}
+
+.state.Talking {
+  background: var(--owner);
+}
+
 /* Layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a rail. */
 .layout {
   display: grid;
   grid-template-columns: var(--interview-width) minmax(0, 1fr) var(--rail-width);
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
 }
 
 .pane {
