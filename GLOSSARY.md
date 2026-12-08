@@ -1,6 +1,14 @@
 # Glossary
 
-**Session**: one conversation about a single feature, bug or problem in one **Project**, kept as its transcript, and everything it produces.
+**Session**: one conversation about a single feature, bug or problem in one **Project**, or a new app's first version, kept as its transcript, and everything it produces. It can span several **sittings**, and is always **Talking**, **Building** or **Done**.
+
+**Sitting**: one stretch of talking in a **Session**, from opening it to leaving it. A Session reopened while its **Spec** is open starts a new sitting.
+
+**Talking**: a **Session** with the mic live and its **Jobs** running.
+
+**Building**: a **Session** whose sitting has ended with **Tickets** released, waiting on the agent runner. Reopening it returns it to **Talking**.
+
+**Done**: a **Session** whose **Spec** is closed, every Ticket built. A change after that is a new Session.
 
 **Project**: the one codebase a **Session** is about, either an existing app or a new one.
 _Avoid_: workspace
