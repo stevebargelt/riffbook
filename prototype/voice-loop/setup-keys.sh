@@ -204,10 +204,17 @@ run_wizard() {
 ENV_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.env.local"
 TOTAL_STAGES=2
 
-banner "Voice loop spike: Deepgram + ElevenLabs keys"
+banner "Voice loop spike: Deepgram + Azure Speech keys"
 
 # check_dg KEY → 0 if Deepgram accepts it
 check_dg() { [[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token $1" https://api.deepgram.com/v1/projects)" == 200 ]]; }
+# check_az KEY REGION → 0 if Azure Speech will speak with it
+check_az() {
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Ocp-Apim-Subscription-Key: $1" \
+    -H 'Content-Type: application/ssml+xml' -H 'X-Microsoft-OutputFormat: raw-16khz-16bit-mono-pcm' -H 'User-Agent: riffbook-spike' \
+    -d "<speak version='1.0' xml:lang='en-US'><voice name='en-US-AvaMultilingualNeural'>ok</voice></speak>" \
+    "https://$2.tts.speech.microsoft.com/cognitiveservices/v1")" == 200 ]]
+}
 # check_xi KEY → 0 if ElevenLabs will speak with it (2 characters of TTS)
 check_xi() {
   [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "xi-api-key: $1" -H 'Content-Type: application/json' \
@@ -232,21 +239,25 @@ done
 write_env DEEPGRAM_API_KEY "$DEEPGRAM_API_KEY"
 pause
 
-stage "ElevenLabs: API key (the agent's voice)"
-say "ElevenLabs Flash v2.5 reads the agent's questions aloud."
-open_url "https://elevenlabs.io/app/developers/api-keys"
-step "Sign in → Create API Key (or Create Key)."
-step "Name it 'riffbook-spike'."
-step "If it offers 'Restrict key': leave it off, or turn it on with Text to Speech = Access."
-step "Create → copy the key (shown once)."
-note "If that page moved: profile menu → API Keys."
+stage "Azure AI Speech: key and region (the agent's voice)"
+say "Azure neural text-to-speech reads the agent's questions aloud, on your Azure credit."
+open_url "https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices"
+step "Create a Speech service: your subscription, a resource group (new: riffbook-spike),"
+step "region East US (or one near you), name riffbook-spike, pricing tier Free F0"
+step "(Standard S0 if F0 is taken). Review + create → Create."
+step "Open the resource → Resource Management → Keys and Endpoint."
+step "Copy KEY 1 and the Location/Region (e.g. eastus)."
+note "If the create link lands elsewhere, search the portal for 'Speech services'."
+pause "Press Enter once the resource is deployed"
 while true; do
-  ask_secret ELEVENLABS_API_KEY "Paste the ElevenLabs key:"
-  if check_xi "$ELEVENLABS_API_KEY"; then printf '  %s✓ ElevenLabs spoke with it%s\n' "$GREEN" "$RESET"; break; fi
-  warn "ElevenLabs rejected that key (wrong key, or Text to Speech not allowed on it)."
+  ask AZURE_SPEECH_REGION "Region (e.g. eastus):"
+  ask_secret AZURE_SPEECH_KEY "Paste KEY 1:"
+  if check_az "$AZURE_SPEECH_KEY" "$AZURE_SPEECH_REGION"; then printf '  %s✓ Azure spoke with it%s\n' "$GREEN" "$RESET"; break; fi
+  warn "Azure rejected that key or region (a new resource can take a minute to come alive)."
   confirm "Try again?" || exit 1
 done
-write_env ELEVENLABS_API_KEY "$ELEVENLABS_API_KEY"
+write_env AZURE_SPEECH_REGION "$AZURE_SPEECH_REGION"
+write_env AZURE_SPEECH_KEY "$AZURE_SPEECH_KEY"
 pause
 
 finish

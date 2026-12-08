@@ -4,7 +4,8 @@ Throwaway. Lives on `prototype/voice-loop`, never merged.
 
 Deepgram Flux (speech-to-text + end-of-turn) → one Interviewer Job (Agent SDK,
 `mattpocock-skills:grilling` under the voice contract, `ask` / `drop` / `reply`
-tools) → question queue → ElevenLabs Flash v2.5 (`pcm_16000`, HTTP stream).
+tools) → question queue → Azure neural TTS (default) or ElevenLabs Flash v2.5
+(`TTS=elevenlabs` in `.env.local`), 16 kHz PCM over HTTP.
 The front has no model: it speaks the top queued question at a gap (EndOfTurn +
 hold), plays a thinking cue on a direct question until the Job calls `reply`, and
 stops speech on the first non-backchannel word (barge-in).

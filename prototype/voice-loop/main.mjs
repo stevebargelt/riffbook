@@ -25,6 +25,28 @@ if (existsSync(envFile)) {
 const DG_KEY = env.DEEPGRAM_API_KEY;
 const XI_KEY = env.ELEVENLABS_API_KEY;
 const VOICE = env.ELEVENLABS_VOICE_ID || 'JBFqnCBsd6RMkjVDRZzb';
+const AZ_KEY = env.AZURE_SPEECH_KEY;
+const AZ_REGION = env.AZURE_SPEECH_REGION;
+const AZ_VOICE = env.AZURE_SPEECH_VOICE || 'en-US-AvaMultilingualNeural';
+// TTS=azure|elevenlabs; default: whichever has a key, Azure first
+const TTS = env.TTS || (AZ_KEY ? 'azure' : XI_KEY ? 'elevenlabs' : 'none');
+const xml = (t) => t.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+function ttsRequest(text, signal) {
+  if (TTS === 'azure') {
+    return fetch(`https://${AZ_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+      method: 'POST',
+      headers: { 'Ocp-Apim-Subscription-Key': AZ_KEY, 'Content-Type': 'application/ssml+xml', 'X-Microsoft-OutputFormat': 'raw-16khz-16bit-mono-pcm', 'User-Agent': 'riffbook-spike' },
+      body: `<speak version='1.0' xml:lang='en-US'><voice name='${AZ_VOICE}'>${xml(text)}</voice></speak>`,
+      signal,
+    });
+  }
+  return fetch(`https://api.elevenlabs.io/v1/text-to-speech/${VOICE}/stream?output_format=pcm_16000`, {
+    method: 'POST',
+    headers: { 'xi-api-key': XI_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, model_id: 'eleven_flash_v2_5' }),
+    signal,
+  });
+}
 
 const runsDir = join(here, 'runs');
 mkdirSync(runsDir, { recursive: true });
@@ -179,17 +201,12 @@ async function speak(text, kind, turn) {
   S.speaking = { id, kind, text, abort, startedAt: Date.now(), turn };
   ui('transcript', { who: 'agent', kind, text, id });
   const t0 = Date.now();
-  if (!XI_KEY) { // no voice: show the text, count it as instantly played
+  if (TTS === 'none') { // no voice: show the text, count it as instantly played
     setTimeout(() => { if (S.speaking?.id === id) { S.speaking = null; trySpeak(); } }, 50);
     return;
   }
   try {
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${VOICE}/stream?output_format=pcm_16000`, {
-      method: 'POST',
-      headers: { 'xi-api-key': XI_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, model_id: 'eleven_flash_v2_5' }),
-      signal: abort.signal,
-    });
+    const res = await ttsRequest(text, abort.signal);
     if (!res.ok) throw new Error(`tts ${res.status}: ${await res.text()}`);
     let first = true;
     let carry = null;
@@ -419,7 +436,8 @@ function sampleRss() {
 // ---- IPC ----
 ipcMain.handle('start', (_e, settings) => {
   Object.assign(S.settings, settings);
-  log('start', { settings: S.settings });
+  log('start', { settings: S.settings, tts: TTS, voice: TTS === 'azure' ? AZ_VOICE : VOICE });
+  ui('status', `tts: ${TTS}`);
   S.owed = true; // the opening question is owed
   if (DG_KEY) openFlux(); else ui('status', `no DEEPGRAM_API_KEY in ${envFile}: typed turns only`);
   if (!S.agent) startAgent();
