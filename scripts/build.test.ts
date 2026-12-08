@@ -8,15 +8,11 @@ import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sessionWindowOptions } from "../src/main/window-options";
 import type { ViewModel } from "../src/engine/view-model";
-import { ENGINE_PORT, RENDERER_PORT } from "../src/shared/ports";
+import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../src/shared/ports";
 // @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
 
 const root = path.resolve(__dirname, "..");
-const emptyViewModel = {
-  interview: { entries: [], notice: null },
-  work: { questions: { asked: [], queued: [] }, activity: "" },
-};
 
 let outdir: string;
 
@@ -24,7 +20,19 @@ beforeAll(async () => {
   outdir = await build(mkdtempSync(path.join(tmpdir(), "riffbook-build-")));
 }, 30_000);
 
-afterAll(() => rmSync(outdir, { recursive: true, force: true }));
+const temporary: string[] = [];
+afterAll(() => {
+  for (const dir of [outdir, ...temporary]) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  temporary.push(dir);
+  return dir;
+}
+
+/** Waits until the promise callbacks already queued (a dialog's answer, say) have run. */
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("the app's wiring", () => {
   it("starts Electron from the bundled main process", () => {
@@ -97,36 +105,7 @@ function runBundle(
 
 describe("handing the renderer's port from process to process", () => {
   it("the main process hands each page load a fresh channel, one end to the agent host and one to the preload", async () => {
-    const hostPosts: unknown[][] = [];
-    const pagePosts: unknown[][] = [];
-    const loadHandlers: Array<() => void> = [];
-    let channels = 0;
-    const electron = {
-      app: { whenReady: () => Promise.resolve(), on: () => {} },
-      utilityProcess: {
-        fork: () => ({
-          on: () => {},
-          postMessage: (...args: unknown[]) => hostPosts.push(args),
-          kill: () => {},
-        }),
-      },
-      MessageChannelMain: class {
-        port1 = `host-end-${++channels}`;
-        port2 = `page-end-${channels}`;
-      },
-      BrowserWindow: class {
-        static getAllWindows = () => [];
-        webContents = {
-          on: (event: string, handler: () => void) =>
-            event === "did-finish-load" && loadHandlers.push(handler),
-          postMessage: (...args: unknown[]) => pagePosts.push(args),
-        };
-        loadFile = () => Promise.resolve();
-      },
-    };
-
-    runBundle("main.js", electron, { process: { platform: "darwin" }, console });
-    await Promise.resolve();
+    const { hostPosts, pagePosts, loadHandlers } = await runMain();
     loadHandlers.forEach((load) => load());
     loadHandlers.forEach((load) => load());
 
@@ -156,29 +135,22 @@ describe("handing the renderer's port from process to process", () => {
   });
 
   it("the agent host links the Session engine to a port the main process sends it", () => {
-    let onParentMessage: ((event: { data: unknown; ports: unknown[] }) => void) | undefined;
-    const parentPort = { on: (_: string, handler: typeof onParentMessage) => (onParentMessage = handler) };
-    const sent: unknown[] = [];
-    let started = false;
-    const port = {
-      postMessage: (message: unknown) => sent.push(message),
-      on: () => {},
-      start: () => (started = true),
-    };
-    runBundle("agent-host.js", {}, { process: { parentPort, env: {} } });
+    const host = runAgentHost();
+    const port = host.rendererPort();
+    host.parentSends({ type: "something-else" }, [port]);
+    expect(port.started).toBe(false);
+    host.parentSends({ type: RENDERER_PORT }, [port]);
 
-    onParentMessage!({ data: { type: "something-else" }, ports: [port] });
-    expect(started).toBe(false);
-    onParentMessage!({ data: { type: RENDERER_PORT }, ports: [port] });
-
-    expect(started).toBe(true);
-    expect(sent).toEqual([{ type: "view-model", viewModel: emptyViewModel }]);
+    expect(port.started).toBe(true);
+    expect(port.sent).toEqual([
+      { type: "view-model", viewModel: { screen: { kind: "projects", projects: [] } } },
+    ]);
   });
 
   it("the agent host starts the Interviewer as an Agent SDK query on the owner's login, and its ask tool fills the queue", async () => {
     const sdk = standInAgentSdk();
     const home = ownerHome();
-    const { typeTurn, lastViewModel } = runAgentHost(sdk, {
+    const { typeTurn, lastViewModel } = sessionHost(sdk, {
       HOME: home,
       ANTHROPIC_API_KEY: "sk-ant-not-the-owners-login",
       ANTHROPIC_AUTH_TOKEN: "token",
@@ -244,7 +216,7 @@ describe("handing the renderer's port from process to process", () => {
 
   it("the agent host tells the owner to run `claude auth login` when the Agent SDK finds no login", async () => {
     const sdk = standInAgentSdk();
-    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
+    const { typeTurn, lastViewModel } = sessionHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
     typeTurn("hi");
 
     sdk.queries[0]!.emit({
@@ -261,7 +233,7 @@ describe("handing the renderer's port from process to process", () => {
 
   it("the agent host tells the owner why the Interviewer stopped when a turn ends on any other error", async () => {
     const sdk = standInAgentSdk();
-    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
+    const { typeTurn, lastViewModel } = sessionHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
     typeTurn("hi");
 
     sdk.queries[0]!.emit({
@@ -283,7 +255,7 @@ describe("handing the renderer's port from process to process", () => {
   it("the agent host names the missing plugin instead of starting an Interviewer whose Skill is not installed", async () => {
     const sdk = standInAgentSdk();
     const home = ownerHome({ "pstack@stevieb": [{ installPath: "/plugins/pstack/1.0.0" }] });
-    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: home, SHELL: "/nonexistent/shell" });
+    const { typeTurn, lastViewModel } = sessionHost(sdk, { HOME: home, SHELL: "/nonexistent/shell" });
     typeTurn("hi");
     await settle();
 
@@ -300,7 +272,7 @@ describe("handing the renderer's port from process to process", () => {
       '#!/bin/sh\n[ "$1" = -ilc ] || exit 1\necho "Welcome back"\nPATH=/opt/homebrew/bin:/usr/bin:/bin; export PATH\nexec /bin/sh -c "$2"\n',
       { mode: 0o755 },
     );
-    const { typeTurn } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: shell, PATH: "/usr/bin:/bin" });
+    const { typeTurn } = sessionHost(sdk, { HOME: ownerHome(), SHELL: shell, PATH: "/usr/bin:/bin" });
 
     typeTurn("hi");
 
@@ -310,7 +282,7 @@ describe("handing the renderer's port from process to process", () => {
   it("the packaged agent host runs the claude binary unpacked beside app.asar, not the one inside it", () => {
     const sdk = standInAgentSdk();
     const resources = packagedResources();
-    const { typeTurn } = runAgentHost(
+    const { typeTurn } = sessionHost(
       sdk,
       { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
       {
@@ -337,7 +309,7 @@ describe("handing the renderer's port from process to process", () => {
   it("the agent host leaves the claude binary for the Agent SDK to find when it is not packaged", () => {
     const sdk = standInAgentSdk();
     // Run from the repository's dist/, as `pnpm start` does, where the real SDK is installed.
-    const { typeTurn } = runAgentHost(
+    const { typeTurn } = sessionHost(
       sdk,
       { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
       { filename: path.join(root, "dist", "agent-host.js"), platform: process.platform, arch: process.arch },
@@ -402,6 +374,138 @@ function packagedResources(): string {
   return resources;
 }
 
+describe("Projects and Sessions: app data and the folder dialog", () => {
+  it("the main process tells the agent host to keep app data in Electron's userData folder", async () => {
+    const { forks } = await runMain();
+
+    expect(forks).toHaveLength(1);
+    expect(forks[0]!.options).toMatchObject({ env: { [APP_DATA_ENV]: "/userData" } });
+  });
+
+  it("the agent host keeps Sessions where the main process says, so they outlive a restart", async () => {
+    const appData = tempDir("riffbook-appdata-");
+    const repo = tempDir("riffbook-repo-");
+    const first = runAgentHost({ appData });
+    const port = first.rendererPort();
+    first.parentSends({ type: RENDERER_PORT }, [port]);
+    port.receive({ type: "add-folder" });
+    first.parentSends({ type: FOLDER_CHOSEN, id: 1, path: repo });
+    await settled();
+    port.receive({ type: "new-session" });
+    port.receive({ type: "typed-turn", text: "kept across restarts" });
+
+    const again = runAgentHost({ appData });
+    const next = again.rendererPort();
+    again.parentSends({ type: RENDERER_PORT }, [next]);
+    next.receive({ type: "pick-project", path: repo });
+    next.receive({ type: "open-session", id: "1" });
+
+    const last = next.sent.at(-1) as {
+      viewModel: { screen: { interview: { entries: { text: string }[] } } };
+    };
+    expect(last.viewModel.screen.interview.entries.map((e) => e.text)).toEqual(["kept across restarts"]);
+  });
+
+  it('the agent host asks the main process for a folder when the owner clicks "Add folder…"', () => {
+    const host = runAgentHost();
+    const port = host.rendererPort();
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "add-folder" });
+
+    expect(host.toParent).toEqual([{ type: CHOOSE_FOLDER, id: 1 }]);
+  });
+
+  it("the main process answers with the folder the owner picks in an open-directory dialog, or none if cancelled", async () => {
+    const { forks, dialogs } = await runMain([
+      { canceled: false, filePaths: ["/Volumes/work/side"] },
+      { canceled: true, filePaths: [] },
+    ]);
+    const host = forks[0]!;
+
+    host.emit("message", { type: CHOOSE_FOLDER, id: 1 });
+    host.emit("message", { type: CHOOSE_FOLDER, id: 2 });
+    await settled();
+
+    expect(dialogs.map((options) => options.properties)).toEqual([["openDirectory"], ["openDirectory"]]);
+    expect(host.posts).toEqual([
+      [{ type: FOLDER_CHOSEN, id: 1, path: "/Volumes/work/side" }],
+      [{ type: FOLDER_CHOSEN, id: 2, path: undefined }],
+    ]);
+  });
+
+  it("the main process answers with no folder when the dialog fails, so the agent host is not left waiting", async () => {
+    const { forks } = await runMain([new Error("no dialog")]);
+    const host = forks[0]!;
+
+    host.emit("message", { type: CHOOSE_FOLDER, id: 1 });
+    await settled();
+
+    expect(host.posts).toEqual([[{ type: FOLDER_CHOSEN, id: 1, path: undefined }]]);
+  });
+});
+
+type FakeFork = {
+  options: unknown;
+  posts: unknown[][];
+  emit(event: string, message: unknown): void;
+};
+
+/** Runs the bundled main process against a stand-in `electron`, through `app.whenReady`. */
+async function runMain(dialogAnswers: Array<{ canceled: boolean; filePaths: string[] } | Error> = []) {
+  const hostPosts: unknown[][] = [];
+  const pagePosts: unknown[][] = [];
+  const loadHandlers: Array<() => void> = [];
+  const forks: FakeFork[] = [];
+  const dialogs: Array<{ properties?: string[] }> = [];
+  let channels = 0;
+  const electron = {
+    app: { whenReady: () => Promise.resolve(), on: () => {}, getPath: (name: string) => `/${name}` },
+    dialog: {
+      showOpenDialog: (options: { properties?: string[] }) => {
+        dialogs.push(options);
+        const answer = dialogAnswers.shift();
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+      },
+    },
+    utilityProcess: {
+      fork: (_module: string, _args: string[], options: unknown) => {
+        const handlers = new Map<string, (message: unknown) => void>();
+        const fork: FakeFork & Record<string, unknown> = {
+          options,
+          posts: [],
+          on: (event: string, handler: (message: unknown) => void) => handlers.set(event, handler),
+          emit: (event, message) => handlers.get(event)?.(message),
+          postMessage: (...args: unknown[]) => {
+            fork.posts.push(args);
+            hostPosts.push(args);
+          },
+          kill: () => {},
+        };
+        forks.push(fork);
+        return fork;
+      },
+    },
+    MessageChannelMain: class {
+      port1 = `host-end-${++channels}`;
+      port2 = `page-end-${channels}`;
+    },
+    BrowserWindow: class {
+      static getAllWindows = () => [];
+      static getFocusedWindow = () => null;
+      webContents = {
+        on: (event: string, handler: () => void) => event === "did-finish-load" && loadHandlers.push(handler),
+        postMessage: (...args: unknown[]) => pagePosts.push(args),
+      };
+      loadFile = () => Promise.resolve();
+    },
+  };
+
+  runBundle("main.js", electron, { process: { platform: "darwin", env: {} }, console });
+  await Promise.resolve();
+  return { hostPosts, pagePosts, loadHandlers, forks, dialogs };
+}
+
 /** A home folder whose `~/.claude/plugins/installed_plugins.json` lists the given plugins. */
 function ownerHome(
   plugins: Record<string, unknown> = {
@@ -413,6 +517,8 @@ function ownerHome(
   const home = mkdtempSync(path.join(tmpdir(), "riffbook-home-"));
   mkdirSync(path.join(home, ".claude", "plugins"), { recursive: true });
   writeFileSync(path.join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+  // One repo under ~/code, for the Session the Interviewer runs in.
+  mkdirSync(path.join(home, "code", "plants", ".git"), { recursive: true });
   homes.push(home);
   return home;
 }
@@ -472,47 +578,87 @@ function standInAgentSdk() {
   return { module, queries };
 }
 
-/** Runs the bundled agent host with a stand-in Agent SDK and links it to a fake renderer port. */
+/**
+ * Runs the bundled agent host with a stand-in parent port; app data goes to `appData`. `sdk`
+ * stands in for the Agent SDK (else the real one is loaded, and never queried); `where` is the
+ * file, platform and arch the bundle runs as.
+ */
 function runAgentHost(
-  sdk: ReturnType<typeof standInAgentSdk>,
-  env: Record<string, string>,
-  where?: { filename: string; platform: string; arch: string },
+  options: {
+    appData?: string;
+    env?: Record<string, string>;
+    sdk?: ReturnType<typeof standInAgentSdk>;
+    where?: { filename: string; platform: string; arch: string };
+  } = {},
 ) {
-  let onParentMessage: ((event: { data: unknown; ports: unknown[] }) => void) | undefined;
-  let onPortMessage: ((event: { data: unknown }) => void) | undefined;
-  const sent: Array<{ viewModel: ViewModel }> = [];
+  const appData = options.appData ?? tempDir("riffbook-appdata-");
+  const parentHandlers: Array<(event: { data: unknown; ports: unknown[] }) => void> = [];
+  const toParent: unknown[] = [];
+  const parentPort = {
+    on: (_: string, handler: (event: { data: unknown; ports: unknown[] }) => void) =>
+      parentHandlers.push(handler),
+    postMessage: (message: unknown) => toParent.push(message),
+  };
   runBundle(
     "agent-host.js",
     {},
     {
       process: {
-        parentPort: { on: (_: string, handler: typeof onParentMessage) => (onParentMessage = handler) },
-        env,
-        platform: where?.platform,
-        arch: where?.arch,
+        parentPort,
+        env: { ...options.env, [APP_DATA_ENV]: appData },
+        platform: options.where?.platform,
+        arch: options.where?.arch,
       },
-      // Where the bundle runs from; undefined (as in the other tests) finds no SDK to resolve.
-      __filename: where?.filename,
+      // Where the bundle runs from; undefined (as in most tests) finds no SDK to resolve.
+      __filename: options.where?.filename,
+      structuredClone,
       setTimeout,
       clearTimeout,
       queueMicrotask,
     },
-    { "@anthropic-ai/claude-agent-sdk": sdk.module },
+    options.sdk ? { "@anthropic-ai/claude-agent-sdk": options.sdk.module } : {},
   );
-  onParentMessage!({
-    data: { type: RENDERER_PORT },
-    ports: [
-      {
-        postMessage: (message: { viewModel: ViewModel }) => sent.push(message),
-        on: (event: string, handler: typeof onPortMessage) => {
-          if (event === "message") onPortMessage = handler;
-        },
-        start: () => {},
-      },
-    ],
-  });
+
   return {
-    typeTurn: (text: string) => onPortMessage!({ data: { type: "typed-turn", text } }),
-    lastViewModel: () => sent.at(-1)!.viewModel,
+    toParent,
+    parentSends: (data: unknown, ports: unknown[] = []) =>
+      parentHandlers.forEach((handle) => handle({ data, ports })),
+    rendererPort() {
+      let onMessage: (event: { data: unknown }) => void = () => {};
+      const port = {
+        sent: [] as unknown[],
+        started: false,
+        postMessage: (message: unknown) => port.sent.push(message),
+        on: (event: string, handler: typeof onMessage) => event === "message" && (onMessage = handler),
+        start: () => (port.started = true),
+        receive: (data: unknown) => onMessage({ data }),
+      };
+      return port;
+    },
+  };
+}
+
+type SessionScreen = Extract<ViewModel["screen"], { kind: "session" }>;
+
+/** The agent host with a Session open in `~/code/plants`, ready for typed turns. */
+function sessionHost(
+  sdk: ReturnType<typeof standInAgentSdk>,
+  env: Record<string, string>,
+  where?: { filename: string; platform: string; arch: string },
+) {
+  const host = runAgentHost({ env, sdk, where });
+  const port = host.rendererPort();
+  host.parentSends({ type: RENDERER_PORT }, [port]);
+  port.receive({ type: "pick-project", path: path.join(env.HOME!, "code", "plants") });
+  port.receive({ type: "new-session" });
+  const lastViewModel = () => {
+    const { screen } = (port.sent.at(-1) as { viewModel: ViewModel }).viewModel;
+    expect(screen.kind).toBe("session");
+    return screen as SessionScreen;
+  };
+  lastViewModel();
+  return {
+    typeTurn: (text: string) => port.receive({ type: "typed-turn", text }),
+    lastViewModel,
   };
 }

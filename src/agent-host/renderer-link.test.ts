@@ -1,10 +1,12 @@
 import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
-import { createSessionEngine } from "../engine/session-engine";
+import { createSessionEngine, type SessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
 import { linkRenderer, type HostMessage } from "./renderer-link";
 
-const emptyViewModel = {
+/** A just-started Session, as the open Session's screen shows it. */
+const emptySession = {
+  kind: "session",
   interview: { entries: [], notice: null },
   work: { questions: { asked: [], queued: [] }, activity: "" },
 };
@@ -15,10 +17,27 @@ afterEach(() => {
   for (const port of open.splice(0)) port.close();
 });
 
+const RECIPES = "/Users/owner/code/recipes";
+
+/** An engine with one repo under ~/code, a Session already open in it. */
+function openEngine() {
+  const fakes = createFakeAdapters({ startAt: 0 });
+  fakes.projects.repos = [RECIPES];
+  const engine = createSessionEngine(fakes.adapters);
+  engine.pickProject(RECIPES);
+  engine.newSession();
+  return { engine, fakes };
+}
+
+const texts = (engine: SessionEngine) => {
+  const screen = engine.viewModel().screen;
+  return screen.kind === "session" ? screen.interview.entries.map((e) => e.text) : [];
+};
+
 function setUp() {
   const { port1: hostSide, port2: rendererSide } = new MessageChannel();
   open.push(hostSide, rendererSide);
-  const engine = createSessionEngine(createFakeAdapters({ startAt: 0 }).adapters);
+  const { engine, fakes } = openEngine();
   linkRenderer(engine, {
     send: (message) => hostSide.postMessage(message),
     onMessage: (handler) => hostSide.on("message", handler),
@@ -37,16 +56,17 @@ function setUp() {
       check();
     });
 
-  return { engine, rendererSide, received, nextMessages };
+  return { engine, fakes, rendererSide, received, nextMessages };
 }
 
 describe("agent host ↔ renderer link", () => {
   it("sends the renderer the current view model as soon as it links", async () => {
-    const { nextMessages } = setUp();
+    const { engine, nextMessages } = setUp();
 
     const [first] = await nextMessages(1);
 
-    expect(first).toEqual({ type: "view-model", viewModel: emptyViewModel });
+    expect(first).toEqual({ type: "view-model", viewModel: engine.viewModel() });
+    expect(engine.viewModel().screen).toMatchObject(emptySession);
   });
 
   it("routes a turn typed in the renderer through the Session engine and back as a view model", async () => {
@@ -57,7 +77,7 @@ describe("agent host ↔ renderer link", () => {
     const [, second] = await nextMessages(2);
 
     expect(second).toEqual({ type: "view-model", viewModel: engine.viewModel() });
-    expect(engine.viewModel().interview.entries.map((e) => e.text)).toEqual(["Let's talk about sync"]);
+    expect(texts(engine)).toEqual(["Let's talk about sync"]);
   });
 
   it("sends the renderer nothing but view models", async () => {
@@ -74,7 +94,7 @@ describe("agent host ↔ renderer link", () => {
   });
 
   it("stops sending view models once unlinked, as when a reloaded window's old port closes", () => {
-    const engine = createSessionEngine(createFakeAdapters({ startAt: 0 }).adapters);
+    const { engine } = openEngine();
     const sent: HostMessage[] = [];
     const unlink = linkRenderer(engine, { send: (m) => sent.push(m), onMessage: () => {} });
 
@@ -93,6 +113,42 @@ describe("agent host ↔ renderer link", () => {
     rendererSide.postMessage({ type: "typed-turn", text: "real" });
     await nextMessages(2);
 
-    expect(engine.viewModel().interview.entries.map((e) => e.text)).toEqual(["real"]);
+    expect(texts(engine)).toEqual(["real"]);
+  });
+
+  it("routes the owner's moves between screens: picker, Project home, Session and back", async () => {
+    const { engine, rendererSide, nextMessages } = setUp();
+
+    rendererSide.postMessage({ type: "show-projects" });
+    rendererSide.postMessage({ type: "pick-project", path: RECIPES });
+    rendererSide.postMessage({ type: "new-session" });
+    rendererSide.postMessage({ type: "show-project" });
+    rendererSide.postMessage({ type: "open-session", id: "1" });
+    const messages = await nextMessages(6);
+
+    expect(messages.slice(1).map((m) => m.viewModel.screen.kind)).toEqual([
+      "projects",
+      "project",
+      "session",
+      "project",
+      "session",
+    ]);
+    const screen = engine.viewModel().screen;
+    expect(screen.kind === "session" && screen.session.id).toBe("1");
+  });
+
+  it('asks for a folder when the renderer sends "add-folder", and opens its home', async () => {
+    const { fakes, rendererSide, nextMessages } = setUp();
+    fakes.projects.folders = ["/Volumes/work/side"];
+    fakes.projects.choices = ["/Volumes/work/side"];
+
+    rendererSide.postMessage({ type: "show-projects" });
+    rendererSide.postMessage({ type: "add-folder" });
+    const [, , third] = await nextMessages(3);
+
+    expect(third!.viewModel.screen).toMatchObject({
+      kind: "project",
+      project: { path: "/Volumes/work/side" },
+    });
   });
 });
