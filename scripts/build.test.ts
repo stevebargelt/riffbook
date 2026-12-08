@@ -199,6 +199,16 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
       [{ type: FOLDER_CHOSEN, id: 2, path: undefined }],
     ]);
   });
+
+  it("the main process answers with no folder when the dialog fails, so the agent host is not left waiting", async () => {
+    const { forks } = await runMain([new Error("no dialog")]);
+    const host = forks[0]!;
+
+    host.emit("message", { type: CHOOSE_FOLDER, id: 1 });
+    await settled();
+
+    expect(host.posts).toEqual([[{ type: FOLDER_CHOSEN, id: 1, path: undefined }]]);
+  });
 });
 
 type FakeFork = {
@@ -208,7 +218,7 @@ type FakeFork = {
 };
 
 /** Runs the bundled main process against a stand-in `electron`, through `app.whenReady`. */
-async function runMain(dialogAnswers: Array<{ canceled: boolean; filePaths: string[] }> = []) {
+async function runMain(dialogAnswers: Array<{ canceled: boolean; filePaths: string[] } | Error> = []) {
   const hostPosts: unknown[][] = [];
   const pagePosts: unknown[][] = [];
   const loadHandlers: Array<() => void> = [];
@@ -220,7 +230,8 @@ async function runMain(dialogAnswers: Array<{ canceled: boolean; filePaths: stri
     dialog: {
       showOpenDialog: (options: { properties?: string[] }) => {
         dialogs.push(options);
-        return Promise.resolve(dialogAnswers.shift());
+        const answer = dialogAnswers.shift();
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
       },
     },
     utilityProcess: {

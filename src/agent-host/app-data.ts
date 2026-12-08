@@ -24,20 +24,53 @@ export function fileAppData(root: string): AppData {
     },
     sessions(projectPath) {
       const dir = projectDir(projectPath);
-      let files: string[];
-      try {
-        files = readdirSync(dir).filter((file) => file.endsWith(".json"));
-      } catch {
-        return [];
-      }
-      return files
-        .map((file) => readJson(path.join(dir, file)) as SessionRecord | undefined)
-        .filter((record): record is SessionRecord => record?.projectPath === projectPath);
+      return recordFiles(dir)
+        .map((file) => readJson(path.join(dir, file)))
+        .filter((record): record is SessionRecord => isSessionRecord(record, projectPath));
+    },
+    sessionIds(projectPath) {
+      return recordFiles(projectDir(projectPath)).map((file) =>
+        decodeURIComponent(file.slice(0, -".json".length)),
+      );
     },
     saveSession(record) {
       writeJson(path.join(projectDir(record.projectPath), `${encodeURIComponent(record.id)}.json`), record);
     },
   };
+}
+
+/** The Session record files in a Project's folder, or none when it has none yet. */
+function recordFiles(dir: string): string[] {
+  try {
+    return readdirSync(dir).filter((file) => file.endsWith(".json"));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether `value` is a record of the Project's that the engine can show. A file of another
+ * shape (hand-edited, or from a later Riffbook) is skipped rather than breaking the Project home.
+ */
+function isSessionRecord(value: unknown, projectPath: string): value is SessionRecord {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    record.projectPath === projectPath &&
+    typeof record.id === "string" &&
+    (record.state === "Talking" || record.state === "Building" || record.state === "Done") &&
+    typeof record.startedAt === "number" &&
+    typeof record.playbook === "string" &&
+    Array.isArray(record.jobs) &&
+    Array.isArray(record.transcript) &&
+    record.transcript.every(
+      (entry: unknown) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as Record<string, unknown>).text === "string" &&
+        typeof (entry as Record<string, unknown>).speaker === "string",
+    )
+  );
 }
 
 /** The file's JSON, or undefined when it is missing or unreadable. */

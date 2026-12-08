@@ -64,6 +64,34 @@ describe("Session engine: the Project picker", () => {
     expect(screen(engine, "projects").projects.map((p) => p.path)).toContain(ELSEWHERE);
   });
 
+  it("adds a folder chosen after the owner has moved on, without pulling them out of their Session", async () => {
+    const { engine, fakes } = setUp();
+    fakes.projects.folders = [ELSEWHERE];
+    fakes.projects.choices = [ELSEWHERE];
+
+    const adding = engine.addFolder();
+    const id = startSession(engine, RECIPES);
+    await adding;
+
+    expect(screen(engine, "session").session.id).toBe(id);
+    expect(screen(engine, "session").project.path).toBe(RECIPES);
+    engine.showProjects();
+    expect(screen(engine, "projects").projects.map((p) => p.path)).toContain(ELSEWHERE);
+  });
+
+  it("takes a chosen folder with a trailing slash as the same Project, and refuses a relative path", async () => {
+    const { engine, fakes } = setUp();
+    fakes.projects.folders = [ELSEWHERE];
+    fakes.projects.choices = [`${ELSEWHERE}/`, "side-project"];
+
+    await engine.addFolder();
+    expect(screen(engine, "project").project.path).toBe(ELSEWHERE);
+    engine.showProjects();
+    await engine.addFolder();
+
+    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES, ELSEWHERE]);
+  });
+
   it("stays on the picker when the owner cancels the folder dialog", async () => {
     const { engine, fakes } = setUp();
     fakes.projects.choices = [undefined];

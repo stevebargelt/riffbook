@@ -25,13 +25,16 @@ function startAgentHost(): UtilityProcess {
     if (message?.type !== CHOOSE_FOLDER) return;
     const options = { title: "Add folder", properties: ["openDirectory" as const] };
     const window = BrowserWindow.getFocusedWindow();
-    void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options)).then((result) =>
-      host.postMessage({
-        type: FOLDER_CHOSEN,
-        id: message.id,
-        path: result.canceled ? undefined : result.filePaths[0],
-      }),
-    );
+    // Always answer, with no folder when the dialog fails, so the agent host never waits forever.
+    void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+      .then(
+        (result) => (result.canceled ? undefined : result.filePaths[0]),
+        (error: unknown) => {
+          console.error("Riffbook could not show the Add folder dialog", error);
+          return undefined;
+        },
+      )
+      .then((folder) => host.postMessage({ type: FOLDER_CHOSEN, id: message.id, path: folder }));
   });
   host.on("exit", (code) => {
     if (agentHost === host) agentHost = undefined;

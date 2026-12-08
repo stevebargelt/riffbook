@@ -1,6 +1,6 @@
 // The real app data and Project scan, against a temporary folder standing in for the disk.
 
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -70,19 +70,39 @@ describe("app data on disk", () => {
     expect(appData.sessions("/Users/owner/code/recipes").map((r) => r.id)).toEqual(["1"]);
   });
 
+  it("skips a record of the wrong shape instead of failing the whole Project", () => {
+    const root = tempDir();
+    const appData = fileAppData(root);
+    appData.saveSession(record());
+    const dir = path.join(root, "projects", encodeURIComponent("/Users/owner/code/recipes"));
+    const { transcript: _dropped, ...noTranscript } = record({ id: "2" });
+    writeFileSync(path.join(dir, "2.json"), JSON.stringify(noTranscript));
+
+    expect(appData.sessions("/Users/owner/code/recipes").map((r) => r.id)).toEqual(["1"]);
+    expect(appData.sessionIds("/Users/owner/code/recipes").sort()).toEqual(["1", "2"]);
+  });
+
+  it("never numbers a new Session over a record it cannot read", () => {
+    const root = tempDir();
+    const code = tempDir();
+    mkdirSync(path.join(code, "recipes", ".git"), { recursive: true });
+    const dir = path.join(root, "projects", encodeURIComponent(path.join(code, "recipes")));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "1.json"), "{ not json");
+    const engine = startEngine(root, code);
+
+    engine.pickProject(path.join(code, "recipes"));
+    engine.newSession();
+
+    expect(engine.viewModel().screen).toMatchObject({ kind: "session", session: { id: "2" } });
+    expect(readFileSync(path.join(dir, "1.json"), "utf8")).toBe("{ not json");
+  });
+
   it("keeps a Session and its transcript across a restart of the engine on real files", () => {
     const root = tempDir();
     const code = tempDir();
     mkdirSync(path.join(code, "recipes", ".git"), { recursive: true });
-    const start = () => {
-      const fakes = createFakeAdapters({ startAt: 1_000 });
-      const adapters = {
-        ...fakes.adapters,
-        appData: fileAppData(root),
-        projects: { ...fakes.adapters.projects, scan: () => scanRepos(code), inspect: inspectFolder },
-      };
-      return createSessionEngine(adapters);
-    };
+    const start = () => startEngine(root, code);
     const first = start();
     first.pickProject(path.join(code, "recipes"));
     first.newSession();
@@ -98,6 +118,16 @@ describe("app data on disk", () => {
     ]);
   });
 });
+
+/** An engine on the real app data under `root` and the real scan of `code`; the rest are fakes. */
+function startEngine(root: string, code: string) {
+  const fakes = createFakeAdapters({ startAt: 1_000 });
+  return createSessionEngine({
+    ...fakes.adapters,
+    appData: fileAppData(root),
+    projects: { ...fakes.adapters.projects, scan: () => scanRepos(code), inspect: inspectFolder },
+  });
+}
 
 describe("Projects on disk", () => {
   it("lists the folders under ~/code that hold a .git, and nothing else", () => {

@@ -115,8 +115,9 @@ export class FakePrototypeRunner implements PrototypeRunner {
 
 /**
  * `~/code` and the folders on disk. `repos` are what a scan finds; `folders` are other folders
- * that exist. Like the real one, a path is a Project only if it is a folder, named for its last
- * segment. `chooseFolder` answers with the next of `choices` (undefined: the owner cancelled).
+ * that exist. Like the real one (`inspectFolder`), a path is a Project only if it is absolute and
+ * a folder; its path loses any trailing slash and it is named for its last segment.
+ * `chooseFolder` answers with the next of `choices` (undefined: the owner cancelled).
  */
 export class FakeProjectSource implements ProjectSource {
   repos: string[] = [];
@@ -128,7 +129,9 @@ export class FakeProjectSource implements ProjectSource {
   }
 
   inspect(path: string): ProjectRef | undefined {
-    return this.repos.includes(path) || this.folders.includes(path) ? asProject(path) : undefined;
+    if (!path.startsWith("/")) return undefined;
+    const folder = path.replace(/(.)\/+$/, "$1");
+    return this.repos.includes(folder) || this.folders.includes(folder) ? asProject(folder) : undefined;
   }
 
   async chooseFolder(): Promise<string | undefined> {
@@ -159,6 +162,10 @@ export class FakeAppData implements AppData {
 
   sessions(projectPath: string): SessionRecord[] {
     return this.records.filter((r) => r.projectPath === projectPath).map((r) => structuredClone(r));
+  }
+
+  sessionIds(projectPath: string): string[] {
+    return this.sessions(projectPath).map((r) => r.id);
   }
 
   saveSession(record: SessionRecord): void {

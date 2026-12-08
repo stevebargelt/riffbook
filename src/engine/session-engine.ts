@@ -101,6 +101,7 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       if (project) go({ kind: "project", project });
     },
     async addFolder() {
+      const asked = place;
       const path = await projects.chooseFolder();
       const project = path === undefined ? undefined : projects.inspect(path);
       if (!project) return;
@@ -108,7 +109,10 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       if (!added.includes(project.path) && !projects.scan().some((p) => p.path === project.path)) {
         appData.setAddedFolders([...added, project.path]);
       }
-      go({ kind: "project", project });
+      // Open the folder's home only if the owner is still where they asked from; else leave
+      // them be, refreshing the picker if that is what shows.
+      if (place === asked) go({ kind: "project", project });
+      else if (place.kind === "projects") showProjects();
     },
     showProjectHome() {
       const project = currentProject();
@@ -117,7 +121,7 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
     newSession() {
       if (place.kind !== "project") return;
       const { project } = place;
-      const taken = appData.sessions(project.path).map((s) => Number(s.id));
+      const taken = appData.sessionIds(project.path).map(Number);
       const record: SessionRecord = {
         id: String(Math.max(0, ...taken.filter(Number.isFinite)) + 1),
         projectPath: project.path,

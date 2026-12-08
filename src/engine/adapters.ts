@@ -98,8 +98,10 @@ export interface AppData {
   /** Folders added with "Add folder…", in the order they were added. */
   addedFolders(): string[];
   setAddedFolders(paths: string[]): void;
-  /** The Project's Sessions, in no particular order. */
+  /** The Project's Sessions it can read, in no particular order. */
   sessions(projectPath: string): SessionRecord[];
+  /** Every Session id kept for the Project, including records it cannot read, so a new id never replaces one. */
+  sessionIds(projectPath: string): string[];
   /** Writes the Session's record under its Project, replacing an earlier one with its id. */
   saveSession(record: SessionRecord): void;
 }
