@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: Riffbook pane layout</title>
+<!--
+  PROTOTYPE, throwaway. Answers "Pane layout mock" (stevebargelt/riffbook#13).
+  Three structurally different layouts of the three panes, switchable via ?variant=A|B|C,
+  over one fake Session (pixtron, "Playoff bracket view") stepped through four scenes (?scene=1..4)
+  plus the Project's home. Everything is fake and in memory. Open the file in a browser.
+  Keys: ←/→ variant, 1–4 scene, H home, P pick mode, Esc hush, M mute.
+-->
+<style>
+  :root{--bg:#0f1115;--panel:#161a21;--panel2:#1c212a;--line:#2a303b;--text:#e6e8ec;--dim:#8a93a3;--accent:#7aa2ff;--you:#e6e8ec;--agent:#b9c7ff;--ok:#5fd08a;--warn:#f0b955;--bad:#f07a7a;--held:#a98bf0}
+  *{box-sizing:border-box} html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
+  button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+  button:hover{border-color:var(--accent)} button.on{background:var(--accent);color:#0b0d12;border-color:var(--accent)}
+  .dim{color:var(--dim)} .small{font-size:12px} .mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  #app{height:100vh;display:flex;flex-direction:column}
+  .topbar{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+  .crumb a{color:var(--dim);cursor:pointer;text-decoration:none} .crumb a:hover{color:var(--text)}
+  .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.02em}
+  .st-Talking{background:#22324f;color:#9dbbff} .st-Building{background:#3d3220;color:var(--warn)} .st-Done{background:#1f3a2a;color:var(--ok)}
+  .pane{background:var(--panel);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+  .pane h3{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);padding:10px 14px 6px}
+  .scroll{overflow:auto;min-height:0;flex:1}
+  /* transcript */
+  .line{padding:6px 14px} .who{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--dim);text-transform:uppercase}
+  .line.you .txt{color:var(--you)} .line.agent .txt{color:var(--agent)}
+  .line.sys{padding:2px 14px;font-size:12px;color:var(--dim);font-style:italic}
+  .line.partial .txt{opacity:.6} .caret::after{content:"▍";animation:blink 1s infinite;color:var(--accent)} @keyframes blink{50%{opacity:0}}
+  .chip{display:inline-flex;align-items:center;gap:4px;background:#2a2340;border:1px solid var(--held);color:#d8c9ff;border-radius:5px;padding:0 6px;font-size:11px;font-family:ui-monospace,Menlo,monospace;margin-right:4px}
+  .foot{border-top:1px solid var(--line);padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--panel2)}
+  .ctrls{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .mic{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--dim)} .dot.listening{background:var(--ok);box-shadow:0 0 0 4px #5fd08a33;animation:pulse 1.4s infinite} .dot.speaking{background:var(--accent)} .dot.hushed{background:var(--warn)} .dot.off{background:#444}
+  @keyframes pulse{50%{box-shadow:0 0 0 7px #5fd08a11}}
+  .input{display:flex;gap:6px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+  .input input{flex:1;background:none;border:0;color:var(--text);outline:none;font:inherit}
+  /* work tabs */
+  .tabs{display:flex;gap:2px;padding:6px 8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .tab{padding:6px 10px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;cursor:pointer;color:var(--dim);font-size:13px;position:relative}
+  .tab.active{background:var(--panel2);border-color:var(--line);color:var(--text)}
+  .tab .badge{display:inline-block;min-width:16px;padding:0 4px;margin-left:4px;border-radius:8px;background:var(--line);font-size:10px;text-align:center}
+  .tab.fresh::after{content:"";position:absolute;top:5px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+  .body{padding:12px 16px}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+  .pickable{cursor:default} body.pick .pickable{outline:1px dashed var(--held);cursor:crosshair} body.pick .pickable:hover{outline:2px solid var(--held);background:#2a234055}
+  .row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+  .row:last-child{border-bottom:0}
+  .spec h1{font-size:18px;margin:0 0 4px} .spec h2{font-size:13px;margin:14px 0 4px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+  .spec p,.spec li{margin:2px 0} .spec .new{background:#7aa2ff22;border-left:2px solid var(--accent);padding-left:6px;margin-left:-8px}
+  .q-group{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:12px 0 6px}
+  .job{display:grid;grid-template-columns:110px 1fr auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+  .s-wait{color:var(--dim)} .s-work{color:var(--accent)} .s-pr{color:#9dbbff} .s-review{color:var(--held)} .s-owner{color:var(--bad)} .s-merged{color:var(--ok)} .s-parked{color:var(--warn)}
+  /* web view */
+  .web{background:#0a0b0e;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+  .webbar{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .webtab{padding:3px 10px;border-radius:6px;cursor:pointer;color:var(--dim);font-size:12px} .webtab.active{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+  .url{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:2px 8px;font-size:11px;color:var(--dim);font-family:ui-monospace,Menlo,monospace}
+  .stage{flex:1;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto}
+  .matrix{background:#050505;border:8px solid #222;border-radius:6px;padding:10px;display:grid;grid-template-columns:repeat(2,1fr);gap:8px;width:min(100%,520px);aspect-ratio:2/1;background-image:radial-gradient(#1a1a1a 1px,transparent 1.2px);background-size:6px 6px}
+  .series{border:1px solid #333;border-radius:3px;padding:4px 8px;font-family:ui-monospace,Menlo,monospace;color:#ffb347;display:flex;justify-content:space-between;align-items:center}
+  .series .abbr{font-size:11px;color:#ffd28a} .series .score{font-size:22px;font-weight:700;color:#ff8c1a} .series.kraken{color:#5ce1e6;border-color:#5ce1e6} .series.kraken .score{color:#5ce1e6}
+  .admin{background:#fff;color:#111;border-radius:8px;padding:16px;width:min(100%,420px);font-size:13px} .admin label{display:block;margin:8px 0 2px;font-weight:600} .admin select,.admin input{width:100%;padding:4px}
+  .collapsed-rail{writing-mode:vertical-rl;color:var(--dim);font-size:11px;letter-spacing:.1em;text-transform:uppercase;padding:12px 0;text-align:center;background:var(--panel);border-left:1px solid var(--line)}
+  /* layouts */
+  .A{flex:1;display:grid;gap:1px;background:var(--line);min-height:0;transition:grid-template-columns .45s ease}
+  .B{flex:1;display:grid;grid-template-columns:230px 1fr;gap:1px;background:var(--line);min-height:0}
+  .B .main{display:grid;grid-template-rows:1fr auto;gap:1px;min-height:0}
+  .B .top{display:grid;gap:1px;min-height:0;transition:grid-template-columns .45s ease}
+  .B .dock{background:var(--panel);display:flex;flex-direction:column;min-height:0;transition:height .3s}
+  .C{flex:1;display:grid;gap:1px;background:var(--line);min-height:0;transition:grid-template-columns .45s ease;position:relative}
+  .C .convo .line{padding:10px 40px;font-size:17px;max-width:820px} .C .convo .line.sys{font-size:13px}
+  .C .vtabs{display:flex;flex-direction:column;gap:2px;padding:8px 4px;background:var(--panel);border-left:1px solid var(--line)}
+  .C .vtab{writing-mode:vertical-rl;padding:10px 4px;border-radius:5px;cursor:pointer;color:var(--dim);font-size:12px;position:relative} .C .vtab.active{background:var(--panel2);color:var(--text)}
+  .C .vtab.fresh::after{content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+  .pip{position:absolute;right:16px;bottom:70px;width:340px;height:220px;border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 10px 30px #000a;z-index:5}
+  .pip .stage{padding:6px} .pip .matrix{border-width:4px;padding:5px;gap:4px} .pip .series .score{font-size:13px}
+  /* home */
+  .home{flex:1;display:grid;grid-template-columns:240px 1fr;gap:1px;background:var(--line);min-height:0}
+  .proj{padding:6px 12px;border-radius:6px;cursor:pointer} .proj.active{background:var(--panel2)}
+  .sess{display:grid;grid-template-columns:1fr 110px 160px 90px;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer} .sess:hover{background:var(--panel2)}
+  .overlay{position:absolute;inset:0;background:#000a;display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;z-index:20}
+  .launcher{width:640px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 20px 60px #000}
+  .toast{position:fixed;top:56px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--accent);border-radius:8px;padding:6px 14px;z-index:60;font-size:13px}
+  /* prototype chrome: switcher */
+  .switcher{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;background:#fff;color:#111;border-radius:999px;padding:6px 10px;box-shadow:0 6px 24px #0008;z-index:100;font-size:12px}
+  .switcher button{background:#eee;color:#111;border:0;border-radius:999px;padding:3px 10px} .switcher button.on{background:#111;color:#fff}
+  .switcher .sep{width:1px;height:18px;background:#ccc}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast"></div>
+<div class="switcher" id="switcher"></div>
+<script>
+// ---------- fake data ----------
+const VARIANTS = {A:'Three columns', B:'Sidebar + caption dock', C:'Conversation stage'};
+const SCENES = {
+  1:{name:'Early interview', state:'Talking', lines:7, tabs:['Questions','Decisions','Activity'], tab:'Questions', protos:[], mic:'listening', interviewer:'grilling'},
+  2:{name:'Prototype running', state:'Talking', lines:11, tabs:['Questions','Decisions','Assumptions','Spec','Activity'], tab:'Spec', protos:['bracket'], mic:'speaking', interviewer:'prototype'},
+  3:{name:'Two prototypes, tickets filing', state:'Talking', lines:15, tabs:['Questions','Decisions','Assumptions','Spec','Tickets','Activity'], tab:'Tickets', protos:['bracket','admin'], mic:'listening', interviewer:'grilling'},
+  4:{name:'Building (sitting ended)', state:'Building', lines:17, tabs:['Questions','Decisions','Assumptions','Spec','Tickets','Activity','Build'], tab:'Build', protos:['bracket','admin'], mic:'off', interviewer:null},
+};
+const T = [
+  ['you','I want pixtron to show the NHL playoff bracket when there\'s no live game on.'],
+  ['agent','Who\'s reading it: you across the room, or someone up close?'],
+  ['you','Across the room. Living-room wall, maybe ten feet.'],
+  ['agent','Then 64 by 32 fits about four series at once. Rotate through every round, or hold the round in progress?'],
+  ['you','Round in progress. And highlight the Kraken if they\'re still in it.'],
+  ['agent','When a series ends, does the winner stay up until the next round starts?'],
+  ['you','Yeah, keep it, just dim the loser.'],
+  ['sys','Interviewer → prototype (Conductor, at turn end)'],
+  ['agent','Switching to prototype; I\'ll sketch the bracket while we talk.'],
+  ['you','Make the series score big, the team abbreviations small.'],
+  ['agent','Done, check the Web view. Scores are the biggest thing on the panel now.'],
+  ['you','{chip:SeriesCell · bracket.tsx:42} this one\'s too cramped.'],
+  ['agent','Dropping the seed numbers in that cell to make room. Better?'],
+  ['sys','Interviewer → grilling · background: prototype "admin bracket config" started'],
+  ['you','Yes. And the admin side should let me pick which rounds show and the highlight team.'],
+  ['agent','Filed. That\'s five tickets; the two in the bracket area stay held while it\'s still being prototyped. Anything else before I release them?'],
+  ['you','No, ship it.'],
+];
+const PARTIAL = 'and maybe the Stanley Cup final gets its own full-panel'
+const QUESTIONS = {
+  'Next up':[['When there IS a live game, does the bracket give way immediately or finish its rotation?','grilling']],
+  'Queued':[['Which data source: the NHL web API, or the scores feed pixtron already polls?','research: NHL playoff endpoint'],['Does "dim the loser" need a new colour in the palette config?','prototype: bracket view']],
+  'Nice to know':[['Same bracket for NBA playoffs later?','grilling']],
+};
+const DECISIONS = ['Bracket shows only when no live game is on','Hold the round in progress; no rotation through rounds','Kraken highlighted in team colour while still alive','Series winner stays up, loser dimmed','Scores large, abbreviations small, seeds dropped when cramped'];
+const ASSUMPTIONS = [['64×32 panel, as today','unconfirmed'],['NHL API exposes series state per round','research running'],['Admin auth unchanged','confirmed']];
+const TICKETS = [
+  ['#43','Fetch playoff series from NHL API','released','wait'],
+  ['#44','Bracket layout on the matrix','held (prototyping)','wait'],
+  ['#45','Highlight team setting','released','work'],
+  ['#46','Admin: rounds + highlight team','held (prototyping)','wait'],
+  ['#47','Show bracket only with no live game','released','pr'],
+];
+const BUILD = [
+  ['#43','Fetch playoff series from NHL API','merged','s-merged'],
+  ['#44','Bracket layout on the matrix','in review','s-review'],
+  ['#45','Highlight team setting','needs you','s-owner'],
+  ['#46','Admin: rounds + highlight team','agent working','s-work'],
+  ['#47','Show bracket only with no live game','draft PR','s-pr'],
+];
+const SESSIONS = [
+  ['Playoff bracket view','Talking','5 tickets · 2 held','just now'],
+  ['NHL scores alongside NBA','Building','3 of 5 merged · 1 needs you','2 days ago'],
+  ['Brightness schedule','Done','4 merged','Nov 30'],
+  ['Admin login fix','Done','1 merged','Nov 22'],
+];
+const PROJECTS = ['pixtron','meatgeekv2','pocket','gauge','riffbook'];
+
+// ---------- state ----------
+const qp = new URLSearchParams(location.search);
+const S = {variant: VARIANTS[qp.get('variant')] ? qp.get('variant') : 'A', scene: +(qp.get('scene')||1), screen: qp.get('home')?'home':'session',
+  tab:null, proto:0, mic:null, pick:false, chips:[], muted:false, dockOpen:false, stageSwap:false, drawer:true, launcher:false, seen:new Set()};
+function sc(){return SCENES[S.scene]}
+function resetScene(){S.tab=sc().tab; S.mic=sc().mic; S.proto=0; S.seen=new Set([S.tab]);}
+resetScene();
+function syncURL(){const p=new URLSearchParams({variant:S.variant,scene:S.scene}); if(S.screen==='home')p.set('home',1); history.replaceState(null,'','?'+p)}
+function toast(t){const el=document.getElementById('toast'); el.innerHTML=`<div class="toast">${t}</div>`; clearTimeout(toast.t); toast.t=setTimeout(()=>el.innerHTML='',1800)}
+
+// ---------- shared content ----------
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+function txt(s){return esc(s).replace(/\{chip:([^}]*)\}/g,'<span class="chip">⌖ $1</span>')}
+function transcript(){
+  let h='';
+  T.slice(0,sc().lines).forEach(([w,s])=>{
+    if(w==='sys') h+=`<div class="line sys">${txt(s)}</div>`;
+    else h+=`<div class="line ${w}"><div class="who">${w==='you'?'You':'Riffbook'}</div><div class="txt">${txt(s)}</div></div>`;
+  });
+  if(S.mic==='listening') h+=`<div class="line you partial"><div class="who">You</div><div class="txt caret">${PARTIAL}</div></div>`;
+  if(sc().state==='Building') h+=`<div class="line sys">Sitting ended · Tickets released · reopening returns this Session to Talking</div>`;
+  return h;
+}
+function micLabel(){const m=S.mic;return {listening:'Listening',speaking:'Riffbook speaking',hushed:'Hushed (work continues)',off:'Mic off: Session is Building'}[m]}
+function footer(compact){
+  const chips=S.chips.map(c=>`<span class="chip">⌖ ${c}</span>`).join('');
+  return `<div class="foot">
+    <div class="ctrls"><span class="mic"><span class="dot ${S.mic}"></span>${micLabel()}</span>
+      ${sc().interviewer?`<span class="dim small">· Interviewer: <b>${sc().interviewer}</b></span>`:''}
+      <span style="flex:1"></span>
+      ${S.mic==='off'?`<button onclick="reopen()">Reopen (back to Talking)</button>`:`
+      <button onclick="hush()" title="Esc">Hush</button>
+      <button onclick="stopTurn()" title="Shift-Esc">■ Stop</button>
+      <button class="${S.muted?'on':''}" onclick="mute()" title="M">${S.muted?'Voice muted':'Mute voice'}</button>
+      <button class="${S.pick?'on':''}" onclick="togglePick()" title="P">⌖ Pick</button>`}
+    </div>
+    ${compact?'':`<div class="input">${chips}<input placeholder="${S.mic==='off'?'Reopen to keep talking…':'Type instead of talking. Same transcript, same reply'}" onkeydown="if(event.key==='Enter'){sendTyped(this.value);}"></div>`}
+  </div>`;
+}
+function tabBody(t){
+  if(t==='Questions') return Object.entries(QUESTIONS).map(([g,qs])=>`<div class="q-group">${g}</div>`+qs.map(([q,src])=>`<div class="card pickable" data-pick="question">${esc(q)}<div class="dim small">from ${src}</div></div>`).join('')).join('');
+  if(t==='Decisions') return DECISIONS.map((d,i)=>`<div class="row pickable" data-pick="decision ${i+1}"><span class="dim mono">D${i+1}</span>${d}</div>`).join('')+(S.scene>=2?`<div class="row"><span class="dim mono">D6</span>Override: "stay on the bracket, don't switch to research" <span class="pill" style="background:#2a2340;color:#d8c9ff">override</span></div>`:'');
+  if(t==='Assumptions') return ASSUMPTIONS.map(([a,s])=>`<div class="row pickable" data-pick="assumption"><span style="flex:1">${a}</span><span class="dim small">${s}</span></div>`).join('');
+  if(t==='Spec') return `<div class="spec"><div class="dim small mono">pixtron#42 · Spec · rewritten 8s ago · read-only, change it by talking</div>
+    <h1>Playoff bracket view</h1>
+    <h2>Problem</h2><p class="pickable" data-pick="spec §Problem">With no live game, the panel shows only the clock. During the playoffs the owner wants the bracket.</p>
+    <h2>Behaviour</h2><ul class="pickable" data-pick="spec §Behaviour"><li>Shown only while no game is live.</li><li>Holds the round in progress, four series per screen.</li><li class="new">Series score large; abbreviations small; seeds dropped when a cell is cramped.</li><li>Winner stays until the next round; loser dimmed.</li></ul>
+    <h2>Settings</h2><p class="pickable new" data-pick="spec §Settings">Admin chooses rounds shown and the highlight team (default Kraken).</p>
+    <h2>Out of scope</h2><p>NBA bracket.</p></div>`;
+  if(t==='Tickets') return `<div class="dim small" style="margin-bottom:8px">Sub-issues of pixtron#42. Held while their area is still being prototyped.</div>`+TICKETS.map(([n,ti,st])=>`<div class="row pickable" data-pick="ticket ${n}"><span class="mono dim">${n}</span><span style="flex:1">${ti}</span><span class="small ${st.startsWith('held')?'s-review':'s-merged'}">${st}</span></div>`).join('');
+  if(t==='Activity'){const jobs=[['Conductor','routing · Discovery Playbook','running'],['Interviewer',sc().interviewer?sc().interviewer+' (voiced)':'none, sitting ended',sc().interviewer?'speaking':'idle'],['background','research: NHL playoff endpoint','reading docs']];
+    if(sc().protos.includes('bracket'))jobs.push(['background','prototype: bracket view','vite :5174 · ok']);
+    if(sc().protos.includes('admin'))jobs.push(['background','prototype: admin bracket config','vite :5175 · 1 type error']);
+    return `<div class="q-group">Jobs</div>`+jobs.map(j=>`<div class="job"><span class="dim small">${j[0]}</span><span>${j[1]}</span><span class="small dim">${j[2]}</span></div>`).join('')+
+    `<div class="q-group">Log</div><div class="mono dim">14:02 Conductor: candidate switch → prototype (noted mid-turn)<br>14:02 Interviewer grilling → prototype<br>14:05 prototype bracket view: HMR SeriesCell.tsx<br>14:07 Interviewer prototype → grilling<br>14:07 started prototype: admin bracket config<br>14:09 filed #43–#47 under #42</div>`}
+  if(t==='Build') return `<div class="dim small" style="margin-bottom:8px">Read-only · polled from GitHub · act on GitHub</div>`+BUILD.map(([n,ti,st,c])=>`<div class="row"><span class="mono dim">${n}</span><span style="flex:1">${ti}</span><span class="small ${c}">● ${st}</span><a class="small" style="color:var(--accent)" href="#" onclick="toast('Opens ${n} on GitHub');return false">GitHub ↗</a></div>`).join('');
+  return '';
+}
+function workTabs(){return sc().tabs.map(t=>`<div class="tab ${t===S.tab?'active':''} ${!S.seen.has(t)&&t!==S.tab?'fresh':''}" onclick="setTab('${t}')">${t}${t==='Questions'?'<span class="badge">4</span>':t==='Tickets'?'<span class="badge">5</span>':''}</div>`).join('')}
+function workPane(title=true){return `<section class="pane">${title?'<h3>Work</h3>':''}<div class="tabs">${workTabs()}</div><div class="scroll body">${tabBody(S.tab)}</div></section>`}
+function protoContent(p){
+  if(p==='bracket'){const s=[['SEA','3','DAL','2',1],['EDM','1','VGK','3',0],['COL','4','WPG','1',0],['LAK','2','VAN','2',0]];
+    return `<div class="matrix">${s.map(([a,x,b,y,k],i)=>`<div class="series pickable ${k?'kraken':''}" data-pick="SeriesCell · bracket.tsx:${42+i}"><span class="abbr">${a}<br>${b}</span><span class="score">${x}–${y}</span></div>`).join('')}</div>`}
+  return `<div class="admin pickable" data-pick="AdminForm · admin/bracket.tsx:12"><b>Playoff bracket</b><label>Rounds shown</label><select><option>Round in progress</option><option>All rounds</option></select><label>Highlight team</label><input value="Seattle Kraken"><label><input type="checkbox" checked style="width:auto"> Dim eliminated teams</label><div style="color:#c00;font-size:11px;margin-top:8px">TS2322 on line 31 (sent to the prototype Job)</div></div>`;
+}
+function webView(){const ps=sc().protos; const p=ps[S.proto]||ps[0]; const names={bracket:'bracket view',admin:'admin bracket config'};
+  return `<section class="web"><div class="webbar">${ps.length>1?ps.map((x,i)=>`<span class="webtab ${i===S.proto?'active':''}" onclick="setProto(${i})">${names[x]}</span>`).join(''):`<span class="webtab active">${names[p]}</span>`}<span class="url">localhost:${p==='bracket'?5174:5175} · sandboxed</span></div><div class="stage">${protoContent(p)}</div></section>`}
+function topbar(extra=''){return `<div class="topbar"><span class="crumb"><a onclick="goHome()">pixtron</a> <span class="dim">›</span> <b>Playoff bracket view</b></span><span class="pill st-${sc().state}">${sc().state}</span><span style="flex:1"></span>${extra}<span class="dim small">sitting 1 · 14:09</span></div>`}
+
+// ---------- variants ----------
+function variantA(){ // three fixed columns; web view collapsed to a rail until a prototype exists
+  const hasWeb=sc().protos.length>0;
+  return topbar()+`<div class="A" style="grid-template-columns:340px 1fr ${hasWeb?'minmax(0,1.15fr)':'28px'}">
+    <section class="pane"><h3>Interview</h3><div class="scroll" id="tx">${transcript()}</div>${footer()}</section>
+    ${workPane()}
+    ${hasWeb?webView():`<div class="collapsed-rail">Web view · opens with the first prototype</div>`}
+  </div>`;
+}
+function variantB(){ // Project home always in a sidebar; Work + Web on top; interview is a caption dock at the bottom
+  const hasWeb=sc().protos.length>0;
+  const side=`<section class="pane"><h3>pixtron</h3><div class="scroll">${SESSIONS.map(([n,st,d],i)=>`<div class="proj ${i===0?'active':''}" onclick="${i===0?'':'toast(\'Opens that Session (read or continue)\')'}"><div>${n}</div><span class="pill st-${i===0?sc().state:st}">${i===0?sc().state:st}</span> <span class="dim small">${i===0&&sc().state==='Talking'?'':d}</span></div>`).join('')}
+    <div class="proj dim" onclick="toast('New Session in pixtron')">+ New Session</div></div>
+    <div class="foot small dim" style="cursor:pointer" onclick="goHome()">⇄ Switch Project</div></section>`;
+  const last=T.slice(0,sc().lines).filter(l=>l[0]!=='sys').slice(-2);
+  const dock=S.dockOpen?`<div class="scroll" style="max-height:38vh" id="tx">${transcript()}</div>`:
+    `<div style="padding:8px 20px" onclick="S.dockOpen=true;render()" title="Click for the full transcript">${last.map(([w,s])=>`<div class="line ${w}" style="padding:2px 0;font-size:${w==='agent'?16:15}px"><span class="who">${w==='you'?'You':'Riffbook'}</span> <span class="txt">${txt(s)}</span></div>`).join('')}${S.mic==='listening'?`<div class="line you partial" style="padding:2px 0;font-size:15px"><span class="who">You</span> <span class="txt caret">${PARTIAL}</span></div>`:''}</div>`;
+  return `<div class="topbar"><b>Riffbook</b><span class="dim">·</span><span>Playoff bracket view</span><span class="pill st-${sc().state}">${sc().state}</span><span style="flex:1"></span><span class="dim small">sitting 1</span></div>
+  <div class="B">${side}<div class="main"><div class="top" style="grid-template-columns:${hasWeb?'1fr 1.2fr':'1fr 0fr'}">${workPane(false)}${hasWeb?webView():'<div></div>'}</div>
+    <div class="dock"><div style="display:flex;align-items:center;padding:4px 12px;border-bottom:1px solid var(--line)"><span class="dim small" style="flex:1">INTERVIEW</span><button class="small" onclick="S.dockOpen=!S.dockOpen;render()">${S.dockOpen?'▾ captions only':'▴ full transcript'}</button></div>${dock}${footer()}</div></div></div>`;
+}
+function variantC(){ // the conversation is the stage; Work is a right drawer with vertical tabs; prototype floats as PiP and can swap onto the stage
+  const hasWeb=sc().protos.length>0;
+  const convo=`<section class="pane convo"><div class="scroll" id="tx" style="padding-top:12px">${transcript()}</div>${footer()}</section>`;
+  const center=S.stageSwap&&hasWeb?`<div style="display:grid;grid-template-rows:1fr;min-height:0">${webView()}</div>`:convo;
+  const drawer=S.drawer?`<section class="pane" style="border-left:1px solid var(--line)"><div class="scroll body"><div class="q-group" style="margin-top:0">${S.tab}</div>${tabBody(S.tab)}</div></section>`:'';
+  const vt=`<div class="vtabs">${sc().tabs.map(t=>`<div class="vtab ${t===S.tab&&S.drawer?'active':''} ${!S.seen.has(t)&&t!==S.tab?'fresh':''}" onclick="vtab('${t}')">${t}</div>`).join('')}</div>`;
+  const pip=hasWeb?`<div class="pip">${S.stageSwap?`<section class="pane convo" style="height:100%"><div class="scroll" style="font-size:12px">${transcript()}</div></section>`:webView()}<button style="position:absolute;top:6px;right:6px;z-index:2" class="small" onclick="S.stageSwap=!S.stageSwap;render()">⤢ swap</button></div>`:'';
+  return topbar(`<button onclick="S.launcher=true;render()">⌘K Sessions</button>`)+`<div class="C" style="grid-template-columns:1fr ${S.drawer?'420px':'0px'} 40px">${center}${drawer||'<div></div>'}${vt}${pip}</div>`+(S.launcher?launcher():'');
+}
+function launcher(){return `<div class="overlay" onclick="if(event.target===this){S.launcher=false;render()}"><div class="launcher"><div class="input" style="margin:10px;border-radius:8px"><input placeholder="Project or Session…" autofocus></div>
+  <div class="q-group" style="padding:0 14px">pixtron</div>${SESSIONS.map(([n,st,d,w],i)=>`<div class="sess" onclick="S.launcher=false;render()"><span>${n}</span><span class="pill st-${i===0?sc().state:st}">${i===0?sc().state:st}</span><span class="dim small">${d}</span><span class="dim small">${w}</span></div>`).join('')}
+  <div class="q-group" style="padding:0 14px">Other Projects</div><div style="padding:0 14px 12px" class="dim">${PROJECTS.slice(1).join(' · ')} · Add folder… · New project…</div></div></div>`}
+
+// ---------- Project home (shared screen for A and C; B keeps it in the sidebar) ----------
+function home(){
+  return `<div class="topbar"><b>Riffbook</b><span style="flex:1"></span><button onclick="toast('New project: public repo + clone + home pointer')">New project…</button></div>
+  <div class="home"><section class="pane"><h3>Projects</h3><div class="scroll">${PROJECTS.map((p,i)=>`<div class="proj ${i===0?'active':''}">${p}</div>`).join('')}<div class="proj dim">Add folder…</div></div></section>
+  <section class="pane"><div style="display:flex;align-items:center;padding:14px"><h2 style="margin:0;flex:1">pixtron</h2><button class="on" onclick="toast('Picks Project up front; mic opens on the new Session')">+ New Session</button></div>
+  <div class="sess dim small" style="cursor:default"><span>SESSION</span><span>STATE</span><span>TICKETS</span><span>LAST</span></div>
+  ${SESSIONS.map(([n,st,d,w],i)=>`<div class="sess" onclick="${i===0?'openSession()':'toast(\'Read it, or continue it if its Spec is open\')'}"><span>${n}</span><span><span class="pill st-${i===0?sc().state:st}">${i===0?sc().state:st}</span></span><span class="small ${d.includes('needs you')?'s-owner':'dim'}">${d}</span><span class="dim small">${w}</span></div>`).join('')}
+  <div class="body"><div class="q-group">Building now</div><div class="card">${BUILD.map(([n,ti,st,c])=>`<div class="row small"><span class="mono dim">${n}</span><span style="flex:1">${ti}</span><span class="${c}">● ${st}</span></div>`).join('')}<div class="dim small" style="margin-top:6px">Same rows as the Build tab · links to GitHub</div></div></div>
+  </section></div>`;
+}
+
+// ---------- render + actions ----------
+function render(){
+  document.body.className=S.pick?'pick':'';
+  const app=document.getElementById('app');
+  app.innerHTML = S.screen==='home' && S.variant!=='B' ? home() : ({A:variantA,B:variantB,C:variantC})[S.variant]();
+  const tx=document.getElementById('tx'); if(tx) tx.scrollTop=tx.scrollHeight;
+  renderSwitcher(); syncURL();
+}
+function renderSwitcher(){
+  const keys=Object.keys(VARIANTS);
+  document.getElementById('switcher').innerHTML=`<b>PROTOTYPE</b><span class="sep"></span>
+   <button onclick="cycle(-1)">◀</button><span><b>${S.variant}</b> (${VARIANTS[S.variant]})</span><button onclick="cycle(1)">▶</button><span class="sep"></span>
+   ${[1,2,3,4].map(n=>`<button class="${S.scene===n&&S.screen!=='home'?'on':''}" title="${SCENES[n].name}" onclick="setScene(${n})">${n}</button>`).join('')}
+   <span style="min-width:150px">${S.screen==='home'&&S.variant!=='B'?'Project home':SCENES[S.scene].name}</span>
+   <button class="${S.screen==='home'?'on':''}" onclick="${S.variant==='B'?"toast('B keeps Project home in the sidebar')":'S.screen===\'home\'?openSession():goHome()'}">Home</button>`;
+}
+function cycle(d){const k=Object.keys(VARIANTS);S.variant=k[(k.indexOf(S.variant)+d+k.length)%k.length];S.stageSwap=false;S.launcher=false;render()}
+function setScene(n){S.scene=n;S.screen='session';resetScene();render()}
+function setTab(t){S.tab=t;S.seen.add(t);render()}
+function vtab(t){if(S.tab===t&&S.drawer){S.drawer=false}else{S.drawer=true;S.tab=t;S.seen.add(t)}render()}
+function setProto(i){S.proto=i;render()}
+function goHome(){if(S.variant==='B'){S.launcher=false;toast('B: Projects live in the sidebar; this would open the Project picker');return}S.screen='home';render()}
+function openSession(){S.screen='session';render()}
+function hush(){if(S.mic==='off')return;S.mic='hushed';toast('Hushed: speech stopped, Jobs keep working');render()}
+function stopTurn(){if(S.mic==='off')return;S.mic='listening';toast('Turn halted');render()}
+function mute(){S.muted=!S.muted;toast(S.muted?'Voice muted: replies appear as text only':'Voice back on');render()}
+function togglePick(){S.pick=!S.pick;toast(S.pick?'Pick mode: click an element in the Web view, a spec section or a ticket':'Pick mode off');render()}
+function reopen(){setScene(3);toast('Reopened: Session back to Talking, new Tickets file under pixtron#42')}
+function sendTyped(v){if(!v.trim())return;toast('Typed turn sent: "'+v.slice(0,40)+'" with '+S.chips.length+' chip(s)');S.chips=[];render()}
+document.addEventListener('click',e=>{if(!S.pick)return;const el=e.target.closest('.pickable');if(!el)return;e.preventDefault();e.stopPropagation();S.chips.push(el.dataset.pick);S.pick=false;toast('Attached ⌖ '+el.dataset.pick+' to your next turn');render()},true);
+document.addEventListener('keydown',e=>{
+  if(e.target.closest('input,textarea,select,[contenteditable]')){if(e.key==='Escape')e.target.blur();return}
+  if(e.key==='ArrowRight')cycle(1); else if(e.key==='ArrowLeft')cycle(-1);
+  else if('1234'.includes(e.key)&&e.key.length===1)setScene(+e.key);
+  else if(e.key==='Escape'&&e.shiftKey)stopTurn(); else if(e.key==='Escape'){if(S.launcher){S.launcher=false;render()}else hush()}
+  else if(e.key==='h'||e.key==='H')(S.screen==='home'?openSession():goHome());
+  else if(e.key==='p'||e.key==='P')togglePick(); else if(e.key==='m'||e.key==='M')mute();
+});
+render();
+</script>
+</body>
+</html>
