@@ -13,6 +13,10 @@ _Avoid_: workspace
 
 **Step**: one stage on a Playbook's route, such as Interview, Spec, Prototype, Tickets or Build.
 
+**Spec**: what a **Session** decides should be built: one issue in the **Project**'s tracker, rewritten as the Session goes.
+
+**Ticket**: one buildable slice of a **Spec**, filed under it as soon as it is settled. It is released to the agent runner once nothing in its area is still being prototyped.
+
 **Interview pane**: the live transcript of a **Session**, both sides, with the controls for talking and typing.
 
 **Work pane**: the tabs where a **Session**'s output takes shape, each opened by the **Skill** that needs it.
