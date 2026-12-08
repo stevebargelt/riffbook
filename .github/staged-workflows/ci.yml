@@ -1,0 +1,32 @@
+name: CI
+
+# Type-checks, format-checks, tests (the Session engine and the app's wiring) and builds
+# Riffbook on every pull request and push to main. `check` is the one job; it runs
+# `pnpm check`, the same command AGENTS.md names as the pre-push check.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check

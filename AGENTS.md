@@ -1,0 +1,19 @@
+# Riffbook: notes for agents
+
+Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOSSARY.md](GLOSSARY.md) (use its terms) and [docs/agents/coding-standards.md](docs/agents/coding-standards.md) before changing code. The v1 spec is issue #21.
+
+## Checks
+
+- **CI** runs `pnpm check` (typecheck, Prettier check, Vitest, build) in the `check` job of `.github/workflows/ci.yml`.
+- **Pre-push check:** `pnpm check`. It must pass before every push.
+
+## Tests
+
+- The Session engine (`src/engine`) holds every Session rule, and its tests drive it through `createSessionEngine` with the fakes in `src/engine/fakes.ts`; never reach into its internals.
+- `src/agent-host/renderer-link.test.ts` tests the agent host's link to the renderer through `linkRenderer`, over a real `MessageChannel`.
+- `scripts/build.test.ts` builds the app and reads its wiring: the files the main process loads, the Session window's options, and the port handed from main process to agent host, preload and renderer (it runs each bundle against a stand-in `electron`).
+- The renderer's drawing and the real adapters have no automated tests.
+
+## Commits
+
+Conventional Commits (`feat:`, `fix:`, `docs:`, `ci:`, `test:`, `chore:`), with a scope where it helps (`docs(glossary): …`). Reference the issue (`#<n>`) in the body.

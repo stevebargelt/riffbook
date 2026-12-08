@@ -1,0 +1,121 @@
+// Fakes for every adapter, for tests that drive the Session engine from outside.
+// Each records what the engine asked of it and behaves like the real one where it matters.
+
+import type {
+  Clock,
+  IssueTracker,
+  Jobs,
+  NewIssue,
+  PrototypeRunner,
+  SessionAdapters,
+  Speech,
+  TurnEvent,
+  TurnEvents,
+} from "./adapters";
+
+/** A clock that moves only when the test calls `advance`, firing due timers in order. */
+export class FakeClock implements Clock {
+  private time: number;
+  private nextId = 0;
+  private timers: Array<{ id: number; due: number; callback: () => void }> = [];
+
+  constructor(startAt: number) {
+    this.time = startAt;
+  }
+
+  now(): number {
+    return this.time;
+  }
+
+  setTimeout(callback: () => void, ms: number): () => void {
+    const id = this.nextId++;
+    // A negative delay fires at once, as the real clock's `setTimeout` treats it.
+    this.timers.push({ id, due: this.time + Math.max(0, ms), callback });
+    return () => {
+      this.timers = this.timers.filter((timer) => timer.id !== id);
+    };
+  }
+
+  advance(ms: number): void {
+    const until = this.time + ms;
+    for (;;) {
+      const due = this.timers
+        .filter((timer) => timer.due <= until)
+        .sort((a, b) => a.due - b.due || a.id - b.id)[0];
+      if (!due) break;
+      this.timers = this.timers.filter((timer) => timer !== due);
+      this.time = due.due;
+      due.callback();
+    }
+    this.time = until;
+  }
+}
+
+/** Turn events the test plays in with `emit`. */
+export class FakeTurnEvents implements TurnEvents {
+  private handlers = new Set<(event: TurnEvent) => void>();
+
+  subscribe(handler: (event: TurnEvent) => void): () => void {
+    this.handlers.add(handler);
+    return () => this.handlers.delete(handler);
+  }
+
+  emit(event: TurnEvent): void {
+    for (const handler of this.handlers) handler(event);
+  }
+}
+
+export class FakeSpeech implements Speech {
+  readonly spoken: string[] = [];
+  stops = 0;
+
+  speak(text: string): void {
+    this.spoken.push(text);
+  }
+
+  stop(): void {
+    this.stops++;
+  }
+}
+
+export class FakeJobs implements Jobs {
+  readonly turns: string[] = [];
+
+  sendTurn(text: string): void {
+    this.turns.push(text);
+  }
+}
+
+/** Numbers issues from 1, as a new GitHub repo would. */
+export class FakeIssueTracker implements IssueTracker {
+  readonly issues: Array<NewIssue & { number: number }> = [];
+
+  async createIssue(issue: NewIssue): Promise<{ number: number }> {
+    const number = this.issues.length + 1;
+    this.issues.push({ number, ...issue, labels: [...issue.labels] });
+    return { number };
+  }
+}
+
+export class FakePrototypeRunner implements PrototypeRunner {
+  readonly running = new Set<string>();
+
+  start(purpose: string): void {
+    this.running.add(purpose);
+  }
+
+  stop(purpose: string): void {
+    this.running.delete(purpose);
+  }
+}
+
+export function createFakeAdapters(options: { startAt: number }) {
+  const clock = new FakeClock(options.startAt);
+  const turnEvents = new FakeTurnEvents();
+  const speech = new FakeSpeech();
+  const jobs = new FakeJobs();
+  const issues = new FakeIssueTracker();
+  const prototypes = new FakePrototypeRunner();
+  const adapters: SessionAdapters = { clock, turnEvents, speech, jobs, issues, prototypes };
+  return { adapters, clock, turnEvents, speech, jobs, issues, prototypes };
+}

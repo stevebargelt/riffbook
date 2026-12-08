@@ -1,0 +1,118 @@
+:root {
+  --interview-width: 380px;
+  --rail-width: 36px;
+  --bg: #16161a;
+  --panel: #1e1e24;
+  --line: #2c2c35;
+  --text: #e6e6ea;
+  --muted: #8a8a96;
+  --owner: #2a3a55;
+  color-scheme: dark;
+  font:
+    14px/1.45 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* Layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a rail. */
+.layout {
+  display: grid;
+  grid-template-columns: var(--interview-width) minmax(0, 1fr) var(--rail-width);
+  height: 100vh;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.pane-head {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 12px;
+}
+
+.transcript {
+  flex: 1;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.entry {
+  padding: 8px 10px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.entry.owner {
+  align-self: flex-end;
+  background: var(--owner);
+}
+
+.entry.agent {
+  align-self: flex-start;
+  background: var(--line);
+}
+
+.foot {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.foot textarea {
+  flex: 1;
+  resize: none;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+
+.foot button {
+  align-self: flex-end;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--owner);
+  color: var(--text);
+  font: inherit;
+}
+
+.work .empty {
+  margin: auto;
+  color: var(--muted);
+}
+
+.web-rail {
+  border-right: none;
+  background: var(--bg);
+}

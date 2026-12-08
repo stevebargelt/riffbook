@@ -1,0 +1,7 @@
+dist
+node_modules
+pnpm-lock.yaml
+# Kept by the Kit or by the owner sessions that write them.
+.github
+docs/agents
+GLOSSARY.md

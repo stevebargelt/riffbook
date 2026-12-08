@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"
+    />
+    <title>Riffbook</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="renderer.js"></script>
+  </head>
+  <body>
+    <main class="layout">
+      <section class="pane interview" aria-label="Interview pane">
+        <header class="pane-head">Interview</header>
+        <ol class="transcript" id="transcript" aria-live="polite"></ol>
+        <form class="foot" id="turn-form">
+          <textarea
+            id="turn-text"
+            rows="3"
+            placeholder="Type a turn… (Enter sends, Shift-Enter for a new line)"
+            aria-label="Type a turn"
+          ></textarea>
+          <button type="submit">Send</button>
+        </form>
+      </section>
+      <section class="pane work" aria-label="Work pane">
+        <header class="pane-head">Work</header>
+        <p class="empty">Questions, Decisions and Activity appear here as the Session goes.</p>
+      </section>
+      <aside
+        class="pane web-rail"
+        aria-label="Web view"
+        title="Web view: opens when a prototype runs"
+      ></aside>
+    </main>
+  </body>
+</html>
