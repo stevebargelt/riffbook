@@ -9,7 +9,15 @@ _Avoid_: workspace
 
 **Voiced skill**: a Skill adapted for a spoken interview: its questions asked aloud, short spoken answers expected.
 
-**Playbook**: the Skills the agent may reach for in a Session, and the default route it starts on. The agent chooses which Skill fits as it listens.
+**Playbook**: the Skills a **Session** may use, the one that starts as **Interviewer**, and the route of **Steps**, each naming the Skills that produce it. The **Conductor** chooses which Skill fits as it listens.
+
+**Job**: a piece of work an agent does alongside the conversation in a **Session**, fed the transcript as it grows. Each has a stated purpose and runs one top-level **Skill**. It can add questions to the question queue.
+_Avoid_: task
+
+**Interviewer**: the **Job** running the Session's active **Voiced skill**; it writes the questions the owner hears. A Session has exactly one at a time.
+
+**Conductor**: the part of a **Session** that starts and stops **Jobs** and chooses the **Interviewer**, following the **Playbook** and the owner's overrides. It is never the Interviewer.
+_Avoid_: orchestrator, router
 
 **Step**: one stage on a Playbook's route, such as Interview, Spec, Prototype, Tickets or Build.
 
