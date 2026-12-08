@@ -1,12 +1,14 @@
 import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
+import discovery from "../playbooks/discovery.json";
+import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
 import { linkRenderer, type HostMessage } from "./renderer-link";
 
 const emptyViewModel = {
   interview: { entries: [], notice: null },
-  work: { questions: { asked: [], queued: [] }, activity: "" },
+  work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
 };
 
 // A real MessageChannel stands in for Electron's: the link only needs send and receive.
@@ -18,7 +20,7 @@ afterEach(() => {
 function setUp() {
   const { port1: hostSide, port2: rendererSide } = new MessageChannel();
   open.push(hostSide, rendererSide);
-  const engine = createSessionEngine(createFakeAdapters({ startAt: 0 }).adapters);
+  const engine = createSessionEngine(createFakeAdapters({ startAt: 0 }).adapters, parsePlaybook(discovery));
   linkRenderer(engine, {
     send: (message) => hostSide.postMessage(message),
     onMessage: (handler) => hostSide.on("message", handler),
@@ -74,7 +76,7 @@ describe("agent host ↔ renderer link", () => {
   });
 
   it("stops sending view models once unlinked, as when a reloaded window's old port closes", () => {
-    const engine = createSessionEngine(createFakeAdapters({ startAt: 0 }).adapters);
+    const engine = createSessionEngine(createFakeAdapters({ startAt: 0 }).adapters, parsePlaybook(discovery));
     const sent: HostMessage[] = [];
     const unlink = linkRenderer(engine, { send: (m) => sent.push(m), onMessage: () => {} });
 

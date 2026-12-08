@@ -20,6 +20,28 @@ export interface QuestionView {
   longForm: string;
 }
 
+/** One Job as the Activity tab shows it. */
+export interface JobView {
+  id: string;
+  role: "interviewer" | "background" | "conductor";
+  /** The Skill it runs; the Conductor runs none. */
+  skill: string | null;
+  purpose: string;
+  status: "running" | "stopped" | "failed";
+  /** What happened to it, oldest first: started, changed course, stopped. */
+  events: string[];
+  /** Its text output, as it streams. */
+  text: string;
+}
+
+/** An override or pin the owner made, as the Decisions tab shows it. */
+export interface DecisionView {
+  id: string;
+  text: string;
+  /** Milliseconds since the epoch, from the engine's clock. */
+  at: number;
+}
+
 export interface ViewModel {
   interview: {
     entries: InterviewEntry[];
@@ -33,7 +55,11 @@ export interface ViewModel {
       /** Questions waiting to be asked, in the order they will be asked. */
       queued: QuestionView[];
     };
-    /** The Activity tab: the Interviewer's text output, as it streams. */
-    activity: string;
+    /** The Activity tab: every Job of the Session, oldest first. */
+    activity: JobView[];
+    /** The Decisions tab, oldest first. */
+    decisions: DecisionView[];
+    /** The Skill the Interviewer runs, and whether the owner pinned it; null before the first turn. */
+    interviewer: { skill: string; pinned: boolean } | null;
   };
 }

@@ -31,6 +31,9 @@
           <button type="button" role="tab" id="tab-questions" aria-selected="true" aria-controls="questions">
             Questions <span class="count" id="question-count"></span>
           </button>
+          <button type="button" role="tab" id="tab-decisions" aria-selected="false" aria-controls="decisions">
+            Decisions
+          </button>
           <button type="button" role="tab" id="tab-activity" aria-selected="false" aria-controls="activity">
             Activity
           </button>
@@ -44,8 +47,12 @@
           <h2 class="group" id="queued-head" hidden>Up next</h2>
           <ol class="questions" id="queued"></ol>
         </div>
+        <div class="tab-panel" id="decisions" role="tabpanel" aria-labelledby="tab-decisions" hidden>
+          <p class="empty" id="decisions-empty">Your overrides and pins appear here.</p>
+          <ol class="decisions" id="decision-list"></ol>
+        </div>
         <div class="tab-panel" id="activity" role="tabpanel" aria-labelledby="tab-activity" hidden>
-          <pre class="activity" id="activity-text"></pre>
+          <ol class="jobs" id="job-list"></ol>
         </div>
       </section>
       <aside

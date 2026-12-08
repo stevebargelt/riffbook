@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { AskedQuestion, QuestionTag } from "./adapters";
+import discovery from "../playbooks/discovery.json";
+import { parsePlaybook } from "./playbook";
 import { createSessionEngine, type SessionEngine } from "./session-engine";
 import { createFakeAdapters } from "./fakes";
 import type { ViewModel } from "./view-model";
 
+const DISCOVERY = parsePlaybook(discovery);
+
 function setUp(startAt = 1_000) {
   const fakes = createFakeAdapters({ startAt });
-  const engine = createSessionEngine(fakes.adapters);
+  const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   return { engine, fakes };
 }
 
@@ -100,7 +104,11 @@ describe("Session engine: the Interviewer", () => {
 
     expect(fakes.jobs.started).toHaveLength(1);
     const [job] = fakes.jobs.started;
-    expect(job!.spec).toEqual({ skill: "mattpocock-skills:grilling", interviewer: true });
+    expect(job!.spec).toEqual({
+      skill: "mattpocock-skills:grilling",
+      purpose: "interview the owner",
+      interviewer: true,
+    });
     expect(job!.turns).toEqual(["/mattpocock-skills:grilling A tiny app that reminds me to water my plants"]);
   });
 
@@ -125,7 +133,7 @@ describe("Session engine: the Interviewer", () => {
     calls.text("## Decisions");
     calls.text(" so far");
 
-    expect(engine.viewModel().work.activity).toBe("## Decisions so far");
+    expect(engine.viewModel().work.activity[0]!.text).toBe("## Decisions so far");
   });
 });
 
@@ -322,7 +330,7 @@ describe("Session engine: only the asking Job resolves its questions", () => {
 
     expect(agentLines(engine)).toEqual([]);
     expect(queued(engine)).toEqual([]);
-    expect(engine.viewModel().work.activity).toBe("");
+    expect(engine.viewModel().work.activity[0]!.text).toBe("");
   });
 });
 

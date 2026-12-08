@@ -1,6 +1,6 @@
 // The Session engine's only ways to reach the world. It has no vendor code of its own:
 // each real adapter lives in the agent host, and each has a fake in ./fakes for tests.
-// The engine uses the clock and Jobs today; the others are given to it now so that the
+// The engine uses the clock, turn events and Jobs today; the others are given to it now so that the
 // tickets that bring them (voice in, voice out, Spec and Tickets, prototypes) fill them in
 // without changing how the engine is built.
 
@@ -62,6 +62,8 @@ export interface JobCalls {
   reply(spoken: string): void;
   /** A piece of the Job's text output, for the Work pane. */
   text(delta: string): void;
+  /** The Job changes course because of something the owner said; shown in Activity. */
+  changedCourse(why: string): void;
   /** The Job has stopped and will make no more calls. */
   failed(failure: JobFailure): void;
 }
@@ -70,6 +72,8 @@ export interface JobCalls {
 export interface JobSpec {
   /** The Skill it runs, as `<plugin>:<skill>`. */
   skill: string;
+  /** What the Job is for, shown in the Activity tab. */
+  purpose: string;
   /** The Interviewer gets the voice contract appended to its system prompt. */
   interviewer: boolean;
 }
@@ -82,9 +86,40 @@ export interface Job {
   close(): void;
 }
 
+/** What one routing call gets back: done, or refused with why. */
+export type RouteResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * What the Conductor can do to the Session: its routing tools, its streamed notes and
+ * its end. Each routing call says whether the owner asked for it in so many words; an
+ * owner's override is recorded as a Decision. The engine refuses any routing while the
+ * owner is talking: the Conductor routes only at turn end.
+ */
+export interface ConductorCalls {
+  /** Starts a background Job on an allowed Skill, unless a running Job has the same purpose. */
+  startJob(job: { skill: string; purpose: string; byOwner: boolean }): RouteResult;
+  /** Stops the running background Job with this purpose. */
+  stopJob(job: { purpose: string; byOwner: boolean }): RouteResult;
+  /**
+   * Makes `skill` the Interviewer, announcing it with `line` before its first question.
+   * Refused while the Interviewer is pinned, unless the owner asked.
+   */
+  switchInterviewer(to: { skill: string; line: string; byOwner: boolean }): RouteResult;
+  /** The owner pins the current Interviewer (or `skill`, switching to it first). */
+  pin(to: { skill: string | null; line: string }): RouteResult;
+  /** The owner releases the pin. */
+  unpin(): RouteResult;
+  /** A piece of the Conductor's text output, for the Activity tab. */
+  text(delta: string): void;
+  /** The Conductor has stopped and will make no more calls. */
+  failed(failure: JobFailure): void;
+}
+
 /** Starts the Session's Jobs. */
 export interface Jobs {
   start(spec: JobSpec, calls: JobCalls): Job;
+  /** Starts the Conductor: no Skill of its own, only the routing tools. */
+  startConductor(calls: ConductorCalls): Job;
 }
 
 /** The Project's issue tracker (GitHub). */
