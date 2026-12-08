@@ -1,14 +1,17 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
-// agent host that reads the clock, the environment and the home folder. Jobs, speech, turn
+// agent host that reads the clock, the environment and the owner's files. Speech, turn
 // events, the issue tracker and the prototype runner are not built yet: each does nothing
 // until the ticket that brings it.
 
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { Clock, SessionAdapters } from "../engine/adapters";
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
 import { fileAppData } from "./app-data";
 import { inspectFolder, scanRepos } from "./project-folders";
+import { sdkJobs } from "./sdk-jobs";
 
 const systemClock: Clock = {
   now: () => Date.now(),
@@ -18,17 +21,42 @@ const systemClock: Clock = {
   },
 };
 
+/** An app opened from the Finder gets a bare PATH; the owner's login shell has the real one. */
+function loginShellPath(): string | undefined {
+  try {
+    const shell = process.env.SHELL || "/bin/zsh";
+    const found = execFileSync(shell, ["-lc", 'printf %s "$PATH"'], { encoding: "utf8", timeout: 5_000 });
+    return found.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The owner's home folder: `HOME` when set, else what the OS says. */
+function home(): string {
+  return process.env.HOME || homedir();
+}
+
+function installedPlugins(): string | null {
+  try {
+    return readFileSync(path.join(home(), ".claude", "plugins", "installed_plugins.json"), "utf8");
+  } catch {
+    return null;
+  }
+}
+
 export function realAdapters(): SessionAdapters {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
-  const codeDir = path.join(homedir(), "code");
+  const codeDir = path.join(home(), "code");
   return {
     clock: systemClock,
     projects: { scan: () => scanRepos(codeDir), inspect: inspectFolder, chooseFolder: folderDialog() },
     appData: fileAppData(appDataDir),
     turnEvents: { subscribe: () => () => {} },
     speech: { speak: () => {}, stop: () => {} },
-    jobs: { sendTurn: () => {} },
+    // Jobs still run in the owner's home folder, with read-only tools, not in the Session's Project.
+    jobs: sdkJobs({ env: process.env, loginShellPath, installedPlugins, cwd: home() }),
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },

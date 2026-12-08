@@ -4,6 +4,13 @@ import { createSessionEngine, type SessionEngine } from "../engine/session-engin
 import { createFakeAdapters } from "../engine/fakes";
 import { linkRenderer, type HostMessage } from "./renderer-link";
 
+/** A just-started Session, as the open Session's screen shows it. */
+const emptySession = {
+  kind: "session",
+  interview: { entries: [], notice: null },
+  work: { questions: { asked: [], queued: [] }, activity: "" },
+};
+
 // A real MessageChannel stands in for Electron's: the link only needs send and receive.
 const open: MessagePort[] = [];
 afterEach(() => {
@@ -59,6 +66,7 @@ describe("agent host ↔ renderer link", () => {
     const [first] = await nextMessages(1);
 
     expect(first).toEqual({ type: "view-model", viewModel: engine.viewModel() });
+    expect(engine.viewModel().screen).toMatchObject(emptySession);
   });
 
   it("routes a turn typed in the renderer through the Session engine and back as a view model", async () => {

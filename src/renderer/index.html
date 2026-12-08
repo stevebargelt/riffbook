@@ -30,6 +30,7 @@
       <section class="pane interview" aria-label="Interview pane">
         <header class="pane-head">Interview</header>
         <ol class="transcript" id="transcript" aria-live="polite"></ol>
+        <p class="notice" id="notice" role="alert" hidden></p>
         <form class="foot" id="turn-form">
           <textarea
             id="turn-text"
@@ -41,8 +42,26 @@
         </form>
       </section>
       <section class="pane work" aria-label="Work pane">
-        <header class="pane-head">Work</header>
-        <p class="empty">Questions, Decisions and Activity appear here as the Session goes.</p>
+        <nav class="tabs" role="tablist" aria-label="Work pane tabs">
+          <button type="button" role="tab" id="tab-questions" aria-selected="true" aria-controls="questions">
+            Questions <span class="count" id="question-count"></span>
+          </button>
+          <button type="button" role="tab" id="tab-activity" aria-selected="false" aria-controls="activity">
+            Activity
+          </button>
+        </nav>
+        <div class="tab-panel" id="questions" role="tabpanel" aria-labelledby="tab-questions">
+          <p class="empty" id="questions-empty">
+            The Interviewer's questions appear here as the Session goes.
+          </p>
+          <h2 class="group" id="asked-head" hidden>Asked</h2>
+          <ol class="questions" id="asked"></ol>
+          <h2 class="group" id="queued-head" hidden>Up next</h2>
+          <ol class="questions" id="queued"></ol>
+        </div>
+        <div class="tab-panel" id="activity" role="tabpanel" aria-labelledby="tab-activity" hidden>
+          <pre class="activity" id="activity-text"></pre>
+        </div>
       </section>
       <aside
         class="pane web-rail"

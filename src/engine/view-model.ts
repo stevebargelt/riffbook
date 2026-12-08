@@ -1,7 +1,7 @@
 // What the renderer draws, and all it ever receives: plain data, never raw agent events.
 // Text is data too: the renderer sets it as text, never as HTML.
 
-import type { ProjectRef, SessionState, TranscriptEntry } from "./adapters";
+import type { ProjectRef, QuestionTag, SessionState, TranscriptEntry } from "./adapters";
 
 export type { ProjectRef, SessionState };
 
@@ -17,6 +17,15 @@ export interface SessionSummary {
   startedAt: number;
 }
 
+/** One open question, as the Questions tab shows it. */
+export interface QuestionView {
+  id: string;
+  spoken: string;
+  tag: QuestionTag;
+  recommended: string;
+  longForm: string;
+}
+
 export type Screen =
   /** The Project picker: Riffbook opens here. */
   | { kind: "projects"; projects: ProjectRef[] }
@@ -29,7 +38,21 @@ export type Screen =
       kind: "session";
       project: ProjectRef;
       session: SessionSummary & { readOnly: boolean };
-      interview: { entries: InterviewEntry[] };
+      interview: {
+        entries: InterviewEntry[];
+        /** A message the owner must act on, such as signing in to Claude; null when none. */
+        notice: string | null;
+      };
+      work: {
+        questions: {
+          /** Questions already put to the owner and not yet dropped, oldest first. */
+          asked: QuestionView[];
+          /** Questions waiting to be asked, in the order they will be asked. */
+          queued: QuestionView[];
+        };
+        /** The Activity tab: the Interviewer's text output, as it streams. */
+        activity: string;
+      };
     };
 
 export interface ViewModel {

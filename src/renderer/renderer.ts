@@ -2,16 +2,16 @@
 // back. It never sees raw agent events, and sets all text as text, never as HTML.
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
-import type { Screen, SessionSummary, ViewModel } from "../engine/view-model";
+import type { QuestionView, Screen, SessionSummary, ViewModel } from "../engine/view-model";
 import { ENGINE_PORT } from "../shared/ports";
 
-const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const crumbs = byId<HTMLElement>("crumbs");
+const crumbs = byId("crumbs");
 const screens = {
-  projects: byId<HTMLElement>("projects-screen"),
-  project: byId<HTMLElement>("project-screen"),
-  session: byId<HTMLElement>("session-screen"),
+  projects: byId("projects-screen"),
+  project: byId("project-screen"),
+  session: byId("session-screen"),
 };
 const projectList = byId<HTMLUListElement>("project-list");
 const projectName = byId<HTMLHeadingElement>("project-name");
@@ -21,6 +21,11 @@ const transcript = byId<HTMLOListElement>("transcript");
 const form = byId<HTMLFormElement>("turn-form");
 const textBox = byId<HTMLTextAreaElement>("turn-text");
 const sendButton = form.querySelector("button") as HTMLButtonElement;
+const notice = byId<HTMLParagraphElement>("notice");
+const tabs = [
+  { tab: byId("tab-questions"), panel: byId("questions") },
+  { tab: byId("tab-activity"), panel: byId("activity") },
+];
 
 let engine: MessagePort | undefined;
 
@@ -119,6 +124,46 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>): void {
   textBox.placeholder = screen.session.readOnly
     ? "This Session is Done: its transcript can be read, not added to."
     : "Type a turn… (Enter sends, Shift-Enter for a new line)";
+
+  notice.hidden = screen.interview.notice === null;
+  notice.textContent = screen.interview.notice ?? "";
+
+  const { asked, queued } = screen.work.questions;
+  byId("asked").replaceChildren(...asked.map(questionItem));
+  byId("queued").replaceChildren(...queued.map(questionItem));
+  byId("asked-head").hidden = asked.length === 0;
+  byId("queued-head").hidden = queued.length === 0;
+  byId("questions-empty").hidden = asked.length + queued.length > 0;
+  byId("question-count").textContent = queued.length > 0 ? String(queued.length) : "";
+  byId("activity-text").textContent = screen.work.activity;
+}
+
+/** One question as the Questions tab shows it: tag, what is asked, recommended answer, long form. */
+function questionItem(question: QuestionView): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = "question";
+  const tag = document.createElement("span");
+  tag.className = `tag ${question.tag}`;
+  tag.textContent = question.tag;
+  const spoken = document.createElement("span");
+  spoken.textContent = question.spoken;
+  const recommended = document.createElement("p");
+  recommended.className = "recommended";
+  recommended.textContent = `Recommended: ${question.recommended}`;
+  const longForm = document.createElement("p");
+  longForm.className = "long-form";
+  longForm.textContent = question.longForm;
+  item.append(tag, spoken, recommended, longForm);
+  return item;
+}
+
+for (const { tab, panel } of tabs) {
+  tab.addEventListener("click", () => {
+    for (const other of tabs) {
+      other.tab.setAttribute("aria-selected", String(other.tab === tab));
+      other.panel.hidden = other.panel !== panel;
+    }
+  });
 }
 
 function sendTurn(): void {

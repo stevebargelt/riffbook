@@ -17,12 +17,18 @@ Riffbook opens on the Project picker: the git repos directly under `~/code`, and
 
 Each Session's record (Playbook, Jobs) and transcript are kept in Riffbook's app data, Electron's `userData` folder (`~/Library/Application Support/riffbook` on a Mac), under `projects/<the Project's path, URI-encoded>/<Session id>.json`, with the added folders in `added-folders.json`. Nothing is written inside a Project, so none of it is ever committed, and audio is never stored.
 
-The Session window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line) and it appears in the transcript, routed through the Session engine. Nothing answers yet: Jobs arrive with later tickets.
+The Session window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line) and it appears in the transcript, routed through the Session engine. The first turn starts the Interviewer, a `grilling` Job: its questions fill the Questions tab (blocking, then useful, then nice-to-know), its text streams into the Activity tab, and with no voice yet the top question is shown in the transcript after each of your turns, one per turn. Leaving the Session (the breadcrumb) closes its Interviewer; its transcript is kept, and the next turn after reopening it starts a fresh one.
+
+Jobs run on your own `claude` login (any `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_PROFILE` is removed from their environment) and load stevieb-kit, mattpocock-skills and pstack from `~/.claude/plugins/installed_plugins.json`. With no login, the Interview pane asks you to run `claude auth login` in a terminal; Riffbook never signs you in itself. If the Interviewer's plugin (mattpocock-skills) is not installed, or a turn ends on any other error, the Interview pane says why the Interviewer stopped, and your next turn starts a fresh one.
+
+### Check the Interviewer live
+
+CI never runs the real Agent SDK. To check it, sign in (`claude auth status` shows you are), run `pnpm start`, type "A tiny app that reminds me to water my plants" and send it. Within about 20 seconds a question appears in the transcript and the Questions tab lists it with its tag, recommended answer and long form. Answer it; the next question appears after your turn.
 
 ## Test it
 
 ```sh
-pnpm test       # the Session engine and the app's wiring (Vitest)
+pnpm test       # the Session engine, Job setup and the app's wiring (Vitest)
 pnpm check      # everything CI runs: typecheck, format check, tests, build
 pnpm format     # fix formatting (Prettier)
 ```
@@ -51,6 +57,6 @@ flowchart LR
 ```
 
 - **Main process** (`src/main`): opens the window, forks the agent host (telling it the app-data folder in `RIFFBOOK_APP_DATA`), shows the "Add folder…" dialog when the agent host asks for one, and joins the agent host to the renderer with a `MessageChannelMain`, a fresh one on each page load. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
-- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder` and the rest) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock, the environment and the home folder; `app-data.ts` keeps Sessions on disk and `project-folders.ts` finds Projects.
-- **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters)`. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
+- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder` and the rest) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock, the environment and the owner's files; `app-data.ts` keeps Sessions on disk and `project-folders.ts` finds Projects. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop` and `reply` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. `job-setup.ts` builds each Job's environment, plugin list and voice contract. The SDK is kept out of the bundle and loaded from `node_modules`.
+- **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters)`. It starts the open Session's Interviewer, keeps the question queue, and enforces that only the Job that asked a question can drop it. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
 - **Renderer** (`src/renderer`): draws the view model, setting text as text, never HTML. It has no Node (`contextIsolation`, `sandbox`); its preload only forwards the port.
