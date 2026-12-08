@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: Riffbook voice loop spike</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 -apple-system, system-ui, sans-serif; background: #111; color: #ddd; height: 100vh; display: grid; grid-template-columns: 1fr 1.2fr 330px; grid-template-rows: auto 1fr; }
+  header { grid-column: 1 / -1; padding: 6px 12px; background: #5a1a1a; color: #fff; font-weight: 600; display: flex; gap: 16px; align-items: center; }
+  header .st { font-weight: 400; opacity: .8; font-size: 12px; }
+  section { border-right: 1px solid #333; display: flex; flex-direction: column; min-height: 0; }
+  h2 { margin: 0; padding: 6px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #999; border-bottom: 1px solid #333; }
+  .scroll { overflow: auto; flex: 1; padding: 8px 10px; min-height: 0; }
+  .owner { color: #9cf; margin: 6px 0; }
+  .agent { color: #fc9; margin: 6px 0; }
+  .system { color: #f77; font-size: 11px; }
+  .live { color: #68a; font-style: italic; padding: 6px 10px; border-top: 1px solid #333; min-height: 2.6em; }
+  .tag { font-size: 10px; padding: 1px 4px; border-radius: 3px; background: #333; margin-right: 4px; }
+  .blocking { background: #722; } .useful { background: #563; } .nice-to-know { background: #345; }
+  .q { padding: 4px 0; border-bottom: 1px solid #222; }
+  .q.spoken { opacity: .6; } .q.dropped { opacity: .3; text-decoration: line-through; }
+  .lf { color: #888; font-size: 11px; }
+  #work { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 11px; }
+  #work .k { color: #7a7; }
+  table { border-collapse: collapse; width: 100%; font-size: 11px; }
+  td, th { border-bottom: 1px solid #333; padding: 2px 4px; text-align: right; }
+  td:first-child, th:first-child { text-align: left; }
+  label { display: block; margin: 6px 0 2px; color: #aaa; font-size: 11px; }
+  input, select, textarea, button { background: #222; color: #ddd; border: 1px solid #444; padding: 4px 6px; font: inherit; width: 100%; }
+  button { cursor: pointer; background: #2a4; color: #fff; border: 0; margin-top: 8px; }
+  button.sec { background: #444; }
+  pre { font-size: 10px; white-space: pre-wrap; color: #aaa; }
+  .tabs { display: flex; border-bottom: 1px solid #333; }
+  .tabs button { width: auto; margin: 0; background: none; color: #999; padding: 6px 10px; }
+  .tabs button.on { color: #fff; border-bottom: 2px solid #2a4; }
+  .cue { display: none; color: #fc9; }
+  .cue.on { display: inline; }
+</style>
+</head>
+<body>
+<header>PROTOTYPE — voice loop spike (riffbook#12) <span class="st" id="status">not started</span> <span class="cue" id="cue">● thinking…</span> <span class="st" id="rss"></span></header>
+
+<section>
+  <h2>Interview</h2>
+  <div class="scroll" id="transcript"></div>
+  <div class="live" id="live"></div>
+  <div style="padding:8px 10px;border-top:1px solid #333">
+    <input id="typed" placeholder="Type a turn instead of speaking (Enter)">
+  </div>
+</section>
+
+<section>
+  <div class="tabs">
+    <button data-tab="questions" class="on">Questions</button>
+    <button data-tab="metrics">Metrics</button>
+    <button data-tab="workT">Agent</button>
+  </div>
+  <div class="scroll" id="questions"></div>
+  <div class="scroll" id="metrics" hidden>
+    <table><thead><tr><th>turn</th><th>path</th><th>trigger</th><th>stop→audio</th><th>EOT→audio</th><th>TTS 1st byte</th><th>agent 1st tok</th><th>owner said</th></tr></thead><tbody id="mrows"></tbody></table>
+    <p class="lf">stop→audio: last new word from Flux to first sound out. path: queued = question was written before the owner's turn ended; agent = written after; direct = reply tool.</p>
+  </div>
+  <div class="scroll" id="workT" hidden><div id="work"></div></div>
+</section>
+
+<section style="border-right:0">
+  <h2>Spike controls</h2>
+  <div class="scroll">
+    <label>Topic for grilling</label>
+    <textarea id="topic" rows="3" placeholder="e.g. a feature for one of my apps"></textarea>
+    <label>Model (fixed at start)</label>
+    <select id="model"><option>sonnet</option><option>opus</option><option>haiku</option></select>
+    <label>Spoken-question word cap (fixed at start)</label>
+    <input id="wordCap" type="number" value="25">
+    <label>echoCancellation constraint</label>
+    <select id="aec"><option value="true">true</option><option value="all">"all"</option><option value="remote-only">"remote-only"</option><option value="false">false</option></select>
+    <button id="start">Start session</button>
+    <hr style="border-color:#333">
+    <label>eot_threshold <span id="eotv">0.7</span></label>
+    <input id="eot" type="range" min="0.5" max="1" step="0.05" value="0.7">
+    <label>eot_timeout_ms <span id="eottv">3000</span></label>
+    <input id="eott" type="range" min="500" max="6000" step="250" value="3000">
+    <label>hold after EndOfTurn, ms <span id="holdv">1500</span></label>
+    <input id="hold" type="range" min="0" max="2500" step="100" value="1500">
+    <label>Note for the run log (felt natural? false barge-in?)</label>
+    <input id="note" placeholder="Enter to log">
+    <label>Mic track settings</label>
+    <pre id="micinfo"></pre>
+  </div>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  ['questions', 'metrics', 'workT'].forEach((id) => $(id).hidden = id !== b.dataset.tab);
+});
+
+// ---- mic: 16 kHz linear16 to main ----
+async function startMic() {
+  const v = $('aec').value;
+  const echoCancellation = v === 'true' ? true : v === 'false' ? false : v;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  const track = stream.getAudioTracks()[0];
+  const info = { requested: echoCancellation, label: track.label, settings: track.getSettings(), capabilities: track.getCapabilities?.() };
+  $('micinfo').textContent = JSON.stringify(info, null, 1);
+  riff.micSettings(info);
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  await ctx.audioWorklet.addModule('worklet.js');
+  const node = new AudioWorkletNode(ctx, 'pcm');
+  node.port.onmessage = (e) => riff.mic(e.data);
+  ctx.createMediaStreamSource(stream).connect(node);
+}
+
+// ---- playback: pcm_16000 chunks scheduled back to back ----
+const out = new AudioContext({ sampleRate: 16000 });
+let playing = { id: null, sources: [], at: 0, ended: false, firstSent: false };
+riff.on('audio', ({ id, pcm }) => {
+  if (playing.id !== id) playing = { id, sources: [], at: out.currentTime + 0.03, ended: false, firstSent: false };
+  const i16 = new Int16Array(pcm.slice().buffer);
+  const buf = out.createBuffer(1, i16.length, 16000);
+  const f = buf.getChannelData(0);
+  for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768;
+  const src = out.createBufferSource();
+  src.buffer = buf;
+  src.connect(out.destination);
+  const at = Math.max(playing.at, out.currentTime + 0.01);
+  src.start(at);
+  if (!playing.firstSent) {
+    playing.firstSent = true;
+    riff.firstAudio({ id, at: Date.now() + Math.round((at - out.currentTime) * 1000) });
+  }
+  playing.at = at + buf.duration;
+  playing.sources.push(src);
+  const p = playing;
+  src.onended = () => { if (p.ended && src === p.sources[p.sources.length - 1]) riff.playbackDone({ id }); };
+});
+riff.on('audio-end', ({ id }) => {
+  if (playing.id !== id) return riff.playbackDone({ id });
+  playing.ended = true;
+  if (playing.at <= out.currentTime) riff.playbackDone({ id });
+});
+riff.on('stop-audio', ({ id }) => {
+  if (playing.id === id) { playing.sources.forEach((s) => { try { s.stop(); } catch {} }); playing = { id: null, sources: [] }; }
+});
+
+// thinking cue: a soft blip each second
+let cueTimer = null;
+riff.on('cue', (on) => {
+  $('cue').classList.toggle('on', on);
+  clearInterval(cueTimer);
+  if (!on) return;
+  const blip = () => {
+    const o = out.createOscillator(), g = out.createGain();
+    o.frequency.value = 660; g.gain.value = 0.0001;
+    g.gain.exponentialRampToValueAtTime(0.06, out.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, out.currentTime + 0.18);
+    o.connect(g).connect(out.destination); o.start(); o.stop(out.currentTime + 0.2);
+  };
+  blip(); cueTimer = setInterval(blip, 1000);
+});
+
+// ---- views ----
+riff.on('status', (s) => $('status').textContent = s);
+riff.on('live', ({ text }) => $('live').textContent = text);
+riff.on('transcript', (m) => {
+  const d = document.createElement('div');
+  d.className = m.who;
+  d.innerHTML = m.who === 'owner' ? `<b>You</b> <span class="lf">#${m.turn} ${esc(m.trigger)}${m.direct ? ' · direct' : ''}</span><br>${esc(m.text)}`
+    : m.who === 'agent' ? `<b>Riffbook</b> <span class="lf">${esc(m.kind)}</span><br>${esc(m.text)}` : esc(m.text);
+  $('transcript').appendChild(d);
+  $('transcript').scrollTop = 1e9;
+  if (m.who === 'owner') $('live').textContent = '';
+});
+riff.on('queue', (q) => {
+  $('questions').innerHTML = q.slice().reverse().map((x) => `<div class="q ${x.status.split(':')[0]}">
+    <span class="tag ${x.tag}">${x.tag}</span><span class="lf">${x.id} · ${x.status}${x.resolved ? ' → ' + esc(x.resolved) : ''} · ${x.words} words${x.agentMsAfterTurn != null ? ' · written ' + x.agentMsAfterTurn + ' ms after agent got the turn' : ''}</span>
+    <div>${esc(x.spoken)}</div><div class="lf">Recommended: ${esc(x.recommended)}<br>${esc(x.longForm)}</div></div>`).join('');
+});
+const fmt = (v) => v == null ? '' : v;
+riff.on('metrics', (rows) => {
+  $('mrows').innerHTML = rows.map((r) => `<tr><td>${r.turn}</td><td>${fmt(r.path)}${r.directTimedOut ? ' (timed out)' : ''}</td><td>${fmt(r.trigger)}</td><td>${fmt(r.stopToAudioMs)}</td><td>${fmt(r.eotToAudioMs)}</td><td>${fmt(r.ttsFirstByteMs)}</td><td>${fmt(r.agentFirstTokenMs)}</td><td style="text-align:left">${esc((r.text || '').slice(0, 50))}</td></tr>`).join('');
+});
+let lastKind = null;
+riff.on('work', ({ kind, text }) => {
+  const w = $('work');
+  if (kind === 'delta') { if (lastKind !== 'delta') w.append('\n'); w.append(text); }
+  else { const s = document.createElement('div'); s.className = 'k'; s.textContent = `[${kind}] ${text}`; w.appendChild(s); }
+  lastKind = kind;
+  $('workT').scrollTop = 1e9;
+});
+riff.on('rss', ({ claudeMb, treeMb }) => $('rss').textContent = `claude RSS ${claudeMb} MB · tree ${treeMb} MB`);
+
+// ---- controls ----
+$('start').onclick = async () => {
+  $('start').disabled = true;
+  await out.resume();
+  const r = await riff.start({ topic: $('topic').value, model: $('model').value, wordCap: +$('wordCap').value, eotThreshold: +$('eot').value, eotTimeoutMs: +$('eott').value, holdMs: +$('hold').value });
+  if (r.error) { $('status').textContent = r.error; $('start').disabled = false; return; }
+  $('status').textContent = `running · log ${r.runFile.split('/').pop()}`;
+  await startMic();
+};
+const bind = (id, key, label) => $(id).oninput = () => { $(label).textContent = $(id).value; riff.configure({ [key]: +$(id).value }); };
+bind('eot', 'eotThreshold', 'eotv'); bind('eott', 'eotTimeoutMs', 'eottv'); bind('hold', 'holdMs', 'holdv');
+$('note').onkeydown = (e) => { if (e.key === 'Enter' && e.target.value) { riff.note(e.target.value); e.target.value = ''; } };
+$('typed').onkeydown = (e) => { if (e.key === 'Enter' && e.target.value) { riff.typed(e.target.value); e.target.value = ''; } };
+</script>
+</body>
+</html>
