@@ -71,6 +71,7 @@ For Riffbook: Jobs are separate `query()` calls that the Conductor manages (#8).
 - `SDKUserMessage` fields [S10]:
   - `shouldQuery: false`: "append the message to the transcript without triggering an assistant turn"; held and merged into the next message that triggers a turn. This fits #7's "Jobs act on the live transcript".
   - `priority: "next"` (default): read in the same turn once current tool calls finish. `"later"`: held until the turn ends. `"now"` with `origin: { kind: "human" }`: movable work (shell, subagents, MCP, WebFetch/WebSearch) goes to the background and Claude reads the message in the same turn. Otherwise the turn is interrupted.
+- Checked live [E4]: with a `haiku` Job streaming partial messages after `/mattpocock-skills:grilling ...`, `interrupt()` resolved with `{ still_queued: [] }`. The `error_during_execution` result arrived 34 ms later, mid-thinking. The bundled 2.1.337 binary doesn't advertise `interrupt_receipt_v1` in `capabilities`, but it still returned a receipt.
 - `abortController.abort()` or `close()` ends the whole query and its subprocess. Use them for "stop the prototype", not for a barge-in. [S6][S17]
 - `stopTask(taskId)` stops one background task or subagent. [S6]
 
@@ -103,10 +104,11 @@ main process ── creates BrowserWindow, forks utilityProcess, passes a Messag
    │                                     └─ background Job query() × N ─► claude subprocess each
 ```
 
-Not checked: no Electron page states that a utility process may call `child_process.spawn`. It follows from "all of Node.js APIs" [S14]. Confirm it in the first spike.
+Checked on this Mac [E3]: an Electron 45.6.1 `utilityProcess` (Node 24.23.0) imported the SDK, spawned the bundled `claude` 2.1.337 subprocess, completed the initialize handshake on the owner's subscription ("Claude Ultra", 333 commands) and posted the result back to main over `process.parentPort`. No Electron page says a utility process may call `child_process.spawn`, but it works.
 
 **Packaging.**
 
+- The darwin-arm64 `claude` binary is 412 MB unpacked (0.3.337). It dominates the app's size. [E3]
 - The TypeScript SDK ships the native Claude Code binary as an optional dependency per platform (`@anthropic-ai/claude-agent-sdk-darwin-arm64`, ...). SDK 0.3.N bundles Claude Code 2.1.N, and "updating the SDK is how you update the CLI". [S6][S5] Installs that skip optional deps fail with `Native CLI binary for <platform>-<arch> not found`. [S17]
 - Electron asar: "only `execFile` is supported to execute binaries inside ASAR archive." Use unpacked files (`--unpack`, electron-builder `asarUnpack`). [S18] Unpack the SDK and its darwin platform package. If the SDK resolves a path inside `app.asar`, point `pathToClaudeCodeExecutable` at the `app.asar.unpacked` copy. Don't let the bundler (Vite/webpack) inline the SDK: mark it external so `require.resolve` of the platform package still works. That last step is an inference from the Bun single-executable note, where `require.resolve` fails inside a virtual filesystem. [S6]
 - The alternative is `pathToClaudeCodeExecutable` set to the owner's installed `claude`, which auto-updates. It drifts from the SDK version, and features need SDK and binary patch versions to match [S6]. Prefer the bundled binary and update with the SDK.
@@ -142,4 +144,6 @@ Not checked: no Electron page states that a utility process may call `child_proc
 - [S18] Electron ASAR archives (executing binaries, unpacked files), https://www.electronjs.org/docs/latest/tutorial/asar-archives
 - [E1] Local check, 2026-12-08: `claude -p --setting-sources user --output-format stream-json --verbose` init message; Claude Code 2.1.339; `apiKeySource: "none"`.
 - [E2] Local check, 2026-12-08: `claude -p --setting-sources "" --plugin-dir <3 cache paths>` init message.
+- [E3] Local check, 2026-12-08: Electron 45.6.1 main → `utilityProcess.fork(host.mjs)`; host ran `query()` with a never-yielding input generator and read `initializationResult()` (no model call). SDK 0.3.337, bundled Claude Code 2.1.337, `account.apiProvider: "firstParty"`, subscription login.
+- [E4] Local check, 2026-12-08: Node `query()` with `includePartialMessages`, model `haiku`, `settingSources: ["user","project"]`, first message `/mattpocock-skills:grilling ...`; `interrupt()` after 15 `stream_event`s; init `apiKeySource: "none"`, 12 plugins.
 - npm `@anthropic-ai/claude-agent-sdk` metadata (version 0.3.337, platform optional dependencies, `node >=18.14.0`), `npm view`, 2026-12-08.
