@@ -3,7 +3,7 @@
 // events, the issue tracker and the prototype runner are not built yet: each does nothing
 // until the ticket that brings it.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -12,6 +12,7 @@ import type { Clock, SessionAdapters } from "../engine/adapters";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
 import { fileAppData } from "./app-data";
+import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder, scanRepos } from "./project-folders";
 import { sdkJobs } from "./sdk-jobs";
 
@@ -77,7 +78,13 @@ export function realAdapters(): SessionAdapters {
   const codeDir = path.join(home(), "code");
   return {
     clock: systemClock,
-    projects: { scan: () => scanRepos(codeDir), inspect: inspectFolder, chooseFolder: folderDialog() },
+    projects: {
+      scan: () => scanRepos(codeDir),
+      inspect: inspectFolder,
+      chooseFolder: folderDialog(),
+      newProjectPath: (name) => path.join(codeDir, name),
+      create: newProjectCreator({ codeDir, homeDir: home(), gh }),
+    },
     appData: fileAppData(appDataDir),
     turnEvents: { subscribe: () => () => {} },
     speech: { speak: () => {}, stop: () => {} },
@@ -95,6 +102,17 @@ export function realAdapters(): SessionAdapters {
     prototypes: { start: () => {}, stop: () => {} },
   };
 }
+
+/** The owner's `gh`, found on their login shell's PATH, never prompting: it fails instead. */
+const gh: RunGh = (args, cwd) =>
+  new Promise((resolve, reject) => {
+    const env = { ...process.env, PATH: loginShellPath() ?? process.env.PATH, GH_PROMPT_DISABLED: "1" };
+    execFile("gh", args, { cwd, env, timeout: 120_000 }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout);
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+      reject(new Error(missing ? "the GitHub CLI (gh) is not installed" : stderr.trim() || error.message));
+    });
+  });
 
 /** Asks the main process to show the folder dialog, and waits for its answer. */
 function folderDialog(): () => Promise<string | undefined> {
