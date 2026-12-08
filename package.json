@@ -1,0 +1,25 @@
+{
+  "name": "riffbook",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Talk an idea through by voice; a spec, tickets and a prototype take shape beside the conversation.",
+  "main": "dist/main.js",
+  "packageManager": "pnpm@12.28.0",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "pnpm build && electron .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "pnpm typecheck && pnpm format:check && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "^45.6.1",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
