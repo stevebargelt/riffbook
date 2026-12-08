@@ -10,14 +10,18 @@ Needs Node 24 and pnpm (`corepack enable` installs the version `package.json` pi
 
 ```sh
 pnpm install
-pnpm start      # builds into dist/ and opens the Session window
+pnpm start      # builds into dist/ and opens the Riffbook window
 ```
 
-The window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line). The first turn starts the Interviewer, a `grilling` Job: its questions fill the Questions tab (blocking, then useful, then nice-to-know), its text streams into the Activity tab, and with no voice yet the top question is shown in the transcript after each of your turns, one per turn.
+Riffbook opens on the Project picker: the git repos directly under `~/code`, and any folder added with "Add folder…". Picking one opens its Project home, which lists its Sessions (newest first, with their state) and starts a new one. A `Projects › Project › Session` breadcrumb runs along the top. A Session stays in the Project it was started in; a Done one opens to read, any other to continue (a Building one goes back to Talking).
+
+Each Session's record (Playbook, Jobs) and transcript are kept in Riffbook's app data, Electron's `userData` folder (`~/Library/Application Support/riffbook` on a Mac), under `projects/<the Project's path, URI-encoded>/<Session id>.json`, with the added folders in `added-folders.json`. Nothing is written inside a Project, so none of it is ever committed, and audio is never stored.
+
+The Session window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line) and it appears in the transcript, routed through the Session engine. The first turn starts the Interviewer, a `grilling` Job: its questions fill the Questions tab (blocking, then useful, then nice-to-know), its text streams into the Activity tab, and with no voice yet the top question is shown in the transcript after each of your turns, one per turn. Leaving the Session (the breadcrumb) closes its Interviewer; its transcript is kept, and the next turn after reopening it starts a fresh one, given the transcript so far so it carries on from there.
 
 Jobs run on your own `claude` login (any `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_PROFILE` is removed from their environment) and load stevieb-kit, mattpocock-skills and pstack from `~/.claude/plugins/installed_plugins.json`. With no login, the Interview pane asks you to run `claude auth login` in a terminal; Riffbook never signs you in itself. If the Interviewer's plugin (mattpocock-skills) is not installed, or a turn ends on any other error, the Interview pane says why the Interviewer stopped, and your next turn starts a fresh one.
 
-**Talking.** Open **Voice settings** at the foot of the Interview pane and paste your Deepgram key once; it is saved in `keys.json` in Riffbook's app data folder (on macOS `~/Library/Application Support/riffbook`), readable only by you, never in the repo. The mic opens with the window (macOS asks for permission the first time; **Start mic** retries). Your words appear in grey under the transcript as you speak. The turn ends 1.5 s after Deepgram Flux hears its end, unless you carry on; saying "go ahead" ends it at once. **Mute** stops sending audio; **Hold to talk** sends it only while you hold the button or the `` ` `` key. The hold, the end-of-turn threshold and keyterms (Project names and domain words Flux should expect) are in Voice settings and apply at once.
+**Talking.** Open **Voice settings** at the foot of the Interview pane and paste your Deepgram key once; it is saved in `keys.json` in Riffbook's app data folder (on macOS `~/Library/Application Support/riffbook`), readable only by you, never in the repo. The mic opens with the window (macOS asks for permission the first time; **Start mic** retries), and is heard only while a Session is open and not Done. Your words appear in grey under the transcript as you speak. The turn ends 1.5 s after Deepgram Flux hears its end, unless you carry on; saying "go ahead" ends it at once. **Mute** stops sending audio; **Hold to talk** sends it only while you hold the button or the `` ` `` key. The hold, the end-of-turn threshold and keyterms (Project names and domain words Flux should expect) are in Voice settings and apply at once.
 
 ### Check the Interviewer live
 
@@ -40,21 +44,23 @@ flowchart LR
   end
   subgraph host["agent host utilityProcess (src/agent-host)"]
     E["Session engine (src/engine)"]
-    A["adapters: clock, turn events,<br/>speech, Jobs, issues, prototypes"]
+    A["adapters: clock, Projects, app data,<br/>turn events, keys, speech, Jobs, issues, prototypes"]
     E --> A
   end
   subgraph renderer["renderer (src/renderer)"]
     P[panes]
   end
-  W -- "forks; hands each end a MessagePort" --> host
+  W -- "forks (with the app-data folder); hands each end a MessagePort" --> host
+  host -- "choose-folder" --> W
+  W -- "folder-chosen" --> host
   W -. loads .-> renderer
-  P -- "typed-turn, audio, mic,<br/>settings, deepgram-key" --> E
+  P -- "the owner's moves: typed-turn, pick-project, add-folder, …<br/>and voice: audio, mic, settings, deepgram-key" --> E
   A -- "WebSocket" --> F[Deepgram Flux]
   E -- "view-model only" --> P
 ```
 
-- **Main process** (`src/main`): opens the window, forks the agent host and joins it to the renderer with a `MessageChannelMain`, a fresh one on each page load. It starts the agent host with Electron's app data folder (`--user-data`), where the owner's keys live. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
-- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (`typed-turn`, mic `audio` frames, `mic`, `settings`, `deepgram-key`) and all it says back (`view-model`). `flux.ts` is speech-to-text: Deepgram Flux over a WebSocket. `world.ts` holds the real adapters and is the only reader of the clock, the environment, the network and the owner's files. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop` and `reply` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. `job-setup.ts` builds each Job's environment, plugin list and voice contract. The SDK is kept out of the bundle and loaded from `node_modules`.
-- **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters)`. It starts the Interviewer, keeps the question queue, and enforces that only the Job that asked a question can drop it. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
+- **Main process** (`src/main`): opens the window, forks the agent host (telling it the app-data folder in `RIFFBOOK_APP_DATA`, where Sessions and the owner's keys live), shows the "Add folder…" dialog when the agent host asks for one, and joins the agent host to the renderer with a `MessageChannelMain`, a fresh one on each page load. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
+- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder` and the rest; and the voice front: mic `audio` frames, `mic`, `settings`, `deepgram-key`) and all it says back (`view-model`). `flux.ts` is speech-to-text: Deepgram Flux over a WebSocket. `world.ts` holds the real adapters and is the only reader of the clock, the environment, the network and the owner's keys. The adapters it builds read and write the disk: `app-data.ts` keeps Sessions in the app-data folder, `project-folders.ts` finds Projects, and `world.ts` itself reads the installed plugins list and keeps `keys.json`. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop` and `reply` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. `job-setup.ts` builds each Job's environment, plugin list and voice contract. The SDK is kept out of the bundle and loaded from `node_modules`.
+- **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters)`. It starts the open Session's Interviewer, keeps the question queue, and enforces that only the Job that asked a question can drop it. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
 - **Renderer** (`src/renderer`): draws the view model, setting text as text, never HTML. It has no Node (`contextIsolation`, `sandbox`); its preload only forwards the port. It captures the mic (echo-cancelled, 16 kHz) and `mic-worklet.js` cuts it into 80 ms linear16 frames for the agent host.
-- **Turn-taking** lives in the Session engine: Flux's `EndOfTurn` starts the hold, new words or `StartOfTurn` cancel it, "go ahead" ends the turn at once and sends Flux `ForceEndTurn`. A finished spoken turn and a typed one take the same path from there: the first starts the Interviewer, later ones go to it.
+- **Turn-taking** lives in the Session engine: Flux's `EndOfTurn` starts the hold, new words or `StartOfTurn` cancel it, "go ahead" ends the turn at once and sends Flux `ForceEndTurn`. A finished spoken turn and a typed one take the same path from there: the first starts the open Session's Interviewer, later ones go to it. The mic is heard only while a Session is open and not Done; leaving a Session drops its unfinished spoken words.

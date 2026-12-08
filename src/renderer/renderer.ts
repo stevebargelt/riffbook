@@ -1,16 +1,28 @@
-// Draws the panes from the view model the agent host sends, and sends back what the owner
-// does: typed turns, mic audio, mic controls, voice settings and their Deepgram key.
-// It never sees raw agent events, and sets all text as text, never as HTML.
+// Draws the screens from the view model the agent host sends, and sends what the owner does
+// back: moves between screens, typed turns, mic audio, mic controls, voice settings and their
+// Deepgram key. It never sees raw agent events, and sets all text as text, never as HTML.
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
-import type { QuestionView, ViewModel } from "../engine/view-model";
+import type { QuestionView, Screen, SessionSummary, ViewModel } from "../engine/view-model";
 import { ENGINE_PORT } from "../shared/ports";
 
-const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const crumbs = byId("crumbs");
+const screens = {
+  projects: byId("projects-screen"),
+  project: byId("project-screen"),
+  session: byId("session-screen"),
+};
+const projectList = byId<HTMLUListElement>("project-list");
+const projectName = byId<HTMLHeadingElement>("project-name");
+const sessionList = byId<HTMLUListElement>("session-list");
+const noSessions = byId<HTMLParagraphElement>("no-sessions");
 const transcript = byId<HTMLOListElement>("transcript");
 const liveLine = byId<HTMLParagraphElement>("live");
 const form = byId<HTMLFormElement>("turn-form");
 const textBox = byId<HTMLTextAreaElement>("turn-text");
+const sendButton = form.querySelector("button") as HTMLButtonElement;
 const notice = byId<HTMLParagraphElement>("notice");
 const micState = byId<HTMLSpanElement>("mic-state");
 const micStart = byId<HTMLButtonElement>("mic-start");
@@ -52,9 +64,77 @@ window.addEventListener("message", (event) => {
 
 function render(viewModel: ViewModel): void {
   current = viewModel;
+  const { screen } = viewModel;
+  for (const [kind, element] of Object.entries(screens)) element.hidden = kind !== screen.kind;
+  renderCrumbs(screen);
+  switch (screen.kind) {
+    case "projects":
+      return projectList.replaceChildren(
+        ...screen.projects.map((project) =>
+          listButton(project.name, project.path, { type: "pick-project", path: project.path }),
+        ),
+      );
+    case "project":
+      projectName.textContent = screen.project.name;
+      noSessions.hidden = screen.sessions.length > 0;
+      return sessionList.replaceChildren(...screen.sessions.map(sessionRow));
+    case "session":
+      return renderSession(screen, viewModel.voice);
+  }
+}
+
+/** `Projects › Project › Session`: each crumb but the last goes back to its screen. */
+function renderCrumbs(screen: Screen): void {
+  const parts: Array<[string, RendererMessage]> = [["Projects", { type: "show-projects" }]];
+  if (screen.kind !== "projects") parts.push([screen.project.name, { type: "show-project" }]);
+  if (screen.kind === "session") parts.push([sessionLabel(screen.session), { type: "show-project" }]);
+  crumbs.replaceChildren(
+    ...parts.flatMap(([label, message], index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.disabled = index === parts.length - 1;
+      button.addEventListener("click", () => send(message));
+      if (index === 0) return [button];
+      const separator = document.createElement("span");
+      separator.textContent = "›";
+      return [separator, button];
+    }),
+  );
+}
+
+function sessionRow(session: SessionSummary): HTMLLIElement {
+  const item = listButton(session.title, sessionLabel(session), { type: "open-session", id: session.id });
+  const state = document.createElement("span");
+  state.className = `state ${session.state}`;
+  state.textContent = `${session.state} · ${session.state === "Done" ? "Read" : "Continue"}`;
+  item.querySelector("button")!.append(state);
+  return item;
+}
+
+function listButton(label: string, detail: string, message: RendererMessage): HTMLLIElement {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  const name = document.createElement("span");
+  name.textContent = label;
+  const extra = document.createElement("span");
+  extra.className = "detail";
+  extra.textContent = detail;
+  button.append(name, extra);
+  button.addEventListener("click", () => send(message));
+  item.append(button);
+  return item;
+}
+
+function sessionLabel(session: SessionSummary): string {
+  return `Session ${new Date(session.startedAt).toLocaleString()}`;
+}
+
+function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: ViewModel["voice"]): void {
   const atBottom = transcript.scrollTop + transcript.clientHeight >= transcript.scrollHeight - 4;
   transcript.replaceChildren(
-    ...viewModel.interview.entries.map((entry) => {
+    ...screen.interview.entries.map((entry) => {
       const item = document.createElement("li");
       item.className = `entry ${entry.speaker}`;
       item.textContent = entry.text;
@@ -62,18 +142,24 @@ function render(viewModel: ViewModel): void {
     }),
   );
   if (atBottom) transcript.scrollTop = transcript.scrollHeight;
-  liveLine.textContent = viewModel.interview.live;
+  liveLine.textContent = screen.interview.live;
+  textBox.disabled = sendButton.disabled = screen.session.readOnly;
+  textBox.placeholder = screen.session.readOnly
+    ? "This Session is Done: its transcript can be read, not added to."
+    : "Type a turn… (Enter sends, Shift-Enter for a new line)";
 
-  const { mic, settings, hasDeepgramKey } = viewModel.voice;
-  micState.textContent = !capturing
-    ? "Mic off"
-    : !hasDeepgramKey
-      ? "No Deepgram key"
-      : mic.muted
-        ? "Mic muted"
-        : mic.live
-          ? "Listening"
-          : "Hold to talk";
+  const { mic, settings, hasDeepgramKey } = voice;
+  micState.textContent = screen.session.readOnly
+    ? "Mic off: this Session is Done"
+    : !capturing
+      ? "Mic off"
+      : !hasDeepgramKey
+        ? "No Deepgram key"
+        : mic.muted
+          ? "Mic muted"
+          : mic.live
+            ? "Listening"
+            : "Hold to talk";
   micState.classList.toggle("live", capturing && hasDeepgramKey && mic.live);
   micStart.hidden = capturing;
   micMute.setAttribute("aria-pressed", String(mic.muted));
@@ -87,17 +173,17 @@ function render(viewModel: ViewModel): void {
   if (editing !== thresholdBox) thresholdBox.value = String(settings.eotThreshold);
   if (editing !== keytermsBox) keytermsBox.value = settings.keyterms.join(", ");
 
-  notice.hidden = viewModel.interview.notice === null;
-  notice.textContent = viewModel.interview.notice ?? "";
+  notice.hidden = screen.interview.notice === null;
+  notice.textContent = screen.interview.notice ?? "";
 
-  const { asked, queued } = viewModel.work.questions;
+  const { asked, queued } = screen.work.questions;
   byId("asked").replaceChildren(...asked.map(questionItem));
   byId("queued").replaceChildren(...queued.map(questionItem));
   byId("asked-head").hidden = asked.length === 0;
   byId("queued-head").hidden = queued.length === 0;
   byId("questions-empty").hidden = asked.length + queued.length > 0;
   byId("question-count").textContent = queued.length > 0 ? String(queued.length) : "";
-  byId("activity-text").textContent = viewModel.work.activity;
+  byId("activity-text").textContent = screen.work.activity;
 }
 
 /** One question as the Questions tab shows it: tag, what is asked, recommended answer, long form. */
@@ -201,6 +287,9 @@ function sendTurn(): void {
   send({ type: "typed-turn", text });
   textBox.value = "";
 }
+
+byId<HTMLButtonElement>("add-folder").addEventListener("click", () => send({ type: "add-folder" }));
+byId<HTMLButtonElement>("new-session").addEventListener("click", () => send({ type: "new-session" }));
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();

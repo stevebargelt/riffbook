@@ -1,14 +1,20 @@
 import type { MicChange, SessionEngine } from "../engine/session-engine";
 import type { ViewModel, VoiceSettings } from "../engine/view-model";
 
-/** What the renderer may send the agent host. */
+/** What the renderer may send the agent host: what the owner did. */
 export type RendererMessage =
   | { type: "typed-turn"; text: string }
   /** One 80 ms frame of 16 kHz mono linear16 mic audio. */
   | { type: "audio"; frame: ArrayBuffer }
   | { type: "mic"; change: MicChange }
   | { type: "settings"; change: Partial<VoiceSettings> }
-  | { type: "deepgram-key"; key: string };
+  | { type: "deepgram-key"; key: string }
+  | { type: "show-projects" }
+  | { type: "pick-project"; path: string }
+  | { type: "add-folder" }
+  | { type: "show-project" }
+  | { type: "new-session" }
+  | { type: "open-session"; id: string };
 
 /** What the agent host sends the renderer: only ever the view model. */
 export type HostMessage = { type: "view-model"; viewModel: ViewModel };
@@ -27,30 +33,69 @@ export function linkRenderer(engine: SessionEngine, port: RendererPort): () => v
   const sendViewModel = (viewModel: ViewModel) => port.send({ type: "view-model", viewModel });
 
   port.onMessage((data) => {
-    if (typeof data !== "object" || data === null) return;
-    const message = data as Record<string, unknown>;
-    switch (message.type) {
-      case "typed-turn":
-        if (typeof message.text === "string") engine.typedTurn(message.text);
-        return;
-      case "audio":
-        if (message.frame instanceof ArrayBuffer) engine.audio(message.frame);
-        return;
-      case "mic":
-        if (isRecord(message.change)) engine.setMic(message.change as MicChange);
-        return;
-      case "settings":
-        // The engine checks each value; this only checks the shape.
-        if (isRecord(message.change)) engine.changeSettings(message.change as Partial<VoiceSettings>);
-        return;
-      case "deepgram-key":
-        if (typeof message.key === "string") engine.setDeepgramKey(message.key);
-        return;
-    }
+    const message = asRendererMessage(data);
+    if (message) act(engine, message);
   });
   const unlink = engine.onViewModel(sendViewModel);
   sendViewModel(engine.viewModel());
   return unlink;
+}
+
+function act(engine: SessionEngine, message: RendererMessage): void {
+  switch (message.type) {
+    case "typed-turn":
+      return engine.typedTurn(message.text);
+    case "audio":
+      return engine.audio(message.frame);
+    case "mic":
+      return engine.setMic(message.change);
+    case "settings":
+      return engine.changeSettings(message.change);
+    case "deepgram-key":
+      return engine.setDeepgramKey(message.key);
+    case "show-projects":
+      return engine.showProjects();
+    case "pick-project":
+      return engine.pickProject(message.path);
+    case "add-folder":
+      return void engine.addFolder();
+    case "show-project":
+      return engine.showProjectHome();
+    case "new-session":
+      return engine.newSession();
+    case "open-session":
+      return engine.openSession(message.id);
+  }
+}
+
+/** The message, if it is one the renderer may send with the fields it needs; else undefined. */
+function asRendererMessage(data: unknown): RendererMessage | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const message = data as Record<string, unknown>;
+  const { text, path, id, frame, change, key } = message;
+  switch (message.type) {
+    case "typed-turn":
+      return typeof text === "string" ? { type: "typed-turn", text } : undefined;
+    case "audio":
+      return frame instanceof ArrayBuffer ? { type: "audio", frame } : undefined;
+    case "mic":
+      return isRecord(change) ? { type: "mic", change: change as MicChange } : undefined;
+    case "settings":
+      // The engine checks each value; this only checks the shape.
+      return isRecord(change) ? { type: "settings", change: change as Partial<VoiceSettings> } : undefined;
+    case "deepgram-key":
+      return typeof key === "string" ? { type: "deepgram-key", key } : undefined;
+    case "pick-project":
+      return typeof path === "string" ? { type: "pick-project", path } : undefined;
+    case "open-session":
+      return typeof id === "string" ? { type: "open-session", id } : undefined;
+    case "show-projects":
+    case "add-folder":
+    case "show-project":
+    case "new-session":
+      return { type: message.type };
+  }
+  return undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

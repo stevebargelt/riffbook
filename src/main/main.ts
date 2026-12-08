@@ -1,21 +1,42 @@
-// The main process: owns windows, and joins each renderer to the agent host with a
-// MessagePort. It never sees the Session itself.
+// The main process: owns windows and dialogs, and joins each renderer to the agent host with
+// a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
+// app data lives (Electron's userData folder, which also holds the owner's keys), and shows the
+// "Add folder…" dialog for it.
 
-import { app, BrowserWindow, MessageChannelMain, utilityProcess, type UtilityProcess } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  MessageChannelMain,
+  utilityProcess,
+  type UtilityProcess,
+} from "electron";
 import * as path from "node:path";
-import { ENGINE_PORT, RENDERER_PORT, USER_DATA_ARG } from "../shared/ports";
+import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../shared/ports";
 import { sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
 
 function startAgentHost(): UtilityProcess {
-  const host = utilityProcess.fork(
-    path.join(__dirname, "agent-host.js"),
-    [USER_DATA_ARG, app.getPath("userData")],
-    {
-      serviceName: "Riffbook agent host",
-    },
-  );
+  const host = utilityProcess.fork(path.join(__dirname, "agent-host.js"), [], {
+    serviceName: "Riffbook agent host",
+    env: { ...process.env, [APP_DATA_ENV]: app.getPath("userData") },
+  });
+  host.on("message", (message: { type?: unknown; id?: unknown } | null) => {
+    if (message?.type !== CHOOSE_FOLDER) return;
+    const options = { title: "Add folder", properties: ["openDirectory" as const] };
+    const window = BrowserWindow.getFocusedWindow();
+    // Always answer, with no folder when the dialog fails, so the agent host never waits forever.
+    void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+      .then(
+        (result) => (result.canceled ? undefined : result.filePaths[0]),
+        (error: unknown) => {
+          console.error("Riffbook could not show the Add folder dialog", error);
+          return undefined;
+        },
+      )
+      .then((folder) => host.postMessage({ type: FOLDER_CHOSEN, id: message.id, path: folder }));
+  });
   host.on("exit", (code) => {
     if (agentHost === host) agentHost = undefined;
     console.error(`Riffbook agent host exited with code ${code}`);

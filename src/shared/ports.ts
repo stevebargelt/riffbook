@@ -9,5 +9,14 @@ export const RENDERER_PORT = "renderer-port";
 /** The IPC channel, then the window message, that carries the renderer's end of the port. */
 export const ENGINE_PORT = "engine-port";
 
-/** The agent host's command-line flag, followed by Electron's app data folder (where keys live). */
-export const USER_DATA_ARG = "--user-data";
+// "Add folder…": the agent host asks the main process, which owns windows and dialogs, to show
+// the folder dialog, and the main process answers with the folder chosen.
+
+/** Agent host to main process: `{ type: CHOOSE_FOLDER, id }`, asking for a folder. */
+export const CHOOSE_FOLDER = "choose-folder";
+
+/** Main process to agent host: `{ type: FOLDER_CHOSEN, id, path }`; no `path` if cancelled. */
+export const FOLDER_CHOSEN = "folder-chosen";
+
+/** The environment variable that tells the agent host where Riffbook's app data lives. */
+export const APP_DATA_ENV = "RIFFBOOK_APP_DATA";

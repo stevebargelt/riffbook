@@ -8,8 +8,10 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { Clock, Keys, SessionAdapters } from "../engine/adapters";
-import { USER_DATA_ARG } from "../shared/ports";
+import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
+import { fileAppData } from "./app-data";
 import { fluxTurnEvents } from "./flux";
+import { inspectFolder, scanRepos } from "./project-folders";
 import { sdkJobs } from "./sdk-jobs";
 
 const systemClock: Clock = {
@@ -64,9 +66,12 @@ function fileKeys(file: string): Keys & { deepgramKey(): string | undefined } {
   };
 }
 
-/** `userDataDir` is Electron's app data folder, which the main process passes in. */
-export function realAdapters(userDataDir: string): SessionAdapters {
-  const storedKeys = fileKeys(path.join(userDataDir, "keys.json"));
+/** App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`. */
+export function realAdapters(): SessionAdapters {
+  const appDataDir = process.env[APP_DATA_ENV];
+  if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
+  const codeDir = path.join(home(), "code");
+  const storedKeys = fileKeys(path.join(appDataDir, "keys.json"));
   const turnEvents = fluxTurnEvents({
     openSocket(url, protocols, on) {
       const socket = new WebSocket(url, protocols);
@@ -89,10 +94,12 @@ export function realAdapters(userDataDir: string): SessionAdapters {
   };
   return {
     clock: systemClock,
+    projects: { scan: () => scanRepos(codeDir), inspect: inspectFolder, chooseFolder: folderDialog() },
+    appData: fileAppData(appDataDir),
     turnEvents,
     keys,
     speech: { speak: () => {}, stop: () => {} },
-    // No Project picker yet: Jobs run in the owner's home folder, with read-only tools.
+    // Jobs still run in the owner's home folder, with read-only tools, not in the Session's Project.
     jobs: sdkJobs({ env: process.env, loginShellPath, installedPlugins, cwd: home() }),
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
@@ -101,10 +108,21 @@ export function realAdapters(userDataDir: string): SessionAdapters {
   };
 }
 
-/** The app data folder the main process named on the agent host's command line. */
-export function userDataDirFromArgs(): string {
-  const index = process.argv.indexOf(USER_DATA_ARG);
-  const dir = index >= 0 ? process.argv[index + 1] : undefined;
-  if (!dir) throw new Error(`The agent host needs ${USER_DATA_ARG} <dir> from the main process.`);
-  return dir;
+/** Asks the main process to show the folder dialog, and waits for its answer. */
+function folderDialog(): () => Promise<string | undefined> {
+  const waiting = new Map<number, (path: string | undefined) => void>();
+  let nextId = 0;
+  process.parentPort.on("message", (event: { data: unknown }) => {
+    const answer = event.data as { type?: unknown; id?: unknown; path?: unknown } | null;
+    if (answer?.type !== FOLDER_CHOSEN || typeof answer.id !== "number") return;
+    const resolve = waiting.get(answer.id);
+    waiting.delete(answer.id);
+    resolve?.(typeof answer.path === "string" ? answer.path : undefined);
+  });
+  return () =>
+    new Promise((resolve) => {
+      const id = ++nextId;
+      waiting.set(id, resolve);
+      process.parentPort.postMessage({ type: CHOOSE_FOLDER, id });
+    });
 }

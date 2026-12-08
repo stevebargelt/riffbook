@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { createSessionEngine } from "./session-engine";
 import { createFakeAdapters } from "./fakes";
+import type { Screen, ViewModel } from "./view-model";
 
+const RECIPES = "/Users/owner/code/recipes";
+
+/** The open Session's Interview pane; fails the test if no Session is open. */
+function interview(viewModel: ViewModel) {
+  const screen: Screen = viewModel.screen;
+  if (screen.kind !== "session") throw new Error(`expected an open Session, got ${screen.kind}`);
+  return screen.interview;
+}
+
+/** Riffbook with a Session open in a Project: spoken turns, like typed ones, belong to one. */
 function setUp(startAt = 1_000) {
   const fakes = createFakeAdapters({ startAt });
+  fakes.projects.repos = [RECIPES];
   const engine = createSessionEngine(fakes.adapters);
+  engine.pickProject(RECIPES);
+  engine.newSession();
   const flux = fakes.turnEvents;
-  const entries = () => engine.viewModel().interview.entries.map((e) => e.text);
+  const entries = () => interview(engine.viewModel()).entries.map((e) => e.text);
   /** The turns sent to the Jobs, without the Skill command the first one starts the Interviewer with. */
   const sentTurns = () =>
     fakes.jobs.started
@@ -23,10 +37,10 @@ describe("Session engine: the live transcript", () => {
 
     flux.emit({ type: "StartOfTurn" });
     flux.emit({ type: "Update", transcript: "Let's build" });
-    expect(engine.viewModel().interview.live).toBe("Let's build");
+    expect(interview(engine.viewModel()).live).toBe("Let's build");
     flux.emit({ type: "Update", transcript: "Let's build a recipe app" });
 
-    expect(engine.viewModel().interview.live).toBe("Let's build a recipe app");
+    expect(interview(engine.viewModel()).live).toBe("Let's build a recipe app");
     expect(entries()).toEqual([]);
   });
 
@@ -56,7 +70,7 @@ describe("Session engine: the live transcript", () => {
   it("tells listeners about each change to the live transcript", () => {
     const { engine, flux } = setUp();
     const lives: string[] = [];
-    engine.onViewModel((vm) => lives.push(vm.interview.live));
+    engine.onViewModel((vm) => lives.push(interview(vm).live));
 
     flux.emit({ type: "StartOfTurn" });
     flux.emit({ type: "Update", transcript: "hello" });
@@ -77,11 +91,11 @@ describe("Session engine: end of a spoken turn", () => {
     expect(sentTurns()).toEqual([]);
 
     fakes.clock.advance(1);
-    expect(engine.viewModel().interview.entries).toEqual([
+    expect(interview(engine.viewModel()).entries).toEqual([
       { id: "entry-1", speaker: "owner", text: "What about sync?", at: 11_500 },
     ]);
     expect(sentTurns()).toEqual(["What about sync?"]);
-    expect(engine.viewModel().interview.live).toBe("");
+    expect(interview(engine.viewModel()).live).toBe("");
   });
 
   it("new words inside the hold cancel it, and the turn carries on with them", () => {
@@ -142,7 +156,7 @@ describe("Session engine: end of a spoken turn", () => {
     expect(entries()).toEqual(["Make it dark mode."]);
     expect(sentTurns()).toEqual(["Make it dark mode."]);
     expect(fakes.turnEvents.forcedEnds).toBe(1);
-    expect(engine.viewModel().interview.live).toBe("");
+    expect(interview(engine.viewModel()).live).toBe("");
   });
 
   it('after "go ahead", the EndOfTurn Flux sends for the forced turn adds no second turn', () => {
@@ -214,7 +228,7 @@ describe("Session engine: typed and spoken turns share one path", () => {
     flux.emit({ type: "EndOfTurn", transcript: "spoken" });
     fakes.clock.advance(1_500);
 
-    expect(engine.viewModel().interview.entries).toEqual([
+    expect(interview(engine.viewModel()).entries).toEqual([
       { id: "entry-1", speaker: "owner", text: "typed", at: 0 },
       { id: "entry-2", speaker: "owner", text: "spoken", at: 1_500 },
     ]);
@@ -368,5 +382,65 @@ describe("Session engine: the Deepgram key", () => {
     const engine = createSessionEngine(fakes.adapters);
 
     expect(engine.viewModel().voice.hasDeepgramKey).toBe(true);
+  });
+});
+
+describe("Session engine: the mic belongs to an open Session", () => {
+  it("hears nothing on the Project picker or a Project home", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    fakes.projects.repos = [RECIPES];
+    const engine = createSessionEngine(fakes.adapters);
+
+    engine.audio(frame());
+    expect(engine.viewModel().voice.mic.live).toBe(false);
+    engine.pickProject(RECIPES);
+    engine.audio(frame());
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "nobody is listening" });
+    fakes.clock.advance(1_500);
+
+    expect(fakes.turnEvents.audio).toEqual([]);
+    expect(fakes.jobs.started).toEqual([]);
+    expect(fakes.appData.sessions(RECIPES)).toEqual([]);
+  });
+
+  it("hears nothing in a Done Session, which is only read", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    fakes.projects.repos = [RECIPES];
+    fakes.appData.saveSession({
+      id: "1",
+      projectPath: RECIPES,
+      state: "Done",
+      startedAt: 0,
+      playbook: "Discovery",
+      jobs: [],
+      transcript: [],
+    });
+    const engine = createSessionEngine(fakes.adapters);
+    engine.pickProject(RECIPES);
+    engine.openSession("1");
+
+    engine.audio(frame());
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "too late" });
+    fakes.clock.advance(1_500);
+
+    expect(engine.viewModel().voice.mic.live).toBe(false);
+    expect(fakes.turnEvents.audio).toEqual([]);
+    expect(interview(engine.viewModel()).entries).toEqual([]);
+  });
+
+  it("leaving a Session drops its unfinished spoken words, and ends Flux's turn unheard", () => {
+    const { engine, fakes, flux } = setUp();
+    flux.emit({ type: "EndOfTurn", transcript: "held words" });
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "and more" });
+
+    engine.showProjectHome();
+    engine.newSession();
+    flux.emit({ type: "EndOfTurn", transcript: "and more words" });
+    fakes.clock.advance(5_000);
+
+    expect(fakes.turnEvents.forcedEnds).toBe(1);
+    expect(interview(engine.viewModel())).toMatchObject({ entries: [], live: "" });
+    expect(fakes.appData.sessions(RECIPES).flatMap((s) => s.transcript)).toEqual([]);
   });
 });
