@@ -37,7 +37,10 @@ export interface SessionEngine {
   showProjects(): void;
   /** Opens the home of a Project in the picker's list. Any other path is ignored. */
   pickProject(path: string): void;
-  /** "Add folder…": asks the owner for a folder, adds it to the list and opens its home. */
+  /**
+   * "Add folder…" on the picker: asks the owner for a folder, adds it to the list and opens its
+   * home. Ignored on any other screen.
+   */
   addFolder(): Promise<void>;
   /** Back to the open Session's Project home (the breadcrumb's Project). */
   showProjectHome(): void;
@@ -250,6 +253,8 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       if (project) go({ kind: "project", project });
     },
     async addFolder() {
+      // "Add folder…" is on the picker only: an open Session is never left for the dialog.
+      if (place.kind !== "projects") return;
       const asked = place;
       const path = await projects.chooseFolder();
       const project = path === undefined ? undefined : projects.inspect(path);
@@ -299,12 +304,13 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       const turn = text.trim();
       if (turn === "") return;
       const { record, sitting } = place;
+      const earlier = [...record.transcript];
       say(record, "owner", turn);
       sitting.notice = null;
       sitting.owed = true;
       askNext(record, sitting);
       if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
-      else startInterviewer(record, sitting).sendTurn(`/${STARTING_INTERVIEWER} ${turn}`);
+      else startInterviewer(record, sitting).sendTurn(firstTurn(earlier, turn));
       changed();
     },
     viewModel,
@@ -313,6 +319,20 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       return () => listeners.delete(listener);
     },
   };
+}
+
+/**
+ * What a new Interviewer is opened with: its Skill and the owner's turn and, when the Session
+ * already has a transcript (it was reopened, or its last Interviewer stopped), that transcript
+ * first, so the Interviewer continues the Session instead of starting it over.
+ */
+function firstTurn(earlier: TranscriptEntry[], turn: string): string {
+  const command = `/${STARTING_INTERVIEWER}`;
+  if (earlier.length === 0) return `${command} ${turn}`;
+  const lines = earlier.map(
+    (entry) => `${entry.speaker === "owner" ? "Owner" : "Interviewer"}: ${entry.text}`,
+  );
+  return `${command} Continuing this Session. Its transcript so far:\n\n${lines.join("\n")}\n\nThe owner's turn now: ${turn}`;
 }
 
 function summary(record: SessionRecord): SessionSummary {

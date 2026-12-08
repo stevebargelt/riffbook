@@ -93,6 +93,20 @@ describe("Session engine: the Project picker", () => {
     expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES, ELSEWHERE]);
   });
 
+  it('ignores "Add folder…" while a Session is open, so its Interviewer keeps running', async () => {
+    const { engine, fakes } = setUp();
+    fakes.projects.folders = [ELSEWHERE];
+    fakes.projects.choices = [ELSEWHERE];
+    const id = startSession(engine, RECIPES);
+    engine.typedTurn("hi");
+
+    await engine.addFolder();
+
+    expect(screen(engine, "session").session.id).toBe(id);
+    expect(fakes.jobs.running()).toHaveLength(1);
+    expect(fakes.projects.choices).toEqual([ELSEWHERE]);
+  });
+
   it("stays on the picker when the owner cancels the folder dialog", async () => {
     const { engine, fakes } = setUp();
     fakes.projects.choices = [undefined];
@@ -343,7 +357,9 @@ describe("Session engine: closing and reopening Riffbook", () => {
       ["entry-1", "one"],
       ["entry-2", "two"],
     ]);
-    expect(fakes.jobs.started[0]!.turns).toEqual(["/mattpocock-skills:grilling two"]);
+    expect(fakes.jobs.started[0]!.turns).toEqual([
+      "/mattpocock-skills:grilling Continuing this Session. Its transcript so far:\n\nOwner: one\n\nThe owner's turn now: two",
+    ]);
     expect(appData.sessions(RECIPES)[0]!.transcript.map((e) => e.text)).toEqual(["one", "two"]);
   });
 
@@ -719,7 +735,9 @@ describe("Session engine: when the Interviewer fails", () => {
 
     expect(screen(engine, "session").interview.notice).toBeNull();
     expect(fakes.jobs.running()).toHaveLength(1);
-    expect(fakes.jobs.started[1]!.turns).toEqual(["/mattpocock-skills:grilling try again"]);
+    expect(fakes.jobs.started[1]!.turns).toEqual([
+      "/mattpocock-skills:grilling Continuing this Session. Its transcript so far:\n\nOwner: hi\nInterviewer: Who is it for?\n\nThe owner's turn now: try again",
+    ]);
   });
 
   it("tells view-model listeners about the Interviewer's questions, replies, text and failure", () => {
@@ -774,16 +792,20 @@ describe("Session engine: the Interviewer belongs to the open Session", () => {
     expect(work(engine)).toEqual({ questions: { asked: [], queued: [] }, activity: "" });
   });
 
-  it("starts a fresh Interviewer on the first turn after a Session is reopened", () => {
+  it("starts a fresh Interviewer on the first turn after a Session is reopened, given the transcript so far", () => {
     const { engine, fakes } = setUpSession();
     engine.typedTurn("hi");
+    fakes.jobs.started[0]!.calls.reply("Who is it for?");
     engine.showProjectHome();
     engine.openSession("1");
 
     engine.typedTurn("back again");
 
     expect(fakes.jobs.running()).toHaveLength(1);
-    expect(fakes.jobs.started[1]!.turns).toEqual(["/mattpocock-skills:grilling back again"]);
+    expect(fakes.jobs.started[1]!.turns).toEqual([
+      "/mattpocock-skills:grilling Continuing this Session. Its transcript so far:\n\n" +
+        "Owner: hi\nInterviewer: Who is it for?\n\nThe owner's turn now: back again",
+    ]);
   });
 
   it("starts no Interviewer in a Session that is Done", () => {

@@ -142,10 +142,11 @@ describe("agent host ↔ renderer link", () => {
     fakes.projects.folders = ["/Volumes/work/side"];
     fakes.projects.choices = ["/Volumes/work/side"];
 
+    rendererSide.postMessage({ type: "show-projects" });
     rendererSide.postMessage({ type: "add-folder" });
-    const [, second] = await nextMessages(2);
+    const [, , third] = await nextMessages(3);
 
-    expect(second!.viewModel.screen).toMatchObject({
+    expect(third!.viewModel.screen).toMatchObject({
       kind: "project",
       project: { path: "/Volumes/work/side" },
     });
