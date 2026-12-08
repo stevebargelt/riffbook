@@ -18,6 +18,13 @@ const TITLE_LENGTH = 60;
 /** The Skill the Interviewer starts on, until the Playbook names it. */
 const STARTING_INTERVIEWER = "mattpocock-skills:grilling";
 
+/**
+ * A name GitHub takes for a repo, and `~/code` lists: letters, digits, `-`, `_` and `.`, at most
+ * 100, not starting with `.` (the scan skips dot-folders).
+ */
+const REPO_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
+const BAD_NAME = "A repo name is 1 to 100 letters, digits, '-', '_' or '.', and does not start with '.'.";
+
 const TAG_ORDER: Record<QuestionTag, number> = { blocking: 0, useful: 1, "nice-to-know": 2 };
 
 const NOT_LOGGED_IN =
@@ -42,6 +49,19 @@ export interface SessionEngine {
    * home. Ignored on any other screen.
    */
   addFolder(): Promise<void>;
+  /**
+   * "New project…" on the picker: asks for the new repo's name. From its confirm, goes back to
+   * the name, keeping it. Ignored on any other screen.
+   */
+  newProject(): void;
+  /** Names the new Project; a good name that is free under `~/code` brings up the on-screen confirm. */
+  nameNewProject(name: string): void;
+  /**
+   * The on-screen confirm, clicked: creates the public GitHub repo, its clone in `~/code` and its
+   * pointer line in home's `AGENTS.md`, then opens the new Project's home. Only from the confirm;
+   * never by voice.
+   */
+  createNewProject(): Promise<void>;
   /** Back to the open Session's Project home (the breadcrumb's Project). */
   showProjectHome(): void;
   /** Starts a Session in the Project whose home is showing, Talking. */
@@ -59,7 +79,10 @@ export interface SessionEngine {
 type Place =
   | { kind: "projects"; projects: ProjectRef[] }
   | { kind: "project"; project: ProjectRef }
+  | NewProject
   | { kind: "session"; project: ProjectRef; record: SessionRecord; sitting: Sitting };
+
+type NewProject = Extract<Screen, { kind: "new-project" }>;
 
 /** What an open Session holds while it is open, and drops when the owner leaves it. */
 interface Sitting {
@@ -106,8 +129,7 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
 
   let place: Place = { kind: "projects", projects: listProjects() };
 
-  const currentProject = (): ProjectRef | undefined =>
-    place.kind === "projects" ? undefined : place.project;
+  const currentProject = (): ProjectRef | undefined => ("project" in place ? place.project : undefined);
 
   const viewModel = (): ViewModel => ({ screen: structuredClone(screen()) });
 
@@ -127,6 +149,8 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
     switch (place.kind) {
       case "projects":
         return { kind: "projects", projects: place.projects };
+      case "new-project":
+        return place;
       case "project":
         return {
           kind: "project",
@@ -267,6 +291,44 @@ export function createSessionEngine(adapters: SessionAdapters): SessionEngine {
       // them be, refreshing the picker if that is what shows.
       if (place === asked) go({ kind: "project", project });
       else if (place.kind === "projects") showProjects();
+    },
+    newProject() {
+      if (place.kind === "projects") {
+        go({ kind: "new-project", name: "", confirm: null, creating: false, error: null });
+      } else if (place.kind === "new-project" && !place.creating) {
+        go({ ...place, confirm: null, error: null });
+      }
+    },
+    nameNewProject(text) {
+      if (place.kind !== "new-project" || place.creating) return;
+      const name = text.trim();
+      const path = projects.newProjectPath(name);
+      const error = !REPO_NAME.test(name)
+        ? BAD_NAME
+        : projects.inspect(path) || projects.scan().some((p) => p.path === path)
+          ? `~/code/${name} already exists.`
+          : null;
+      go({ kind: "new-project", name, confirm: error ? null : { path }, creating: false, error });
+    },
+    async createNewProject() {
+      if (place.kind !== "new-project" || !place.confirm || place.creating) return;
+      const { name } = place;
+      const creating: NewProject = { ...place, creating: true, error: null };
+      go(creating);
+      let project: ProjectRef;
+      try {
+        project = await projects.create(name);
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        if (place === creating)
+          go({ ...creating, creating: false, error: `Could not create ${name}: ${why}` });
+        return;
+      }
+      // Open the new Project only if the owner is still waiting on it; else leave them be,
+      // refreshing the picker if that is what shows. (`place` has moved on while awaiting.)
+      const now = place as Place;
+      if (now === creating) go({ kind: "project", project });
+      else if (now.kind === "projects") showProjects();
     },
     showProjectHome() {
       const project = currentProject();

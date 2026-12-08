@@ -151,4 +151,27 @@ describe("agent host ↔ renderer link", () => {
       project: { path: "/Volumes/work/side" },
     });
   });
+
+  it('routes "New project…": the name, then the on-screen confirm, then the new Project\'s home', async () => {
+    const { fakes, rendererSide, nextMessages } = setUp();
+
+    rendererSide.postMessage({ type: "show-projects" });
+    rendererSide.postMessage({ type: "new-project" });
+    rendererSide.postMessage({ type: "name-new-project", name: 42 });
+    rendererSide.postMessage({ type: "name-new-project", name: "plants" });
+    rendererSide.postMessage({ type: "create-new-project" });
+    const messages = await nextMessages(6);
+
+    expect(messages.slice(1).map((m) => m.viewModel.screen)).toEqual([
+      expect.objectContaining({ kind: "projects" }),
+      expect.objectContaining({ kind: "new-project", confirm: null }),
+      expect.objectContaining({ kind: "new-project", confirm: { path: "/Users/owner/code/plants" } }),
+      expect.objectContaining({ kind: "new-project", creating: true }),
+      expect.objectContaining({
+        kind: "project",
+        project: { name: "plants", path: "/Users/owner/code/plants" },
+      }),
+    ]);
+    expect(fakes.projects.created).toEqual(["plants"]);
+  });
 });

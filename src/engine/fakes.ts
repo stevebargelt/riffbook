@@ -178,7 +178,37 @@ export class FakeProjectSource implements ProjectSource {
   async chooseFolder(): Promise<string | undefined> {
     return this.choices.shift();
   }
+
+  /** The names `create` made repos for, in order. */
+  readonly created: string[] = [];
+  /** When set, `create` fails with this message, as the real one does when `gh` fails. */
+  createFailure: string | undefined;
+
+  newProjectPath(name: string): string {
+    return `${CODE_DIR}/${name}`;
+  }
+
+  /**
+   * Like the real one (`newProjectCreator`), refuses a name that is not one folder and a path
+   * already taken; else the clone is a repo the scan finds.
+   */
+  async create(name: string): Promise<ProjectRef> {
+    if (name === "" || name.startsWith(".") || name.includes("/")) {
+      throw new Error(`${JSON.stringify(name)} is not a repo name`);
+    }
+    const folder = this.newProjectPath(name);
+    if (this.repos.includes(folder) || this.folders.includes(folder)) {
+      throw new Error(`${folder} already exists`);
+    }
+    if (this.createFailure !== undefined) throw new Error(this.createFailure);
+    this.created.push(name);
+    this.repos.push(folder);
+    return asProject(folder);
+  }
 }
+
+/** The fake `~/code`. */
+const CODE_DIR = "/Users/owner/code";
 
 function asProject(path: string): ProjectRef {
   return { name: path.split("/").filter(Boolean).at(-1) ?? path, path };

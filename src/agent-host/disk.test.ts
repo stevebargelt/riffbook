@@ -8,6 +8,7 @@ import type { SessionRecord } from "../engine/adapters";
 import { createSessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
 import { fileAppData } from "./app-data";
+import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder, scanRepos } from "./project-folders";
 
 const made: string[] = [];
@@ -155,5 +156,76 @@ describe("Projects on disk", () => {
     expect(inspectFolder(dir)).toEqual({ name: path.basename(dir), path: dir });
     expect(inspectFolder(path.join(dir, "file.txt"))).toBeUndefined();
     expect(inspectFolder(path.join(dir, "missing"))).toBeUndefined();
+  });
+});
+
+/**
+ * Stands in for the owner's `gh`: records each call, and for `repo create <name> --clone` makes
+ * the clone (a folder holding `.git`) in the folder it runs in and prints the repo's URL, as the
+ * real one does when not on a terminal. `fail` makes it fail with that stderr instead.
+ */
+function standInGh(options: { fail?: string; clone?: boolean } = {}) {
+  const calls: Array<{ args: string[]; cwd: string }> = [];
+  const gh: RunGh = async (args, cwd) => {
+    calls.push({ args, cwd });
+    if (options.fail) throw new Error(options.fail);
+    if (options.clone !== false) mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+    return `https://github.com/owner/${args[2]}\n`;
+  };
+  return { gh, calls };
+}
+
+describe('"New project…" on disk', () => {
+  it("creates the public repo with gh, cloned into ~/code, and adds its pointer line to home's AGENTS.md", async () => {
+    const home = tempDir();
+    const codeDir = path.join(home, "code");
+    writeFileSync(path.join(home, "AGENTS.md"), "# Home\n\n- recipes: `~/code/recipes`");
+    const { gh, calls } = standInGh();
+
+    const project = await newProjectCreator({ codeDir, homeDir: home, gh })("plants");
+
+    expect(calls).toEqual([{ args: ["repo", "create", "plants", "--public", "--clone"], cwd: codeDir }]);
+    expect(project).toEqual({ name: "plants", path: path.join(codeDir, "plants") });
+    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n\n- recipes: `~/code/recipes`\n- plants: `~/code/plants`, https://github.com/owner/plants\n",
+    );
+    expect(scanRepos(codeDir)).toEqual([project]);
+  });
+
+  it("makes home's AGENTS.md when there is none", async () => {
+    const home = tempDir();
+    const { gh } = standInGh();
+
+    await newProjectCreator({ codeDir: path.join(home, "code"), homeDir: home, gh })("plants");
+
+    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
+      "- plants: `~/code/plants`, https://github.com/owner/plants\n",
+    );
+  });
+
+  it("refuses before touching GitHub when ~/code/<name> exists, or the name is not one folder", async () => {
+    const home = tempDir();
+    const codeDir = path.join(home, "code");
+    mkdirSync(path.join(codeDir, "recipes"), { recursive: true });
+    const { gh, calls } = standInGh();
+    const create = newProjectCreator({ codeDir, homeDir: home, gh });
+
+    await expect(create("recipes")).rejects.toThrow("~/code/recipes already exists");
+    for (const name of ["", "..", ".hidden", "a/b", "../escape"]) {
+      await expect(create(name)).rejects.toThrow("is not a repo name");
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("says why when gh fails or does not clone, and adds no pointer line", async () => {
+    const home = tempDir();
+    const codeDir = path.join(home, "code");
+
+    const failing = newProjectCreator({ codeDir, homeDir: home, gh: standInGh({ fail: "HTTP 401" }).gh });
+    await expect(failing("plants")).rejects.toThrow("HTTP 401");
+    const noClone = newProjectCreator({ codeDir, homeDir: home, gh: standInGh({ clone: false }).gh });
+    await expect(noClone("plants")).rejects.toThrow("did not clone it to ~/code/plants");
+
+    expect(readdirSync(home)).toEqual(["code"]);
   });
 });

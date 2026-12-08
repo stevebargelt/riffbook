@@ -296,6 +296,49 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     expect(last.viewModel.screen.interview.entries.map((e) => e.text)).toEqual(["kept across restarts"]);
   });
 
+  it('the agent host makes "New project…" with the owner\'s gh, in ~/code, and opens it', async () => {
+    const home = tempDir("riffbook-home-");
+    writeFileSync(path.join(home, "AGENTS.md"), "# Home\n");
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for gh: logs its arguments and folder, clones (makes `<name>/.git`) and prints the URL.
+    writeFileSync(
+      path.join(bin, "gh"),
+      '#!/bin/sh\necho "$* in $PWD" >> "$HOME/gh.log"\nmkdir -p "$3/.git"\necho "https://github.com/owner/$3"\n',
+      { mode: 0o755 },
+    );
+    const host = runAgentHost({
+      env: { HOME: home, SHELL: "/nonexistent/shell", PATH: `${bin}:/usr/bin:/bin` },
+    });
+    const port = host.rendererPort();
+    const opened = new Promise<void>((resolve) => {
+      const post = port.postMessage;
+      port.postMessage = (message: unknown) => {
+        const count = post(message);
+        if ((message as { viewModel: ViewModel }).viewModel.screen.kind === "project") resolve();
+        return count;
+      };
+    });
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "new-project" });
+    port.receive({ type: "name-new-project", name: "plants" });
+    port.receive({ type: "create-new-project" });
+    await opened;
+
+    const code = path.join(home, "code");
+    expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
+      `repo create plants --public --clone in ${code}\n`,
+    );
+    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n- plants: `~/code/plants`, https://github.com/owner/plants\n",
+    );
+    expect((port.sent.at(-1) as { viewModel: ViewModel }).viewModel.screen).toEqual({
+      kind: "project",
+      project: { name: "plants", path: path.join(code, "plants") },
+      sessions: [],
+    });
+  });
+
   it('the agent host asks the main process for a folder when the owner clicks "Add folder…"', () => {
     const host = runAgentHost();
     const port = host.rendererPort();
