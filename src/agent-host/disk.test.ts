@@ -162,12 +162,19 @@ describe("Projects on disk", () => {
 /**
  * Stands in for the owner's `gh`: records each call, and for `repo create <name> --clone` makes
  * the clone (a folder holding `.git`) in the folder it runs in and prints the repo's URL, as the
- * real one does when not on a terminal. `fail` makes it fail with that stderr instead.
+ * real one does when not on a terminal. `fail` makes `repo create` fail with that stderr instead,
+ * having made the repo when `made`. `repo view` succeeds only for a repo it made.
  */
-function standInGh(options: { fail?: string; clone?: boolean } = {}) {
+function standInGh(options: { fail?: string; made?: boolean; clone?: boolean } = {}) {
   const calls: Array<{ args: string[]; cwd: string }> = [];
+  const repos = new Set<string>();
   const gh: RunGh = async (args, cwd) => {
     calls.push({ args, cwd });
+    if (args[1] === "view") {
+      if (!repos.has(args[2]!)) throw new Error("GraphQL: Could not resolve to a Repository");
+      return "{}";
+    }
+    if (options.fail === undefined || options.made) repos.add(args[2]!);
     if (options.fail) throw new Error(options.fail);
     if (options.clone !== false) mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
     return `https://github.com/owner/${args[2]}\n`;
@@ -229,6 +236,36 @@ describe('"New project…" on disk', () => {
     );
 
     expect(readdirSync(home)).toEqual(["code"]);
+  });
+
+  it("says how to finish when gh made the repo but failed to clone it", async () => {
+    const home = tempDir();
+    const codeDir = path.join(home, "code");
+    const { gh, calls } = standInGh({ fail: "Permission denied (publickey)", made: true });
+
+    await expect(newProjectCreator({ codeDir, homeDir: home, gh })("plants")).rejects.toThrow(
+      "gh made the repo but did not clone it (Permission denied (publickey)). To finish, run " +
+        "`gh repo clone plants ~/code/plants` and add its pointer line to ~/AGENTS.md.",
+    );
+    expect(calls.map((c) => c.args)).toEqual([
+      ["repo", "create", "plants", "--public", "--clone"],
+      ["repo", "view", "plants", "--json", "url"],
+    ]);
+    expect(readdirSync(home)).toEqual(["code"]);
+  });
+
+  it("says the repo and clone are made, and gives the line, when home's AGENTS.md cannot be written", async () => {
+    const home = tempDir();
+    const codeDir = path.join(home, "code");
+    mkdirSync(path.join(home, "AGENTS.md"));
+
+    await expect(newProjectCreator({ codeDir, homeDir: home, gh: standInGh().gh })("plants")).rejects.toThrow(
+      "made the repo and its clone in ~/code/plants, but could not add its pointer line to ~/AGENTS.md (",
+    );
+    await expect(newProjectCreator({ codeDir, homeDir: home, gh: standInGh().gh })("ledger")).rejects.toThrow(
+      "Add `- ledger: `~/code/ledger`, https://github.com/owner/ledger` to it yourself.",
+    );
+    expect(scanRepos(codeDir).map((p) => p.name)).toEqual(["ledger", "plants"]);
   });
 
   it("adds a pointer line once, after a last line with no newline or with CRLF, and without a URL when gh prints none", async () => {

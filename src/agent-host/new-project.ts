@@ -13,7 +13,8 @@ export type RunGh = (args: string[], cwd: string) => Promise<string>;
  * Creates a new Project named `name`: `gh repo create <name> --public --clone` in `codeDir`, then
  * the pointer line `- <name>: \`~/code/<name>\`, <repo URL>` at the end of `homeDir`'s `AGENTS.md`
  * (made if missing; a line already there is not added again). Refuses before touching GitHub when
- * `codeDir/<name>` exists or `isRepoName` refuses `name`.
+ * `codeDir/<name>` exists or `isRepoName` refuses `name`. When `gh` fails, `gh repo view` tells
+ * whether the repo was made anyway; if so, the error says how to finish.
  */
 export function newProjectCreator(options: { codeDir: string; homeDir: string; gh: RunGh }) {
   const { codeDir, homeDir, gh } = options;
@@ -28,16 +29,39 @@ export function newProjectCreator(options: { codeDir: string; homeDir: string; g
     if (exists(folder)) throw new Error(`${shown(folder)} already exists`);
     mkdirSync(codeDir, { recursive: true });
 
-    const out = await gh(["repo", "create", name, "--public", "--clone"], codeDir);
-    if (!exists(path.join(folder, ".git"))) {
-      // The public repo is made, so trying again cannot finish: say what is left and how.
-      throw new Error(
-        `gh made the repo but did not clone it to ${shown(folder)}. To finish, run ` +
-          `\`gh repo clone ${name} ${shown(folder)}\` and add its pointer line to ${shown(path.join(homeDir, "AGENTS.md"))}.`,
+    const agents = path.join(homeDir, "AGENTS.md");
+    // Once the public repo is made, trying again cannot finish: say what is left and how.
+    const unfinished = (why: string) =>
+      new Error(
+        `${why}. To finish, run \`gh repo clone ${name} ${shown(folder)}\` and add its pointer line to ${shown(agents)}.`,
       );
+
+    let out: string;
+    try {
+      out = await gh(["repo", "create", name, "--public", "--clone"], codeDir);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      const made = await gh(["repo", "view", name, "--json", "url"], codeDir).then(
+        () => true,
+        () => false,
+      );
+      if (made) throw unfinished(`gh made the repo but did not clone it (${why})`);
+      throw error;
+    }
+    if (!exists(path.join(folder, ".git"))) {
+      throw unfinished(`gh made the repo but did not clone it to ${shown(folder)}`);
     }
     const url = out.match(/https:\/\/\S+/)?.[0];
-    addLine(path.join(homeDir, "AGENTS.md"), `- ${name}: \`${shown(folder)}\`${url ? `, ${url}` : ""}`);
+    const line = `- ${name}: \`${shown(folder)}\`${url ? `, ${url}` : ""}`;
+    try {
+      addLine(agents, line);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `made the repo and its clone in ${shown(folder)}, but could not add its pointer line to ${shown(agents)} ` +
+          `(${why}). Add \`${line}\` to it yourself.`,
+      );
+    }
     return { name, path: folder };
   };
 }

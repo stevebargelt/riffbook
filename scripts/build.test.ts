@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PATH_MARKER } from "../src/agent-host/job-setup";
 import { sessionWindowOptions } from "../src/main/window-options";
 import type { ViewModel } from "../src/engine/view-model";
 import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../src/shared/ports";
@@ -428,9 +429,16 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
       '#!/bin/sh\necho "$* in $PWD, GH_PROMPT_DISABLED=$GH_PROMPT_DISABLED" >> "$HOME/gh.log"\nmkdir -p "$3/.git"\necho "https://github.com/owner/$3"\n',
       { mode: 0o755 },
     );
-    const host = runAgentHost({
-      env: { HOME: home, SHELL: "/nonexistent/shell", PATH: `${bin}:/usr/bin:/bin` },
-    });
+    // Stands in for the owner's login shell: only its PATH has gh, as for an app opened from the Finder.
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const host = runAgentHost({ env: { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" } });
     const port = host.rendererPort();
     const opened = new Promise<void>((resolve) => {
       const post = port.postMessage;
