@@ -102,7 +102,8 @@ export class FakeJob implements Job {
   }
 
   sendTurn(text: string): void {
-    if (this.closed) throw new Error("A closed Job was sent a turn.");
+    // As the real Job does, a closed Job drops the turn.
+    if (this.closed) return;
     this.turns.push(text);
   }
 

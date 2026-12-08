@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jobEnv, jobPlugins, VOICE_CONTRACT } from "./job-setup";
+import { jobEnv, jobPlugins, missingJobPlugins, VOICE_CONTRACT } from "./job-setup";
 
 describe("a Job's environment", () => {
   it("removes every variable that would replace the owner's Claude login", () => {
@@ -64,6 +64,12 @@ describe("a Job's plugins", () => {
     });
 
     expect(jobPlugins(onlyOne)).toEqual([{ type: "local", path: "/plugins/mattpocock-skills" }]);
+    expect(missingJobPlugins(onlyOne)).toEqual(["stevieb-kit", "pstack"]);
+  });
+
+  it("names every plugin missing when the file is missing, and none when all are installed", () => {
+    expect(missingJobPlugins(null)).toEqual(["stevieb-kit", "mattpocock-skills", "pstack"]);
+    expect(missingJobPlugins(installed)).toEqual([]);
   });
 
   it("loads none when the file is missing or unreadable", () => {

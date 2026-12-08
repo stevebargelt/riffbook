@@ -29,9 +29,14 @@ function loginShellPath(): string | undefined {
   }
 }
 
+/** The owner's home folder: `HOME` when set, else what the OS says. */
+function home(): string {
+  return process.env.HOME || homedir();
+}
+
 function installedPlugins(): string | null {
   try {
-    return readFileSync(path.join(homedir(), ".claude", "plugins", "installed_plugins.json"), "utf8");
+    return readFileSync(path.join(home(), ".claude", "plugins", "installed_plugins.json"), "utf8");
   } catch {
     return null;
   }
@@ -43,7 +48,7 @@ export function realAdapters(): SessionAdapters {
     turnEvents: { subscribe: () => () => {} },
     speech: { speak: () => {}, stop: () => {} },
     // No Project picker yet: Jobs run in the owner's home folder, with read-only tools.
-    jobs: sdkJobs({ env: process.env, loginShellPath, installedPlugins, cwd: homedir() }),
+    jobs: sdkJobs({ env: process.env, loginShellPath, installedPlugins, cwd: home() }),
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },

@@ -1,6 +1,6 @@
 // The Electron wiring no unit test can run: these read what is registered instead.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -165,7 +165,7 @@ describe("handing the renderer's port from process to process", () => {
       on: () => {},
       start: () => (started = true),
     };
-    runBundle("agent-host.js", {}, { process: { parentPort } });
+    runBundle("agent-host.js", {}, { process: { parentPort, env: {} } });
 
     onParentMessage!({ data: { type: "something-else" }, ports: [port] });
     expect(started).toBe(false);
@@ -177,7 +177,9 @@ describe("handing the renderer's port from process to process", () => {
 
   it("the agent host starts the Interviewer as an Agent SDK query on the owner's login, and its ask tool fills the queue", async () => {
     const sdk = standInAgentSdk();
+    const home = ownerHome();
     const { typeTurn, lastViewModel } = runAgentHost(sdk, {
+      HOME: home,
       ANTHROPIC_API_KEY: "sk-ant-not-the-owners-login",
       ANTHROPIC_AUTH_TOKEN: "token",
       ANTHROPIC_PROFILE: "work",
@@ -204,6 +206,12 @@ describe("handing the renderer's port from process to process", () => {
       expect.arrayContaining(["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply"]),
     );
     expect(options.settingSources).toEqual([]);
+    expect(options.cwd).toBe(home);
+    expect(options.plugins).toEqual([
+      { type: "local", path: "/plugins/stevieb-kit/0.4.0" },
+      { type: "local", path: "/plugins/mattpocock-skills/2.1.0" },
+      { type: "local", path: "/plugins/pstack/1.0.0" },
+    ]);
     expect(Object.keys(query.tools)).toEqual(["ask", "drop", "reply"]);
 
     const asked = await query.tools.ask!({
@@ -236,7 +244,7 @@ describe("handing the renderer's port from process to process", () => {
 
   it("the agent host tells the owner to run `claude auth login` when the Agent SDK finds no login", async () => {
     const sdk = standInAgentSdk();
-    const { typeTurn, lastViewModel } = runAgentHost(sdk, { SHELL: "/nonexistent/shell" });
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
     typeTurn("hi");
 
     sdk.queries[0]!.emit({
@@ -250,7 +258,56 @@ describe("handing the renderer's port from process to process", () => {
     expect(lastViewModel().interview.notice).toContain("claude auth login");
     expect(sdk.queries[0]!.closed).toBe(true);
   });
+
+  it("the agent host tells the owner why the Interviewer stopped when a turn ends on any other error", async () => {
+    const sdk = standInAgentSdk();
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
+    typeTurn("hi");
+
+    sdk.queries[0]!.emit({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "API Error: Rate limit reached",
+      permission_denials: [],
+      parent_tool_use_id: null,
+    });
+    await settle();
+
+    expect(lastViewModel().interview.notice).toBe(
+      "The Interviewer stopped: API Error: Rate limit reached. Send a turn to start it again.",
+    );
+    expect(sdk.queries[0]!.closed).toBe(true);
+  });
+
+  it("the agent host names the missing plugin instead of starting an Interviewer whose Skill is not installed", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome({ "pstack@stevieb": [{ installPath: "/plugins/pstack/1.0.0" }] });
+    const { typeTurn, lastViewModel } = runAgentHost(sdk, { HOME: home, SHELL: "/nonexistent/shell" });
+    typeTurn("hi");
+    await settle();
+
+    expect(sdk.queries).toHaveLength(0);
+    expect(lastViewModel().interview.notice).toContain("the mattpocock-skills plugin is not installed");
+  });
 });
+
+/** A home folder whose `~/.claude/plugins/installed_plugins.json` lists the given plugins. */
+function ownerHome(
+  plugins: Record<string, unknown> = {
+    "stevieb-kit@stevieb": [{ installPath: "/plugins/stevieb-kit/0.4.0" }],
+    "mattpocock-skills@claude-plugins-official": [{ installPath: "/plugins/mattpocock-skills/2.1.0" }],
+    "pstack@stevieb": [{ installPath: "/plugins/pstack/1.0.0" }],
+  },
+): string {
+  const home = mkdtempSync(path.join(tmpdir(), "riffbook-home-"));
+  mkdirSync(path.join(home, ".claude", "plugins"), { recursive: true });
+  writeFileSync(path.join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+  homes.push(home);
+  return home;
+}
+const homes: string[] = [];
+afterAll(() => homes.forEach((home) => rmSync(home, { recursive: true, force: true })));
 
 /** Lets the agent host's message loop take what was emitted. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -267,6 +324,7 @@ function standInAgentSdk() {
     closed: boolean;
   }> = [];
   const module = {
+    // Records each tool's handler; unlike the real SDK it does not check arguments against the shape.
     tool: (name: string, _description: string, _shape: unknown, handler: ToolHandler) => ({ name, handler }),
     createSdkMcpServer: (server: { tools: Array<{ name: string; handler: ToolHandler }> }) => server,
     query({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Record<string, unknown> }) {
@@ -319,6 +377,7 @@ function runAgentHost(sdk: ReturnType<typeof standInAgentSdk>, env: Record<strin
       },
       setTimeout,
       clearTimeout,
+      queueMicrotask,
     },
     { "@anthropic-ai/claude-agent-sdk": sdk.module },
   );

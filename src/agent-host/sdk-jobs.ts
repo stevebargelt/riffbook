@@ -11,8 +11,8 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { Job, JobCalls, Jobs, JobSpec } from "../engine/adapters";
-import { jobEnv, jobPlugins, VOICE_CONTRACT } from "./job-setup";
+import type { Job, JobCalls, JobFailure, Jobs, JobSpec } from "../engine/adapters";
+import { jobEnv, jobPlugins, missingJobPlugins, VOICE_CONTRACT } from "./job-setup";
 
 /** What the adapter reads from the world, given to it by world.ts. */
 export interface JobWorld {
@@ -46,6 +46,10 @@ function errorMessage(error: unknown): string {
 }
 
 function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
+  const installedPlugins = world.installedPlugins();
+  const plugin = spec.skill.split(":")[0]!;
+  if (missingJobPlugins(installedPlugins).includes(plugin))
+    throw new Error(`the ${plugin} plugin is not installed in Claude Code, so it cannot run ${spec.skill}`);
   const input = new TurnQueue();
   let closed = false;
   const conversation = query({
@@ -54,7 +58,7 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
       cwd: world.cwd,
       env: jobEnv(world.env, world.loginShellPath()),
       settingSources: [],
-      plugins: jobPlugins(world.installedPlugins()),
+      plugins: jobPlugins(installedPlugins),
       systemPrompt: spec.interviewer
         ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
         : { type: "preset", preset: "claude_code" },
@@ -65,7 +69,7 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
     },
   });
 
-  const fail = (failure: Parameters<JobCalls["failed"]>[0]) => {
+  const fail = (failure: JobFailure) => {
     if (closed) return;
     closed = true;
     calls.failed(failure);
@@ -75,7 +79,7 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
     try {
       for await (const message of conversation) {
         if (closed) break;
-        const failure = loginFailure(message);
+        const failure = turnFailure(message);
         if (failure) return fail(failure);
         const delta = textDelta(message);
         if (delta === undefined || (delta === BLOCK_BREAK && !wroteText)) continue;
@@ -151,18 +155,19 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
 /**
  * A missing or refused login ends the Job, and Riffbook asks the owner to sign in in a
  * terminal: the `claude` subprocess has no terminal, so it never shows a sign-in screen.
+ * Any other turn that ends on an error (rate limit, billing, server error…) ends the Job
+ * too, with the error, so the owner is told rather than left waiting.
  */
-function loginFailure(message: SDKMessage): { kind: "not-logged-in" } | undefined {
+function turnFailure(message: SDKMessage): JobFailure | undefined {
   if (message.type === "assistant" && message.error === "authentication_failed")
     return { kind: "not-logged-in" };
-  if (
-    message.type === "result" &&
-    message.is_error &&
-    message.subtype === "success" &&
-    /\/login|not logged in/i.test(message.result)
-  )
-    return { kind: "not-logged-in" };
-  return undefined;
+  if (message.type !== "result" || !message.is_error) return undefined;
+  if (message.subtype !== "success")
+    return { kind: "error", message: message.errors.join("; ") || message.subtype };
+  if (/\/login|not logged in/i.test(message.result)) return { kind: "not-logged-in" };
+  // A success marked as an error only for unchecked permission denials is not a failure.
+  if (message.permission_denials.length > 0) return undefined;
+  return { kind: "error", message: message.result || "the turn ended on an error" };
 }
 
 const BLOCK_BREAK = "\n\n";

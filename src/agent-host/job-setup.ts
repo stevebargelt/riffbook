@@ -28,6 +28,16 @@ export function jobEnv(
  * A plugin that is not installed is left out. Unreadable text gives no plugins.
  */
 export function jobPlugins(installedPluginsJson: string | null): Array<{ type: "local"; path: string }> {
+  return installedJobPlugins(installedPluginsJson).map(({ path }) => ({ type: "local", path }));
+}
+
+/** Which of the Job plugins the text of `installed_plugins.json` does not list. */
+export function missingJobPlugins(installedPluginsJson: string | null): string[] {
+  const found = new Set(installedJobPlugins(installedPluginsJson).map(({ name }) => name));
+  return JOB_PLUGINS.filter((name) => !found.has(name));
+}
+
+function installedJobPlugins(installedPluginsJson: string | null): Array<{ name: string; path: string }> {
   if (installedPluginsJson === null) return [];
   let installed: unknown;
   try {
@@ -36,14 +46,14 @@ export function jobPlugins(installedPluginsJson: string | null): Array<{ type: "
     return [];
   }
   if (typeof installed !== "object" || installed === null) return [];
-  const plugins: Array<{ type: "local"; path: string }> = [];
+  const plugins: Array<{ name: string; path: string }> = [];
   for (const name of JOB_PLUGINS) {
     const key = Object.keys(installed).find((k) => k.split("@")[0] === name);
     const installs = key ? (installed as Record<string, unknown>)[key] : undefined;
     const path = Array.isArray(installs)
       ? (installs[0] as { installPath?: unknown })?.installPath
       : undefined;
-    if (typeof path === "string" && path !== "") plugins.push({ type: "local", path });
+    if (typeof path === "string" && path !== "") plugins.push({ name, path });
   }
   return plugins;
 }
