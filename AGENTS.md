@@ -11,7 +11,8 @@ Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOS
 
 - The Session engine (`src/engine`) holds every Session rule, and its tests drive it through `createSessionEngine` with the fakes in `src/engine/fakes.ts`; never reach into its internals.
 - `src/agent-host/renderer-link.test.ts` tests the agent host's link to the renderer through `linkRenderer`, over a real `MessageChannel`.
-- `scripts/build.test.ts` builds the app and reads its wiring: the files the main process loads, the Session window's options, and the port handed from main process to agent host, preload and renderer (it runs each bundle against a stand-in `electron`), and the agent host's Interviewer and Conductor against a stand-in Agent SDK: the `query()` options each starts with, the Interviewer's `ask`, `drop`, `course` and `reply` tools and the Conductor's routing tools.
+- `src/agent-host/disk.test.ts` tests the real app data and the `~/code` scan against a temporary folder.
+- `scripts/build.test.ts` builds the app and reads its wiring: the files the main process loads, the Session window's options, and the port handed from main process to agent host, preload and renderer, the app-data folder and the "Add folder…" dialog (it runs each bundle against a stand-in `electron`), and the agent host's Interviewer and Conductor against a stand-in Agent SDK: the `query()` options each starts with, the Interviewer's `ask`, `drop`, `course` and `reply` tools and the Conductor's routing tools.
 - `src/agent-host/job-setup.test.ts` tests what every Job starts with: its environment (no API key, auth token or profile), its plugins and the voice contract.
 - The renderer's drawing and the real adapters against the real vendors have no automated tests; README's "Check the Interviewer live" is the manual check.
 

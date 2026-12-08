@@ -4,25 +4,17 @@ import type {
   Job,
   JobCalls,
   JobFailure,
+  ProjectRef,
   QuestionTag,
   RouteResult,
   SessionAdapters,
+  SessionRecord,
+  TranscriptEntry,
 } from "./adapters";
 import type { Playbook } from "./playbook";
-import type { DecisionView, InterviewEntry, JobView, QuestionView, ViewModel } from "./view-model";
+import type { DecisionView, JobView, QuestionView, Screen, SessionSummary, ViewModel } from "./view-model";
 
-/**
- * The Session engine: every rule of a Session, behind this interface. The agent host
- * drives it with what the owner does and renders what it reports through `onViewModel`.
- */
-export interface SessionEngine {
-  /** The owner typed a turn and sent it. Blank turns are ignored. */
-  typedTurn(text: string): void;
-  /** A copy of what the panes should show now. */
-  viewModel(): ViewModel;
-  /** Calls `listener` with the new view model after each change, until unsubscribed. */
-  onViewModel(listener: (viewModel: ViewModel) => void): () => void;
-}
+const TITLE_LENGTH = 60;
 
 const TAG_ORDER: Record<QuestionTag, number> = { blocking: 0, useful: 1, "nice-to-know": 2 };
 
@@ -32,6 +24,62 @@ const NOT_LOGGED_IN =
 const INTERVIEWER_PURPOSE = "interview the owner";
 const CONDUCTOR_PURPOSE = "choose the Interviewer and start and stop Jobs";
 const MID_TURN = "The owner is still talking: route only at turn end.";
+
+/**
+ * The Session engine: every rule of a Session, behind this interface. The agent host
+ * drives it with what the owner does and renders what it reports through `onViewModel`.
+ *
+ * Riffbook opens on the Project picker. Picking a Project opens its home, which lists its
+ * Sessions; from there the owner starts a Session or opens one. A Session belongs to the
+ * Project it was started in for good, and is kept in app data with its transcript. The
+ * open Session's first typed turn starts its Interviewer and the Conductor; leaving the
+ * Session closes every Job it started.
+ */
+export interface SessionEngine {
+  /** Back to the Project picker, rescanning `~/code`. */
+  showProjects(): void;
+  /** Opens the home of a Project in the picker's list. Any other path is ignored. */
+  pickProject(path: string): void;
+  /**
+   * "Add folder…" on the picker: asks the owner for a folder, adds it to the list and opens its
+   * home. Ignored on any other screen.
+   */
+  addFolder(): Promise<void>;
+  /** Back to the open Session's Project home (the breadcrumb's Project). */
+  showProjectHome(): void;
+  /** Starts a Session in the Project whose home is showing, Talking. */
+  newSession(): void;
+  /** Opens one of the showing Project's Sessions: Done ones to read, others to continue. */
+  openSession(id: string): void;
+  /** The owner typed a turn in the open Session and sent it. Blank turns are ignored. */
+  typedTurn(text: string): void;
+  /** A copy of what the panes should show now. */
+  viewModel(): ViewModel;
+  /** Calls `listener` with the new view model after each change, until unsubscribed. */
+  onViewModel(listener: (viewModel: ViewModel) => void): () => void;
+}
+
+type Place =
+  | { kind: "projects"; projects: ProjectRef[] }
+  | { kind: "project"; project: ProjectRef }
+  | { kind: "session"; project: ProjectRef; record: SessionRecord; sitting: Sitting };
+
+/** What an open Session holds while it is open, and drops when the owner leaves it. */
+interface Sitting {
+  questions: Question[];
+  notice: string | null;
+  /** Every Job of this sitting, the Conductor included, oldest first. */
+  jobs: JobRecord[];
+  decisions: DecisionView[];
+  interviewer: JobRecord | null;
+  conductor: JobRecord | null;
+  interviewerSkill: string;
+  pinned: boolean;
+  /** The line that announces a new Interviewer, said before its first question or reply. */
+  announcement: { line: string; for: number } | null;
+  /** The owner's last turn has not had its one line yet. */
+  owed: boolean;
+}
 
 interface Question extends AskedQuestion {
   id: string;
@@ -66,29 +114,47 @@ const samePurpose = (a: string, b: string) => {
 const shortName = (skill: string) => skill.split(":").pop()!;
 
 export function createSessionEngine(adapters: SessionAdapters, playbook: Playbook): SessionEngine {
-  const { clock, jobs } = adapters;
-  const entries: InterviewEntry[] = [];
-  const decisions: DecisionView[] = [];
+  const { clock, jobs, projects, appData } = adapters;
   const listeners = new Set<(viewModel: ViewModel) => void>();
-  const records: JobRecord[] = [];
-  let questions: Question[] = [];
   let questionSeq = 0;
-  let notice: string | null = null;
-  let interviewer: JobRecord | null = null;
-  let conductor: JobRecord | null = null;
-  let interviewerSkill = playbook.interviewers[0]!;
-  let pinned = false;
+  let jobSeq = 0;
   /** The owner is mid-turn (between StartOfTurn and EndOfTurn): no routing. */
   let talking = false;
-  /** The line that announces a new Interviewer, said before its first question or reply. */
-  let announcement: { line: string; for: number } | null = null;
-  /** The owner's last turn has not had its one line yet. */
-  let owed = false;
 
   adapters.turnEvents.subscribe((event) => {
     if (event.type === "StartOfTurn") talking = true;
     if (event.type === "EndOfTurn") talking = false;
   });
+
+  const newSitting = (): Sitting => ({
+    questions: [],
+    notice: null,
+    jobs: [],
+    decisions: [],
+    interviewer: null,
+    conductor: null,
+    interviewerSkill: playbook.interviewers[0]!,
+    pinned: false,
+    announcement: null,
+    owed: false,
+  });
+
+  const listProjects = (): ProjectRef[] => {
+    const found = new Map<string, ProjectRef>();
+    for (const project of projects.scan()) found.set(project.path, project);
+    for (const path of appData.addedFolders()) {
+      const project = projects.inspect(path);
+      if (project && !found.has(path)) found.set(path, project);
+    }
+    return [...found.values()].sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+  };
+
+  let place: Place = { kind: "projects", projects: listProjects() };
+
+  const currentProject = (): ProjectRef | undefined =>
+    place.kind === "projects" ? undefined : place.project;
+
+  const viewModel = (): ViewModel => ({ screen: structuredClone(screen()) });
 
   const view = (q: Question): QuestionView => ({
     id: q.id,
@@ -97,76 +163,124 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     recommended: q.recommended,
     longForm: q.longForm,
   });
-  const waiting = () =>
-    questions.filter((q) => !q.asked).sort((a, b) => TAG_ORDER[a.tag] - TAG_ORDER[b.tag] || a.seq - b.seq);
+  const waiting = (sitting: Sitting) =>
+    sitting.questions
+      .filter((q) => !q.asked)
+      .sort((a, b) => TAG_ORDER[a.tag] - TAG_ORDER[b.tag] || a.seq - b.seq);
 
-  const viewModel = (): ViewModel => ({
-    interview: { entries: entries.map((entry) => ({ ...entry })), notice },
-    work: {
-      questions: { asked: questions.filter((q) => q.asked).map(view), queued: waiting().map(view) },
-      activity: records.map((r) => ({
-        id: `job-${r.id}`,
-        role: r.role,
-        skill: r.skill,
-        purpose: r.purpose,
-        status: r.status,
-        events: [...r.events],
-        text: r.text,
-      })),
-      decisions: decisions.map((d) => ({ ...d })),
-      interviewer: records.length === 0 ? null : { skill: interviewerSkill, pinned },
-    },
-  });
+  const screen = (): Screen => {
+    switch (place.kind) {
+      case "projects":
+        return { kind: "projects", projects: place.projects };
+      case "project":
+        return {
+          kind: "project",
+          project: place.project,
+          sessions: appData
+            .sessions(place.project.path)
+            .sort((a, b) => b.startedAt - a.startedAt || Number(b.id) - Number(a.id))
+            .map(summary),
+        };
+      case "session": {
+        const { record, sitting } = place;
+        return {
+          kind: "session",
+          project: place.project,
+          session: { ...summary(record), readOnly: record.state === "Done" },
+          interview: { entries: record.transcript, notice: sitting.notice },
+          work: {
+            questions: {
+              asked: sitting.questions.filter((q) => q.asked).map(view),
+              queued: waiting(sitting).map(view),
+            },
+            activity: sitting.jobs.map((r) => ({
+              id: `job-${r.id}`,
+              role: r.role,
+              skill: r.skill,
+              purpose: r.purpose,
+              status: r.status,
+              events: r.events,
+              text: r.text,
+            })),
+            decisions: sitting.decisions,
+            interviewer:
+              sitting.jobs.length === 0 ? null : { skill: sitting.interviewerSkill, pinned: sitting.pinned },
+          },
+        };
+      }
+    }
+  };
+
+  /** Leaving an open Session ends its sitting: every Job it started is closed, and heard no more. */
+  const go = (next: Place) => {
+    if (place.kind === "session") {
+      const { sitting } = place;
+      for (const record of sitting.jobs)
+        end(sitting, record, "stopped", "Stopped: the owner left the Session");
+    }
+    place = next;
+    changed();
+  };
 
   const changed = () => {
     for (const listener of listeners) listener(viewModel());
   };
 
-  const say = (speaker: InterviewEntry["speaker"], text: string) => {
-    entries.push({ id: `entry-${entries.length + 1}`, speaker, text, at: clock.now() });
+  const showProjects = () => go({ kind: "projects", projects: listProjects() });
+
+  /** Adds a line to the Session's transcript and keeps it in app data. */
+  const say = (record: SessionRecord, speaker: TranscriptEntry["speaker"], text: string) => {
+    record.transcript.push({ id: `entry-${record.transcript.length + 1}`, speaker, text, at: clock.now() });
+    appData.saveSession(record);
   };
 
-  const decide = (text: string) => {
-    decisions.push({ id: `decision-${decisions.length + 1}`, text, at: clock.now() });
+  const decide = (sitting: Sitting, text: string) => {
+    sitting.decisions.push({ id: `decision-${sitting.decisions.length + 1}`, text, at: clock.now() });
   };
 
-  const announceBefore = (jobId: number) => {
-    if (announcement?.for !== jobId) return;
-    say("agent", announcement.line);
-    announcement = null;
+  const announceBefore = (record: SessionRecord, sitting: Sitting, jobId: number) => {
+    if (sitting.announcement?.for !== jobId) return;
+    say(record, "agent", sitting.announcement.line);
+    sitting.announcement = null;
   };
 
   /** At the gap after the owner's turn, the top question is shown, once per turn. */
-  const askNext = () => {
-    const top = waiting()[0];
-    if (!owed || !top) return;
-    owed = false;
+  const askNext = (record: SessionRecord, sitting: Sitting) => {
+    const top = waiting(sitting)[0];
+    if (!sitting.owed || !top) return;
+    sitting.owed = false;
     top.asked = true;
-    announceBefore(top.owner);
-    say("agent", top.spoken);
+    announceBefore(record, sitting, top.owner);
+    say(record, "agent", top.spoken);
   };
 
-  const running = () => records.filter((r) => r.status === "running");
+  const running = (sitting: Sitting) => sitting.jobs.filter((r) => r.status === "running");
 
   /** Ends a Job: closes it and drops its questions. */
-  const end = (record: JobRecord, status: "stopped" | "failed", event: string) => {
-    if (record.status !== "running") return;
-    record.status = status;
-    record.events.push(event);
-    record.job.close();
-    questions = questions.filter((q) => q.owner !== record.id);
-    if (record === interviewer) interviewer = null;
-    if (record === conductor) conductor = null;
-    if (announcement?.for === record.id) announcement = null;
+  const end = (sitting: Sitting, job: JobRecord, status: "stopped" | "failed", event: string) => {
+    if (job.status !== "running") return;
+    job.status = status;
+    job.events.push(event);
+    job.job.close();
+    sitting.questions = sitting.questions.filter((q) => q.owner !== job.id);
+    if (job === sitting.interviewer) sitting.interviewer = null;
+    if (job === sitting.conductor) sitting.conductor = null;
+    if (sitting.announcement?.for === job.id) sitting.announcement = null;
   };
 
   const failureText = (failure: JobFailure) =>
     failure.kind === "not-logged-in" ? "no Claude login" : failure.message;
 
-  const startJob = (role: "interviewer" | "background", skill: string, purpose: string): JobRecord => {
-    const id = records.length + 1;
-    const record = {} as JobRecord;
-    const live = () => record.status === "running";
+  const startJob = (
+    record: SessionRecord,
+    sitting: Sitting,
+    role: "interviewer" | "background",
+    skill: string,
+    purpose: string,
+  ): JobRecord => {
+    const id = ++jobSeq;
+    const job = {} as JobRecord;
+    const live = () => job.status === "running";
     const calls: JobCalls = {
       ask(question) {
         const asked: Question = {
@@ -177,91 +291,95 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           asked: false,
         };
         if (!live()) return { id: asked.id };
-        questions.push(asked);
-        askNext();
+        sitting.questions.push(asked);
+        askNext(record, sitting);
         changed();
         return { id: asked.id };
       },
       drop(questionId) {
-        const question = questions.find((q) => q.id === questionId && q.owner === id);
+        const question = sitting.questions.find((q) => q.id === questionId && q.owner === id);
         if (!live() || !question)
           return { ok: false, error: `${questionId} is not one of your open questions.` };
-        questions = questions.filter((q) => q !== question);
+        sitting.questions = sitting.questions.filter((q) => q !== question);
         changed();
         return { ok: true };
       },
       reply(spoken) {
-        if (!live() || record !== interviewer) return;
-        owed = false;
-        announceBefore(id);
-        say("agent", spoken);
+        if (!live() || job !== sitting.interviewer) return;
+        sitting.owed = false;
+        announceBefore(record, sitting, id);
+        say(record, "agent", spoken);
         changed();
       },
       text(delta) {
         if (!live()) return;
-        record.text += delta;
+        job.text += delta;
         changed();
       },
       changedCourse(why) {
         if (!live()) return;
-        record.events.push(`Changed course: ${why}`);
+        job.events.push(`Changed course: ${why}`);
         changed();
       },
       failed(failure) {
         if (!live()) return;
-        const wasInterviewer = record === interviewer;
-        end(record, "failed", `Failed: ${failureText(failure)}`);
+        const wasInterviewer = job === sitting.interviewer;
+        end(sitting, job, "failed", `Failed: ${failureText(failure)}`);
         if (wasInterviewer)
-          notice =
+          sitting.notice =
             failure.kind === "not-logged-in"
               ? NOT_LOGGED_IN
               : `The Interviewer stopped: ${failure.message}. Send a turn to start it again.`;
         changed();
       },
     };
-    const job = jobs.start({ skill, purpose, interviewer: role === "interviewer" }, calls);
-    Object.assign(record, {
+    const started = jobs.start({ skill, purpose, interviewer: role === "interviewer" }, calls);
+    Object.assign(job, {
       id,
       role,
       skill,
       purpose,
-      job,
+      job: started,
       status: "running",
       events: ["Started"],
       text: "",
     });
-    records.push(record);
-    if (role === "interviewer") interviewer = record;
-    return record;
+    sitting.jobs.push(job);
+    if (role === "interviewer") sitting.interviewer = job;
+    if (!record.jobs.includes(purpose)) {
+      record.jobs.push(purpose);
+      appData.saveSession(record);
+    }
+    return job;
   };
 
   /** What the Conductor is told with each owner turn: where the Session stands. */
-  const standing = () => {
-    const background = running().filter((r) => r.role === "background");
+  const standing = (sitting: Sitting) => {
+    const background = running(sitting).filter((r) => r.role === "background");
     return [
-      `Interviewer: ${interviewerSkill}${pinned ? " (pinned by the owner)" : ""}`,
+      `Interviewer: ${sitting.interviewerSkill}${sitting.pinned ? " (pinned by the owner)" : ""}`,
       background.length === 0
         ? "Background Jobs: none"
         : `Background Jobs: ${background.map((r) => `${r.skill} for "${r.purpose}"`).join("; ")}`,
     ].join("\n");
   };
 
-  const transcript = () =>
-    entries.map((e) => `${e.speaker === "owner" ? "Owner" : "Interviewer"}: ${e.text}`).join("\n");
+  const transcript = (record: SessionRecord) =>
+    record.transcript.map((e) => `${e.speaker === "owner" ? "Owner" : "Interviewer"}: ${e.text}`).join("\n");
 
   const routing = (): string | null => (talking ? MID_TURN : null);
 
-  const switchTo = (skill: string, line: string) => {
-    const before = interviewer;
-    if (before) end(before, "stopped", `Stopped: the Interviewer is now ${shortName(skill)}`);
-    interviewerSkill = skill;
-    const record = startJob("interviewer", skill, INTERVIEWER_PURPOSE);
-    announcement = { line, for: record.id };
-    record.job.sendTurn(`/${skill} The conversation so far:\n${transcript()}`);
+  const switchTo = (record: SessionRecord, sitting: Sitting, skill: string, line: string) => {
+    const before = sitting.interviewer;
+    if (before) end(sitting, before, "stopped", `Stopped: the Interviewer is now ${shortName(skill)}`);
+    sitting.interviewerSkill = skill;
+    const started = startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE);
+    sitting.announcement = { line, for: started.id };
+    started.job.sendTurn(`/${skill} The conversation so far:\n${transcript(record)}`);
   };
 
-  const conductorCalls = (record: JobRecord): ConductorCalls => {
-    const live = () => record.status === "running";
+  const conductorCalls = (record: SessionRecord, sitting: Sitting, self: JobRecord): ConductorCalls => {
+    const live = () => self.status === "running";
     const gone: RouteResult = { ok: false, error: "This Conductor has stopped." };
     const done = (): RouteResult => {
       changed();
@@ -275,22 +393,26 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (!playbook.skills.includes(skill))
           return { ok: false, error: `${skill} is not a Skill the ${playbook.name} Playbook allows.` };
         if (purpose.trim() === "") return { ok: false, error: "A Job needs a stated purpose." };
-        const twin = running().find((r) => r.role !== "conductor" && samePurpose(r.purpose, purpose));
+        const twin = running(sitting).find((r) => r.role !== "conductor" && samePurpose(r.purpose, purpose));
         if (twin)
           return { ok: false, error: `A Job for "${twin.purpose}" is already running (${twin.skill}).` };
-        const started = startJob("background", skill, purpose.trim());
-        started.job.sendTurn(`/${skill} ${purpose.trim()}\n\nThe conversation so far:\n${transcript()}`);
-        if (byOwner) decide(`Start ${shortName(skill)}: ${purpose.trim()}`);
+        const started = startJob(record, sitting, "background", skill, purpose.trim());
+        started.job.sendTurn(
+          `/${skill} ${purpose.trim()}\n\nThe conversation so far:\n${transcript(record)}`,
+        );
+        if (byOwner) decide(sitting, `Start ${shortName(skill)}: ${purpose.trim()}`);
         return done();
       },
       stopJob({ purpose, byOwner }) {
         if (!live()) return gone;
         const refused = routing();
         if (refused) return { ok: false, error: refused };
-        const target = running().find((r) => r.role === "background" && samePurpose(r.purpose, purpose));
+        const target = running(sitting).find(
+          (r) => r.role === "background" && samePurpose(r.purpose, purpose),
+        );
         if (!target) return { ok: false, error: `No background Job for "${purpose}" is running.` };
-        end(target, "stopped", byOwner ? "Stopped at the owner's word" : "Stopped by the Conductor");
-        if (byOwner) decide(`Stop ${shortName(target.skill!)}: ${target.purpose}`);
+        end(sitting, target, "stopped", byOwner ? "Stopped at the owner's word" : "Stopped by the Conductor");
+        if (byOwner) decide(sitting, `Stop ${shortName(target.skill!)}: ${target.purpose}`);
         return done();
       },
       switchInterviewer({ skill, line, byOwner }) {
@@ -299,60 +421,61 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (refused) return { ok: false, error: refused };
         if (!playbook.interviewers.includes(skill))
           return { ok: false, error: `${skill} cannot be Interviewer in the ${playbook.name} Playbook.` };
-        if (skill === interviewerSkill && interviewer)
+        if (skill === sitting.interviewerSkill && sitting.interviewer)
           return { ok: false, error: `${skill} is already the Interviewer.` };
-        if (pinned && !byOwner)
+        if (sitting.pinned && !byOwner)
           return {
             ok: false,
-            error: `The owner pinned ${interviewerSkill}; it is not switched until they release it.`,
+            error: `The owner pinned ${sitting.interviewerSkill}; it is not switched until they release it.`,
           };
         if (byOwner) {
           decide(
-            `Interviewer: ${shortName(skill)}${pinned ? ` (pin on ${shortName(interviewerSkill)} released)` : ""}`,
+            sitting,
+            `Interviewer: ${shortName(skill)}${sitting.pinned ? ` (pin on ${shortName(sitting.interviewerSkill)} released)` : ""}`,
           );
-          pinned = false;
+          sitting.pinned = false;
         }
-        switchTo(skill, line);
+        switchTo(record, sitting, skill, line);
         return done();
       },
       pin({ skill, line }) {
         if (!live()) return gone;
         const refused = routing();
         if (refused) return { ok: false, error: refused };
-        if (skill !== null && skill !== interviewerSkill) {
+        if (skill !== null && skill !== sitting.interviewerSkill) {
           if (!playbook.interviewers.includes(skill))
             return { ok: false, error: `${skill} cannot be Interviewer in the ${playbook.name} Playbook.` };
-          switchTo(skill, line);
+          switchTo(record, sitting, skill, line);
         }
-        pinned = true;
-        decide(`Pin the Interviewer: ${shortName(interviewerSkill)}`);
+        sitting.pinned = true;
+        decide(sitting, `Pin the Interviewer: ${shortName(sitting.interviewerSkill)}`);
         return done();
       },
       unpin() {
         if (!live()) return gone;
         const refused = routing();
         if (refused) return { ok: false, error: refused };
-        if (!pinned) return { ok: false, error: "The Interviewer is not pinned." };
-        pinned = false;
-        decide(`Release the pin on ${shortName(interviewerSkill)}`);
+        if (!sitting.pinned) return { ok: false, error: "The Interviewer is not pinned." };
+        sitting.pinned = false;
+        decide(sitting, `Release the pin on ${shortName(sitting.interviewerSkill)}`);
         return done();
       },
       text(delta) {
         if (!live()) return;
-        record.text += delta;
+        self.text += delta;
         changed();
       },
       failed(failure) {
         if (!live()) return;
-        end(record, "failed", `Failed: ${failureText(failure)}`);
+        end(sitting, self, "failed", `Failed: ${failureText(failure)}`);
         changed();
       },
     };
   };
 
-  const startConductor = (): JobRecord => {
-    const record = {
-      id: records.length + 1,
+  const startConductor = (record: SessionRecord, sitting: Sitting): JobRecord => {
+    const self = {
+      id: ++jobSeq,
       role: "conductor",
       skill: null,
       purpose: CONDUCTOR_PURPOSE,
@@ -360,10 +483,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       events: ["Started"],
       text: "",
     } as JobRecord;
-    record.job = jobs.startConductor(conductorCalls(record));
-    records.push(record);
-    conductor = record;
-    record.job.sendTurn(
+    self.job = jobs.startConductor(conductorCalls(record, sitting, self));
+    sitting.jobs.push(self);
+    sitting.conductor = self;
+    self.job.sendTurn(
       [
         `The ${playbook.name} Playbook.`,
         `Skills it allows: ${playbook.skills.join(", ")}`,
@@ -371,24 +494,83 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         `Route: ${playbook.route.map((s) => `${s.step} (${s.skills.join(", ") || "the agent runner"})`).join(" → ")}`,
       ].join("\n"),
     );
-    return record;
+    return self;
   };
 
   return {
+    showProjects,
+    pickProject(path) {
+      const project = listProjects().find((p) => p.path === path);
+      if (project) go({ kind: "project", project });
+    },
+    async addFolder() {
+      // "Add folder…" is on the picker only: an open Session is never left for the dialog.
+      if (place.kind !== "projects") return;
+      const asked = place;
+      const path = await projects.chooseFolder();
+      const project = path === undefined ? undefined : projects.inspect(path);
+      if (!project) return;
+      const added = appData.addedFolders();
+      if (!added.includes(project.path) && !projects.scan().some((p) => p.path === project.path)) {
+        appData.setAddedFolders([...added, project.path]);
+      }
+      // Open the folder's home only if the owner is still where they asked from; else leave
+      // them be, refreshing the picker if that is what shows.
+      if (place === asked) go({ kind: "project", project });
+      else if (place.kind === "projects") showProjects();
+    },
+    showProjectHome() {
+      const project = currentProject();
+      if (project) go({ kind: "project", project });
+    },
+    newSession() {
+      if (place.kind !== "project") return;
+      const { project } = place;
+      const taken = appData.sessionIds(project.path).map(Number);
+      const record: SessionRecord = {
+        id: String(Math.max(0, ...taken.filter(Number.isFinite)) + 1),
+        projectPath: project.path,
+        state: "Talking",
+        startedAt: clock.now(),
+        playbook: playbook.name,
+        jobs: [],
+        transcript: [],
+      };
+      appData.saveSession(record);
+      go({ kind: "session", project, record, sitting: newSitting() });
+    },
+    openSession(id) {
+      if (place.kind !== "project") return;
+      const record = appData.sessions(place.project.path).find((s) => s.id === id);
+      if (!record) return;
+      // Opening a Session starts a sitting: a Building one is Talking again; a Done one is read.
+      if (record.state === "Building") {
+        record.state = "Talking";
+        appData.saveSession(record);
+      }
+      go({ kind: "session", project: place.project, record, sitting: newSitting() });
+    },
     typedTurn(text) {
+      if (place.kind !== "session" || place.record.state === "Done") return;
       const turn = text.trim();
       if (turn === "") return;
-      say("owner", turn);
-      notice = null;
-      owed = true;
-      askNext();
-      if (interviewer) interviewer.job.sendTurn(turn);
-      else
-        startJob("interviewer", interviewerSkill, INTERVIEWER_PURPOSE).job.sendTurn(
-          `/${interviewerSkill} ${turn}`,
+      const { record, sitting } = place;
+      const earlier = [...record.transcript];
+      say(record, "owner", turn);
+      sitting.notice = null;
+      sitting.owed = true;
+      askNext(record, sitting);
+      if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
+      else {
+        const skill = sitting.interviewerSkill;
+        startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE).job.sendTurn(
+          firstTurn(skill, earlier, turn),
         );
-      for (const record of running()) if (record.role === "background") record.job.sendTurn(turn);
-      (conductor ?? startConductor()).job.sendTurn(`${standing()}\n\nThe owner's turn: ${turn}`);
+      }
+      for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(turn);
+      (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(
+        `${standing(sitting)}\n\nThe owner's turn: ${turn}`,
+      );
       changed();
     },
     viewModel,
@@ -397,4 +579,31 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       return () => listeners.delete(listener);
     },
   };
+}
+
+/**
+ * What a new Interviewer is opened with: its Skill and the owner's turn and, when the Session
+ * already has a transcript (it was reopened, or its last Interviewer stopped), that transcript
+ * first, so the Interviewer continues the Session instead of starting it over.
+ */
+function firstTurn(skill: string, earlier: TranscriptEntry[], turn: string): string {
+  const command = `/${skill}`;
+  if (earlier.length === 0) return `${command} ${turn}`;
+  const lines = earlier.map(
+    (entry) => `${entry.speaker === "owner" ? "Owner" : "Interviewer"}: ${entry.text}`,
+  );
+  return `${command} Continuing this Session. Its transcript so far:\n\n${lines.join("\n")}\n\nThe owner's turn now: ${turn}`;
+}
+
+function summary(record: SessionRecord): SessionSummary {
+  return { id: record.id, title: title(record), state: record.state, startedAt: record.startedAt };
+}
+
+function title(record: SessionRecord): string {
+  const first = record.transcript.find((entry) => entry.speaker === "owner")?.text.replace(/\s+/g, " ");
+  if (!first) return "New Session";
+  if (first.length <= TITLE_LENGTH) return first;
+  const cut = first.slice(0, TITLE_LENGTH);
+  const space = cut.lastIndexOf(" ");
+  return `${space > 0 ? cut.slice(0, space) : cut}…`;
 }

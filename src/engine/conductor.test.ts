@@ -6,7 +6,8 @@ import discovery from "../playbooks/discovery.json";
 import type { AskedQuestion } from "./adapters";
 import { createFakeAdapters } from "./fakes";
 import { parsePlaybook } from "./playbook";
-import { createSessionEngine } from "./session-engine";
+import { createSessionEngine, type SessionEngine } from "./session-engine";
+import type { Screen } from "./view-model";
 
 const DISCOVERY = parsePlaybook(discovery);
 const GRILLING = "mattpocock-skills:grilling";
@@ -14,18 +15,30 @@ const WAYFINDER = "stevieb-kit:wayfinder";
 const PROTOTYPE = "mattpocock-skills:prototype";
 const RESEARCH = "mattpocock-skills:research";
 
+const PLANTS = "/Users/owner/code/plants";
+
+/** The open Session's screen; fails the test if no Session is open. */
+function session(engine: SessionEngine): Extract<Screen, { kind: "session" }> {
+  const { screen } = engine.viewModel();
+  if (screen.kind !== "session") throw new Error(`No Session is open: the ${screen.kind} screen shows.`);
+  return screen;
+}
+
+/** A Session open in ~/code/plants, its first turn sent. */
 function setUp() {
   const fakes = createFakeAdapters({ startAt: 1_000 });
+  fakes.projects.repos = [PLANTS];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+  engine.pickProject(PLANTS);
+  engine.newSession();
   engine.typedTurn("A tiny app that reminds me to water my plants");
   const conductor = () => fakes.jobs.conductor().calls;
   const interviewers = () => fakes.jobs.running().filter((job) => job.spec.interviewer);
   const agentLines = () =>
-    engine
-      .viewModel()
+    session(engine)
       .interview.entries.filter((e) => e.speaker === "agent")
       .map((e) => e.text);
-  const decisions = () => engine.viewModel().work.decisions.map((d) => d.text);
+  const decisions = () => session(engine).work.decisions.map((d) => d.text);
   return { engine, fakes, conductor, interviewers, agentLines, decisions };
 }
 
@@ -72,7 +85,7 @@ describe("the Conductor", () => {
     expect(first).toContain(`Interviewer: ${GRILLING}`);
     expect(first).toContain("The owner's turn: A tiny app that reminds me to water my plants");
     expect(second).toContain("The owner's turn: It is for me and my partner");
-    expect(engine.viewModel().work.activity.map((job) => job.role)).toEqual(["interviewer", "conductor"]);
+    expect(session(engine).work.activity.map((job) => job.role)).toEqual(["interviewer", "conductor"]);
   });
 
   it("never routes while the owner is talking: every routing call is refused until EndOfTurn", () => {
@@ -112,10 +125,10 @@ describe("the Conductor", () => {
     expect(wayfinder.spec).toEqual({ skill: WAYFINDER, purpose: "interview the owner", interviewer: true });
     expect(wayfinder.turns[0]).toContain(`/${WAYFINDER} The conversation so far:`);
     expect(wayfinder.turns[0]).toContain("Owner: A tiny app that reminds me to water my plants");
-    expect(engine.viewModel().work.questions.queued).toEqual([]);
-    expect(engine.viewModel().work.interviewer).toEqual({ skill: WAYFINDER, pinned: false });
+    expect(session(engine).work.questions.queued).toEqual([]);
+    expect(session(engine).work.interviewer).toEqual({ skill: WAYFINDER, pinned: false });
     expect(grilling.calls.ask(question("late")).id).toBeDefined();
-    expect(engine.viewModel().work.questions.queued).toEqual([]);
+    expect(session(engine).work.questions.queued).toEqual([]);
   });
 
   it("announces a new Interviewer in one line, said just before its first question", () => {
@@ -181,7 +194,7 @@ describe("pins and the owner's overrides", () => {
     });
     expect(interviewers().map((job) => job.spec.skill)).toEqual([WAYFINDER]);
     expect(decisions()).toEqual(["Pin the Interviewer: grilling", "Release the pin on grilling"]);
-    expect(engine.viewModel().work.interviewer).toEqual({ skill: WAYFINDER, pinned: false });
+    expect(session(engine).work.interviewer).toEqual({ skill: WAYFINDER, pinned: false });
   });
 
   it('pins a Skill the owner names ("stay in wayfinder"), switching to it first', () => {
@@ -190,7 +203,7 @@ describe("pins and the owner's overrides", () => {
     conductor().pin({ skill: WAYFINDER, line: "Staying in wayfinder." });
 
     expect(interviewers().map((job) => job.spec.skill)).toEqual([WAYFINDER]);
-    expect(engine.viewModel().work.interviewer).toEqual({ skill: WAYFINDER, pinned: true });
+    expect(session(engine).work.interviewer).toEqual({ skill: WAYFINDER, pinned: true });
     expect(decisions()).toEqual(["Pin the Interviewer: wayfinder"]);
   });
 
@@ -209,7 +222,7 @@ describe("pins and the owner's overrides", () => {
       "Pin the Interviewer: grilling",
       "Interviewer: wayfinder (pin on grilling released)",
     ]);
-    expect(engine.viewModel().work.interviewer).toEqual({ skill: WAYFINDER, pinned: false });
+    expect(session(engine).work.interviewer).toEqual({ skill: WAYFINDER, pinned: false });
   });
 
   it("records a Decision only for what the owner asked, not for the Conductor's own choices", () => {
@@ -238,7 +251,7 @@ describe("background Jobs", () => {
     expect(research.spec).toEqual({ skill: RESEARCH, purpose: "research: soil sensors", interviewer: false });
     expect(research.turns[0]).toContain(`/${RESEARCH} research: soil sensors`);
     expect(research.turns.at(-1)).toBe("Outdoor pots too");
-    const job = engine.viewModel().work.activity.find((j) => j.role === "background")!;
+    const job = session(engine).work.activity.find((j) => j.role === "background")!;
     expect(job).toMatchObject({ skill: RESEARCH, purpose: "research: soil sensors", status: "running" });
     expect(fakes.jobs.conductor().turns.at(-1)).toContain(
       `Background Jobs: ${RESEARCH} for "research: soil sensors"`,
@@ -289,8 +302,8 @@ describe("background Jobs", () => {
     expect(conductor().stopJob({ purpose: "Research: sensors", byOwner: true })).toEqual({ ok: true });
 
     expect(research.closed).toBe(true);
-    expect(engine.viewModel().work.questions.queued).toEqual([]);
-    const job = engine.viewModel().work.activity.find((j) => j.role === "background")!;
+    expect(session(engine).work.questions.queued).toEqual([]);
+    const job = session(engine).work.activity.find((j) => j.role === "background")!;
     expect(job.status).toBe("stopped");
     expect(job.events).toEqual(["Started", "Stopped at the owner's word"]);
     expect(decisions()).toEqual(["Stop research: research: sensors"]);
@@ -311,7 +324,7 @@ describe("background Jobs", () => {
 
     fakes.jobs.started[1]!.calls.changedCourse("looking at outdoor sensors now that pots are outside");
 
-    const job = engine.viewModel().work.activity.find((j) => j.role === "background")!;
+    const job = session(engine).work.activity.find((j) => j.role === "background")!;
     expect(job.events).toEqual([
       "Started",
       "Changed course: looking at outdoor sensors now that pots are outside",
@@ -324,9 +337,9 @@ describe("background Jobs", () => {
 
     fakes.jobs.started[1]!.calls.failed({ kind: "error", message: "rate limited" });
 
-    const job = engine.viewModel().work.activity.find((j) => j.role === "background")!;
+    const job = session(engine).work.activity.find((j) => j.role === "background")!;
     expect(job).toMatchObject({ status: "failed", events: ["Started", "Failed: rate limited"] });
-    expect(engine.viewModel().interview.notice).toBeNull();
+    expect(session(engine).interview.notice).toBeNull();
     expect(fakes.jobs.started[0]!.closed).toBe(false);
   });
 

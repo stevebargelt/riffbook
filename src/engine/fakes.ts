@@ -2,6 +2,7 @@
 // Each records what the engine asked of it and behaves like the real one where it matters.
 
 import type {
+  AppData,
   Clock,
   ConductorCalls,
   IssueTracker,
@@ -10,8 +11,11 @@ import type {
   Jobs,
   JobSpec,
   NewIssue,
+  ProjectRef,
+  ProjectSource,
   PrototypeRunner,
   SessionAdapters,
+  SessionRecord,
   Speech,
   TurnEvent,
   TurnEvents,
@@ -184,13 +188,85 @@ export class FakePrototypeRunner implements PrototypeRunner {
   }
 }
 
-export function createFakeAdapters(options: { startAt: number }) {
+/**
+ * `~/code` and the folders on disk. `repos` are what a scan finds; `folders` are other folders
+ * that exist. Like the real one (`inspectFolder`), a path is a Project only if it is absolute and
+ * a folder; its path loses any trailing slash and it is named for its last segment.
+ * `chooseFolder` answers with the next of `choices` (undefined: the owner cancelled).
+ */
+export class FakeProjectSource implements ProjectSource {
+  repos: string[] = [];
+  folders: string[] = [];
+  choices: Array<string | undefined> = [];
+
+  scan(): ProjectRef[] {
+    return this.repos.map(asProject);
+  }
+
+  inspect(path: string): ProjectRef | undefined {
+    if (!path.startsWith("/")) return undefined;
+    const folder = path.replace(/(.)\/+$/, "$1");
+    return this.repos.includes(folder) || this.folders.includes(folder) ? asProject(folder) : undefined;
+  }
+
+  async chooseFolder(): Promise<string | undefined> {
+    return this.choices.shift();
+  }
+}
+
+function asProject(path: string): ProjectRef {
+  return { name: path.split("/").filter(Boolean).at(-1) ?? path, path };
+}
+
+/**
+ * App data in memory. Like the files the real one writes, what goes in is copied, so a record
+ * changed after saving is not changed in the store. Share one between two engines to stand in
+ * for closing and reopening Riffbook.
+ */
+export class FakeAppData implements AppData {
+  private folders: string[] = [];
+  private records: SessionRecord[] = [];
+
+  addedFolders(): string[] {
+    return [...this.folders];
+  }
+
+  setAddedFolders(paths: string[]): void {
+    this.folders = [...paths];
+  }
+
+  sessions(projectPath: string): SessionRecord[] {
+    return this.records.filter((r) => r.projectPath === projectPath).map((r) => structuredClone(r));
+  }
+
+  sessionIds(projectPath: string): string[] {
+    return this.sessions(projectPath).map((r) => r.id);
+  }
+
+  saveSession(record: SessionRecord): void {
+    const kept = this.records.filter((r) => !(r.projectPath === record.projectPath && r.id === record.id));
+    this.records = [...kept, structuredClone(record)];
+  }
+}
+
+export function createFakeAdapters(options: { startAt: number; appData?: FakeAppData }) {
   const clock = new FakeClock(options.startAt);
+  const projects = new FakeProjectSource();
+  const appData = options.appData ?? new FakeAppData();
   const turnEvents = new FakeTurnEvents();
   const speech = new FakeSpeech();
   const jobs = new FakeJobs();
   const issues = new FakeIssueTracker();
   const prototypes = new FakePrototypeRunner();
-  const adapters: SessionAdapters = { clock, turnEvents, speech, jobs, issues, prototypes };
-  return { adapters, clock, turnEvents, speech, jobs, issues, prototypes };
+  const adapters: SessionAdapters = {
+    clock,
+    projects,
+    appData,
+    turnEvents,
+    speech,
+    jobs,
+    issues,
+    prototypes,
+  };
+  return { adapters, clock, projects, appData, turnEvents, speech, jobs, issues, prototypes };
 }

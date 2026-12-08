@@ -1,14 +1,20 @@
 // What the renderer draws, and all it ever receives: plain data, never raw agent events.
 // Text is data too: the renderer sets it as text, never as HTML.
 
-import type { QuestionTag } from "./adapters";
+import type { ProjectRef, QuestionTag, SessionState, TranscriptEntry } from "./adapters";
 
-export interface InterviewEntry {
+export type { ProjectRef, SessionState };
+
+export type InterviewEntry = TranscriptEntry;
+
+/** A Session as the Project home lists it. */
+export interface SessionSummary {
   id: string;
-  speaker: "owner" | "agent";
-  text: string;
-  /** Milliseconds since the epoch, from the engine's clock. */
-  at: number;
+  /** Its first turn, shortened, or "New Session" before there is one. */
+  title: string;
+  state: SessionState;
+  /** Milliseconds since the epoch. */
+  startedAt: number;
 }
 
 /** One open question, as the Questions tab shows it. */
@@ -42,24 +48,39 @@ export interface DecisionView {
   at: number;
 }
 
-export interface ViewModel {
-  interview: {
-    entries: InterviewEntry[];
-    /** A message the owner must act on, such as signing in to Claude; null when none. */
-    notice: string | null;
-  };
-  work: {
-    questions: {
-      /** Questions already put to the owner and not yet dropped, oldest first. */
-      asked: QuestionView[];
-      /** Questions waiting to be asked, in the order they will be asked. */
-      queued: QuestionView[];
+export type Screen =
+  /** The Project picker: Riffbook opens here. */
+  | { kind: "projects"; projects: ProjectRef[] }
+  /** A Project's home: its Sessions, newest first. */
+  | { kind: "project"; project: ProjectRef; sessions: SessionSummary[] }
+  /**
+   * An open Session. `readOnly` when it is Done: its transcript can be read, not added to.
+   */
+  | {
+      kind: "session";
+      project: ProjectRef;
+      session: SessionSummary & { readOnly: boolean };
+      interview: {
+        entries: InterviewEntry[];
+        /** A message the owner must act on, such as signing in to Claude; null when none. */
+        notice: string | null;
+      };
+      work: {
+        questions: {
+          /** Questions already put to the owner and not yet dropped, oldest first. */
+          asked: QuestionView[];
+          /** Questions waiting to be asked, in the order they will be asked. */
+          queued: QuestionView[];
+        };
+        /** The Activity tab: every Job of the Session, oldest first. */
+        activity: JobView[];
+        /** The Decisions tab, oldest first. */
+        decisions: DecisionView[];
+        /** The Skill the Interviewer runs, and whether the owner pinned it; null before the first turn. */
+        interviewer: { skill: string; pinned: boolean } | null;
+      };
     };
-    /** The Activity tab: every Job of the Session, oldest first. */
-    activity: JobView[];
-    /** The Decisions tab, oldest first. */
-    decisions: DecisionView[];
-    /** The Skill the Interviewer runs, and whether the owner pinned it; null before the first turn. */
-    interviewer: { skill: string; pinned: boolean } | null;
-  };
+
+export interface ViewModel {
+  screen: Screen;
 }

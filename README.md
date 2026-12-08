@@ -10,10 +10,14 @@ Needs Node 24 and pnpm (`corepack enable` installs the version `package.json` pi
 
 ```sh
 pnpm install
-pnpm start      # builds into dist/ and opens the Session window
+pnpm start      # builds into dist/ and opens the Riffbook window
 ```
 
-The window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line). The first turn starts the Interviewer, a `grilling` Job, and the Conductor beside it. The Interviewer's questions fill the Questions tab (blocking, then useful, then nice-to-know), and with no voice yet the top question is shown in the transcript after each of your turns, one per turn. After each turn the Conductor may switch the Interviewer (announced in one line before the new one's first question) or start and stop background Jobs. Say what you want in plain words ("let's grill this instead", "stop the research", "stay in grilling", "you can switch again"); each override or pin is listed in the Decisions tab. The Activity tab lists every Job and the Conductor with its purpose, what has happened to it in order (started, changed course, stopped or failed), and its text.
+Riffbook opens on the Project picker: the git repos directly under `~/code`, and any folder added with "Add folder…". Picking one opens its Project home, which lists its Sessions (newest first, with their state) and starts a new one. A `Projects › Project › Session` breadcrumb runs along the top. A Session stays in the Project it was started in; a Done one opens to read, any other to continue (a Building one goes back to Talking).
+
+Each Session's record (Playbook, Jobs) and transcript are kept in Riffbook's app data, Electron's `userData` folder (`~/Library/Application Support/riffbook` on a Mac), under `projects/<the Project's path, URI-encoded>/<Session id>.json`, with the added folders in `added-folders.json`. Nothing is written inside a Project, so none of it is ever committed, and audio is never stored.
+
+The Session window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line) and it appears in the transcript, routed through the Session engine. The first turn starts the Interviewer, a `grilling` Job, and the Conductor beside it. The Interviewer's questions fill the Questions tab (blocking, then useful, then nice-to-know), and with no voice yet the top question is shown in the transcript after each of your turns, one per turn. After each turn the Conductor may switch the Interviewer (announced in one line before the new one's first question) or start and stop background Jobs. Say what you want in plain words ("let's grill this instead", "stop the research", "stay in grilling", "you can switch again"); each override or pin is listed in the Decisions tab. The Activity tab lists every Job and the Conductor with its purpose, what has happened to it in order (started, changed course, stopped or failed), and its text. Leaving the Session (the breadcrumb) closes its Interviewer, its background Jobs and its Conductor; its transcript is kept, and the next turn after reopening it starts a fresh Interviewer on the Playbook's first, given the transcript so far so it carries on from there.
 
 The Session follows the Discovery Playbook in [`src/playbooks/discovery.json`](src/playbooks/discovery.json): the Skills Jobs may run, the ones that may be Interviewer (the first starts) and the route of Steps. Edit it and run `pnpm start` again; a Playbook that names an interviewer or Step Skill it does not allow stops the agent host at start.
 
@@ -42,19 +46,21 @@ flowchart LR
   end
   subgraph host["agent host utilityProcess (src/agent-host)"]
     E["Session engine (src/engine)"]
-    A["adapters: clock, turn events,<br/>speech, Jobs, issues, prototypes"]
+    A["adapters: clock, Projects, app data,<br/>turn events, speech, Jobs, issues, prototypes"]
     E --> A
   end
   subgraph renderer["renderer (src/renderer)"]
     P[panes]
   end
-  W -- "forks; hands each end a MessagePort" --> host
+  W -- "forks (with the app-data folder); hands each end a MessagePort" --> host
+  host -- "choose-folder" --> W
+  W -- "folder-chosen" --> host
   W -. loads .-> renderer
-  P -- "typed-turn" --> E
+  P -- "the owner's moves: typed-turn, pick-project, add-folder, …" --> E
   E -- "view-model only" --> P
 ```
 
-- **Main process** (`src/main`): opens the window, forks the agent host and joins it to the renderer with a `MessageChannelMain`, a fresh one on each page load. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
-- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (`typed-turn`) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock, the environment and the owner's files. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop`, `reply` and `course` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. The Conductor is a query too, with no Skill or plugins, whose only tools are `start_job`, `stop_job`, `switch_interviewer`, `pin` and `unpin`. `job-setup.ts` builds each Job's environment, plugin list and voice contract. The SDK is kept out of the bundle and loaded from `node_modules`.
-- **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters, playbook)`. It starts the Interviewer and the Conductor, keeps the question queue, and enforces that only the Job that asked a question can drop it. It holds the Conductor's rules: no routing while the owner is talking (between the turn events' StartOfTurn and EndOfTurn, which only voice in will send; a typed turn arrives whole), exactly one Interviewer, a pinned Interviewer switched only at the owner's word, no two running Jobs with the same purpose, and a Decision for each override. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
+- **Main process** (`src/main`): opens the window, forks the agent host (telling it the app-data folder in `RIFFBOOK_APP_DATA`), shows the "Add folder…" dialog when the agent host asks for one, and joins the agent host to the renderer with a `MessageChannelMain`, a fresh one on each page load. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
+- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder` and the rest) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock and the environment. The adapters it builds read and write the disk: `app-data.ts` keeps Sessions in the app-data folder, `project-folders.ts` finds Projects, and `world.ts` itself reads the installed plugins list. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop`, `reply` and `course` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. The Conductor is a query too, with no Skill or plugins, whose only tools are `start_job`, `stop_job`, `switch_interviewer`, `pin` and `unpin`. `job-setup.ts` builds each Job's environment, plugin list and voice contract. The SDK is kept out of the bundle and loaded from `node_modules`.
+- **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters, playbook)`. It starts the open Session's Interviewer and Conductor, keeps the question queue, and enforces that only the Job that asked a question can drop it. It holds the Conductor's rules: no routing while the owner is talking (between the turn events' StartOfTurn and EndOfTurn, which only voice in will send; a typed turn arrives whole), exactly one Interviewer, a pinned Interviewer switched only at the owner's word, no two running Jobs with the same purpose, and a Decision for each override. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
 - **Renderer** (`src/renderer`): draws the view model, setting text as text, never HTML. It has no Node (`contextIsolation`, `sandbox`); its preload only forwards the port.

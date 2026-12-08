@@ -1,8 +1,15 @@
 import type { SessionEngine } from "../engine/session-engine";
 import type { ViewModel } from "../engine/view-model";
 
-/** What the renderer may send the agent host. */
-export type RendererMessage = { type: "typed-turn"; text: string };
+/** What the renderer may send the agent host: what the owner did. */
+export type RendererMessage =
+  | { type: "typed-turn"; text: string }
+  | { type: "show-projects" }
+  | { type: "pick-project"; path: string }
+  | { type: "add-folder" }
+  | { type: "show-project" }
+  | { type: "new-session" }
+  | { type: "open-session"; id: string };
 
 /** What the agent host sends the renderer: only ever the view model. */
 export type HostMessage = { type: "view-model"; viewModel: ViewModel };
@@ -14,22 +21,57 @@ export interface RendererPort {
 }
 
 /**
- * Connects the renderer to the Session engine: its typed turns in, view models out.
+ * Connects the renderer to the Session engine: what the owner does in, view models out.
  * Returns a function that stops sending view models, for when the port closes.
  */
 export function linkRenderer(engine: SessionEngine, port: RendererPort): () => void {
   const sendViewModel = (viewModel: ViewModel) => port.send({ type: "view-model", viewModel });
 
   port.onMessage((data) => {
-    if (isTypedTurn(data)) engine.typedTurn(data.text);
+    const message = asRendererMessage(data);
+    if (message) act(engine, message);
   });
   const unlink = engine.onViewModel(sendViewModel);
   sendViewModel(engine.viewModel());
   return unlink;
 }
 
-function isTypedTurn(data: unknown): data is RendererMessage {
-  if (typeof data !== "object" || data === null) return false;
+function act(engine: SessionEngine, message: RendererMessage): void {
+  switch (message.type) {
+    case "typed-turn":
+      return engine.typedTurn(message.text);
+    case "show-projects":
+      return engine.showProjects();
+    case "pick-project":
+      return engine.pickProject(message.path);
+    case "add-folder":
+      return void engine.addFolder();
+    case "show-project":
+      return engine.showProjectHome();
+    case "new-session":
+      return engine.newSession();
+    case "open-session":
+      return engine.openSession(message.id);
+  }
+}
+
+/** The message, if it is one the renderer may send with the fields it needs; else undefined. */
+function asRendererMessage(data: unknown): RendererMessage | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  return message.type === "typed-turn" && typeof message.text === "string";
+  const { text, path, id } = message;
+  switch (message.type) {
+    case "typed-turn":
+      return typeof text === "string" ? { type: "typed-turn", text } : undefined;
+    case "pick-project":
+      return typeof path === "string" ? { type: "pick-project", path } : undefined;
+    case "open-session":
+      return typeof id === "string" ? { type: "open-session", id } : undefined;
+    case "show-projects":
+    case "add-folder":
+    case "show-project":
+    case "new-session":
+      return { type: message.type };
+  }
+  return undefined;
 }
