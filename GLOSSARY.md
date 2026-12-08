@@ -15,7 +15,11 @@ _Avoid_: workspace
 
 **Skill**: a packaged way of working an agent can follow (grilling, wayfinder, triage, prototype), from the owner's installed plugins.
 
-**Voiced skill**: a Skill adapted for a spoken interview: its questions asked aloud, short spoken answers expected.
+**Voiced skill**: a **Skill** the **Playbook** lets be **Interviewer**, run unchanged but made to write for the ear: its questions go to the **question queue** to be asked aloud, their long form to the **Work pane**.
+
+**Question queue**: the questions waiting to be asked aloud in a **Session**, each short, tagged blocking, useful or nice-to-know, and owned by the **Job** that wrote it. Only that Job answers, rewrites or drops it.
+
+**Recommended answer**: the answer a question proposes, said last so that "yes" accepts it. A spoken yes settles a decision; it never approves an action that leaves the Mac.
 
 **Playbook**: the Skills a **Session** may use, the one that starts as **Interviewer**, and the route of **Steps**, each naming the Skills that produce it. The **Conductor** chooses which Skill fits as it listens.
 
