@@ -15,6 +15,8 @@ pnpm start      # builds into dist/ and opens the Session window
 
 The window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line) and it appears in the transcript, routed through the Session engine. Nothing answers yet: Jobs arrive with later tickets.
 
+**Talking.** Open **Voice settings** at the foot of the Interview pane and paste your Deepgram key once; it is saved in `keys.json` in Riffbook's app data folder (on macOS `~/Library/Application Support/riffbook`), readable only by you, never in the repo. The mic opens with the window (macOS asks for permission the first time; **Start mic** retries). Your words appear in grey under the transcript as you speak. The turn ends 1.5 s after Deepgram Flux hears its end, unless you carry on; saying "go ahead" ends it at once. **Mute** stops sending audio; **Hold to talk** sends it only while you hold the button or the `` ` `` key. The hold, the end-of-turn threshold and keyterms (Project names and domain words Flux should expect) are in Voice settings and apply at once.
+
 ## Test it
 
 ```sh
@@ -40,11 +42,13 @@ flowchart LR
   end
   W -- "forks; hands each end a MessagePort" --> host
   W -. loads .-> renderer
-  P -- "typed-turn" --> E
+  P -- "typed-turn, audio, mic,<br/>settings, deepgram-key" --> E
+  A -- "WebSocket" --> F[Deepgram Flux]
   E -- "view-model only" --> P
 ```
 
-- **Main process** (`src/main`): opens the window, forks the agent host and joins it to the renderer with a `MessageChannelMain`, a fresh one on each page load. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
-- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (`typed-turn`) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock.
+- **Main process** (`src/main`): opens the window, forks the agent host and joins it to the renderer with a `MessageChannelMain`, a fresh one on each page load. It starts the agent host with Electron's app data folder (`--user-data`), where the owner's keys live. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
+- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (`typed-turn`, mic `audio` frames, `mic`, `settings`, `deepgram-key`) and all it says back (`view-model`). `flux.ts` is speech-to-text: Deepgram Flux over a WebSocket. `world.ts` holds the real adapters and is the only reader of the clock, the network and the disk.
 - **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters)`. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
-- **Renderer** (`src/renderer`): draws the view model, setting text as text, never HTML. It has no Node (`contextIsolation`, `sandbox`); its preload only forwards the port.
+- **Renderer** (`src/renderer`): draws the view model, setting text as text, never HTML. It has no Node (`contextIsolation`, `sandbox`); its preload only forwards the port. It captures the mic (echo-cancelled, 16 kHz) and `mic-worklet.js` cuts it into 80 ms linear16 frames for the agent host.
+- **Turn-taking** lives in the Session engine: Flux's `EndOfTurn` starts the hold, new words or `StartOfTurn` cancel it, "go ahead" ends the turn at once and sends Flux `ForceEndTurn`. A finished spoken turn and a typed one take the same path from there.

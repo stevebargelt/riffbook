@@ -1,0 +1,344 @@
+import { describe, expect, it } from "vitest";
+import { createSessionEngine } from "./session-engine";
+import { createFakeAdapters } from "./fakes";
+
+function setUp(startAt = 1_000) {
+  const fakes = createFakeAdapters({ startAt });
+  const engine = createSessionEngine(fakes.adapters);
+  const flux = fakes.turnEvents;
+  const entries = () => engine.viewModel().interview.entries.map((e) => e.text);
+  return { engine, fakes, flux, entries };
+}
+
+const frame = () => new ArrayBuffer(2_560);
+
+describe("Session engine: the live transcript", () => {
+  it("shows the owner's words as Flux hears them, before the turn ends", () => {
+    const { engine, flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "Let's build" });
+    expect(engine.viewModel().interview.live).toBe("Let's build");
+    flux.emit({ type: "Update", transcript: "Let's build a recipe app" });
+
+    expect(engine.viewModel().interview.live).toBe("Let's build a recipe app");
+    expect(entries()).toEqual([]);
+  });
+
+  it("sends live words to the Jobs as they grow, without starting a turn", () => {
+    const { fakes, flux } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "offline" });
+    flux.emit({ type: "Update", transcript: "offline" });
+    flux.emit({ type: "Update", transcript: "offline mode" });
+
+    expect(fakes.jobs.liveWords).toEqual(["offline", "offline mode"]);
+    expect(fakes.jobs.turns).toEqual([]);
+  });
+
+  it("tells listeners about each change to the live transcript", () => {
+    const { engine, flux } = setUp();
+    const lives: string[] = [];
+    engine.onViewModel((vm) => lives.push(vm.interview.live));
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "hello" });
+
+    expect(lives).toEqual(["hello"]);
+  });
+});
+
+describe("Session engine: end of a spoken turn", () => {
+  it("ends the turn 1.5 s after Flux's EndOfTurn, not before", () => {
+    const { engine, fakes, flux, entries } = setUp(10_000);
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "What about sync" });
+    flux.emit({ type: "EndOfTurn", transcript: "What about sync?" });
+    fakes.clock.advance(1_499);
+    expect(entries()).toEqual([]);
+    expect(fakes.jobs.turns).toEqual([]);
+
+    fakes.clock.advance(1);
+    expect(engine.viewModel().interview.entries).toEqual([
+      { id: "turn-1", speaker: "owner", text: "What about sync?", at: 11_500 },
+    ]);
+    expect(fakes.jobs.turns).toEqual(["What about sync?"]);
+    expect(engine.viewModel().interview.live).toBe("");
+  });
+
+  it("new words inside the hold cancel it, and the turn carries on with them", () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "EndOfTurn", transcript: "I want a recipe app" });
+    fakes.clock.advance(1_000);
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "that works offline" });
+    fakes.clock.advance(5_000);
+    expect(entries()).toEqual([]);
+
+    flux.emit({ type: "EndOfTurn", transcript: "that works offline" });
+    fakes.clock.advance(1_500);
+    expect(entries()).toEqual(["I want a recipe app that works offline"]);
+    expect(fakes.jobs.turns).toEqual(["I want a recipe app that works offline"]);
+  });
+
+  it("new words alone inside the hold cancel it, without a StartOfTurn", () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "EndOfTurn", transcript: "first part" });
+    fakes.clock.advance(1_000);
+    flux.emit({ type: "Update", transcript: "and more" });
+    fakes.clock.advance(10_000);
+
+    expect(entries()).toEqual([]);
+  });
+
+  it("StartOfTurn alone inside the hold cancels it", () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "EndOfTurn", transcript: "so" });
+    fakes.clock.advance(500);
+    flux.emit({ type: "StartOfTurn" });
+    fakes.clock.advance(10_000);
+
+    expect(entries()).toEqual([]);
+  });
+
+  it("an Update that repeats the ended words does not cancel the hold", () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "EndOfTurn", transcript: "done" });
+    flux.emit({ type: "Update", transcript: "" });
+    fakes.clock.advance(1_500);
+
+    expect(entries()).toEqual(["done"]);
+  });
+
+  it('"go ahead" ends the turn at once, sends Flux ForceEndTurn, and leaves the words out', () => {
+    const { engine, fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "Make it dark mode. Go ahead" });
+
+    expect(entries()).toEqual(["Make it dark mode."]);
+    expect(fakes.jobs.turns).toEqual(["Make it dark mode."]);
+    expect(fakes.turnEvents.forcedEnds).toBe(1);
+    expect(engine.viewModel().interview.live).toBe("");
+  });
+
+  it('after "go ahead", the EndOfTurn Flux sends for the forced turn adds no second turn', () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "dark mode, go ahead" });
+    flux.emit({ type: "Update", transcript: "dark mode, go ahead." });
+    flux.emit({ type: "EndOfTurn", transcript: "dark mode, go ahead." });
+    fakes.clock.advance(5_000);
+
+    expect(entries()).toEqual(["dark mode"]);
+    expect(fakes.turnEvents.forcedEnds).toBe(1);
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "EndOfTurn", transcript: "next thing" });
+    fakes.clock.advance(1_500);
+    expect(entries()).toEqual(["dark mode", "next thing"]);
+  });
+
+  it('"go ahead" during the hold ends the held turn at once', () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "EndOfTurn", transcript: "Use SQLite" });
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "go ahead" });
+
+    expect(entries()).toEqual(["Use SQLite"]);
+  });
+
+  it("does not mistake words like 'go ahead' inside a longer word for the command", () => {
+    const { flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "we can't forego aheadness" });
+
+    expect(entries()).toEqual([]);
+  });
+
+  it("an empty EndOfTurn adds no turn", () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "EndOfTurn", transcript: "   " });
+    fakes.clock.advance(1_500);
+
+    expect(entries()).toEqual([]);
+    expect(fakes.jobs.turns).toEqual([]);
+  });
+});
+
+describe("Session engine: typed and spoken turns share one path", () => {
+  it("a typed turn and a spoken one land in the Interview pane and the Jobs alike", () => {
+    const { engine, fakes, flux } = setUp(0);
+
+    engine.typedTurn("typed");
+    flux.emit({ type: "EndOfTurn", transcript: "spoken" });
+    fakes.clock.advance(1_500);
+
+    expect(engine.viewModel().interview.entries).toEqual([
+      { id: "turn-1", speaker: "owner", text: "typed", at: 0 },
+      { id: "turn-2", speaker: "owner", text: "spoken", at: 1_500 },
+    ]);
+    expect(fakes.jobs.turns).toEqual(["typed", "spoken"]);
+  });
+
+  it("a typed turn sent during the hold goes after the held spoken words, which end at once", () => {
+    const { engine, fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "EndOfTurn", transcript: "spoken first" });
+    engine.typedTurn("typed second");
+    fakes.clock.advance(5_000);
+
+    expect(entries()).toEqual(["spoken first", "typed second"]);
+  });
+});
+
+describe("Session engine: voice settings, applied live", () => {
+  it("starts with a 1.5 s hold, a 0.7 threshold and no keyterms, and tells Flux so", () => {
+    const { engine, fakes } = setUp();
+
+    expect(engine.viewModel().voice.settings).toEqual({ holdMs: 1_500, eotThreshold: 0.7, keyterms: [] });
+    expect(fakes.turnEvents.configured).toEqual([{ eotThreshold: 0.7, keyterms: [] }]);
+  });
+
+  it("a new hold applies to the next end of turn without restarting the Session", () => {
+    const { engine, fakes, flux, entries } = setUp();
+    engine.typedTurn("before");
+
+    engine.changeSettings({ holdMs: 600 });
+    flux.emit({ type: "EndOfTurn", transcript: "quick" });
+    fakes.clock.advance(599);
+    expect(entries()).toEqual(["before"]);
+    fakes.clock.advance(1);
+
+    expect(entries()).toEqual(["before", "quick"]);
+    expect(engine.viewModel().voice.settings.holdMs).toBe(600);
+  });
+
+  it("a new threshold or keyterms go to Flux at once, and show in the view model", () => {
+    const { engine, fakes } = setUp();
+
+    engine.changeSettings({ eotThreshold: 0.85 });
+    engine.changeSettings({ keyterms: [" Riffbook ", "PWHL", "", "LED"] });
+
+    expect(fakes.turnEvents.configured.slice(1)).toEqual([
+      { eotThreshold: 0.85, keyterms: [] },
+      { eotThreshold: 0.85, keyterms: ["Riffbook", "PWHL", "LED"] },
+    ]);
+    expect(engine.viewModel().voice.settings).toEqual({
+      holdMs: 1_500,
+      eotThreshold: 0.85,
+      keyterms: ["Riffbook", "PWHL", "LED"],
+    });
+  });
+
+  it("ignores values Flux or the hold cannot take, keeping the last good ones", () => {
+    const { engine, fakes } = setUp();
+
+    engine.changeSettings({ eotThreshold: 0.95 });
+    engine.changeSettings({ eotThreshold: 0.4 });
+    engine.changeSettings({ eotThreshold: Number.NaN });
+    engine.changeSettings({ holdMs: -1 });
+    engine.changeSettings({ holdMs: 10_001 });
+    engine.changeSettings({ holdMs: Number.POSITIVE_INFINITY });
+
+    expect(engine.viewModel().voice.settings).toEqual({ holdMs: 1_500, eotThreshold: 0.7, keyterms: [] });
+    expect(fakes.turnEvents.configured).toHaveLength(1);
+  });
+
+  it("gives out settings a listener cannot use to change the Session", () => {
+    const { engine } = setUp();
+    engine.changeSettings({ keyterms: ["one"] });
+
+    (engine.viewModel().voice.settings.keyterms as string[]).push("forged");
+
+    expect(engine.viewModel().voice.settings.keyterms).toEqual(["one"]);
+  });
+});
+
+describe("Session engine: the mic", () => {
+  it("sends mic audio to Flux while the mic is open", () => {
+    const { engine, fakes } = setUp();
+    const first = frame();
+
+    engine.audio(first);
+
+    expect(fakes.turnEvents.audio).toEqual([first]);
+    expect(engine.viewModel().voice.mic).toEqual({ muted: false, mode: "open", holding: false, live: true });
+  });
+
+  it("sends nothing while the mic is muted, and again once unmuted", () => {
+    const { engine, fakes } = setUp();
+
+    engine.setMic({ muted: true });
+    engine.audio(frame());
+    expect(engine.viewModel().voice.mic.live).toBe(false);
+    engine.setMic({ muted: false });
+    engine.audio(frame());
+
+    expect(fakes.turnEvents.audio).toHaveLength(1);
+  });
+
+  it("in hold-to-talk, sends audio only while the owner holds the key", () => {
+    const { engine, fakes } = setUp();
+
+    engine.setMic({ mode: "hold-to-talk" });
+    engine.audio(frame());
+    engine.setMic({ holding: true });
+    engine.audio(frame());
+    engine.setMic({ holding: false });
+    engine.audio(frame());
+
+    expect(fakes.turnEvents.audio).toHaveLength(1);
+  });
+
+  it("mute wins over holding the key", () => {
+    const { engine, fakes } = setUp();
+
+    engine.setMic({ mode: "hold-to-talk", holding: true, muted: true });
+    engine.audio(frame());
+
+    expect(fakes.turnEvents.audio).toEqual([]);
+  });
+});
+
+describe("Session engine: the Deepgram key", () => {
+  it("stores the key the owner enters, and shows only that one is set", () => {
+    const { engine, fakes } = setUp();
+    expect(engine.viewModel().voice.hasDeepgramKey).toBe(false);
+
+    engine.setDeepgramKey("  dg-secret  ");
+
+    expect(fakes.keys.deepgramKey).toBe("dg-secret");
+    expect(engine.viewModel().voice.hasDeepgramKey).toBe(true);
+    expect(JSON.stringify(engine.viewModel())).not.toContain("dg-secret");
+  });
+
+  it("ignores a blank key", () => {
+    const { engine, fakes } = setUp();
+
+    engine.setDeepgramKey("   ");
+
+    expect(fakes.keys.deepgramKey).toBeUndefined();
+  });
+
+  it("reports a key stored before the Session started", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    fakes.keys.setDeepgramKey("from-last-time");
+
+    const engine = createSessionEngine(fakes.adapters);
+
+    expect(engine.viewModel().voice.hasDeepgramKey).toBe(true);
+  });
+});

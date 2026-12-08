@@ -13,7 +13,8 @@ afterEach(() => {
 function setUp() {
   const { port1: hostSide, port2: rendererSide } = new MessageChannel();
   open.push(hostSide, rendererSide);
-  const engine = createSessionEngine(createFakeAdapters({ startAt: 0 }).adapters);
+  const fakes = createFakeAdapters({ startAt: 0 });
+  const engine = createSessionEngine(fakes.adapters);
   linkRenderer(engine, {
     send: (message) => hostSide.postMessage(message),
     onMessage: (handler) => hostSide.on("message", handler),
@@ -32,16 +33,57 @@ function setUp() {
       check();
     });
 
-  return { engine, rendererSide, received, nextMessages };
+  return { engine, fakes, rendererSide, received, nextMessages };
 }
 
 describe("agent host ↔ renderer link", () => {
   it("sends the renderer the current view model as soon as it links", async () => {
-    const { nextMessages } = setUp();
+    const { engine, nextMessages } = setUp();
 
     const [first] = await nextMessages(1);
 
-    expect(first).toEqual({ type: "view-model", viewModel: { interview: { entries: [] } } });
+    expect(first).toEqual({ type: "view-model", viewModel: engine.viewModel() });
+    expect(first!.viewModel.interview).toEqual({ entries: [], live: "" });
+  });
+
+  it("passes mic audio from the renderer to speech-to-text", async () => {
+    const { fakes, rendererSide, nextMessages } = setUp();
+    await nextMessages(1);
+    const frame = new Int16Array([1, -1, 2]).buffer;
+
+    rendererSide.postMessage({ type: "audio", frame }, [frame]);
+    rendererSide.postMessage({ type: "typed-turn", text: "flush" });
+    await nextMessages(2);
+
+    expect(fakes.turnEvents.audio.map((f) => [...new Int16Array(f)])).toEqual([[1, -1, 2]]);
+  });
+
+  it("routes mic, settings and key changes from the renderer to the Session engine", async () => {
+    const { engine, fakes, rendererSide, nextMessages } = setUp();
+    await nextMessages(1);
+
+    rendererSide.postMessage({ type: "mic", change: { muted: true } });
+    rendererSide.postMessage({ type: "settings", change: { holdMs: 900, eotThreshold: 0.8 } });
+    rendererSide.postMessage({ type: "deepgram-key", key: "dg-key" });
+    await nextMessages(4);
+
+    expect(engine.viewModel().voice).toMatchObject({
+      mic: { muted: true, live: false },
+      settings: { holdMs: 900, eotThreshold: 0.8 },
+      hasDeepgramKey: true,
+    });
+    expect(fakes.keys.deepgramKey).toBe("dg-key");
+  });
+
+  it("shows the renderer the live transcript as Flux sends words", async () => {
+    const { fakes, nextMessages } = setUp();
+    await nextMessages(1);
+
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    fakes.turnEvents.emit({ type: "Update", transcript: "thinking aloud" });
+    const [, second] = await nextMessages(2);
+
+    expect(second!.viewModel.interview.live).toBe("thinking aloud");
   });
 
   it("routes a turn typed in the renderer through the Session engine and back as a view model", async () => {
@@ -85,9 +127,14 @@ describe("agent host ↔ renderer link", () => {
     rendererSide.postMessage({ type: "something-else", text: "sneaky" });
     rendererSide.postMessage({ type: "typed-turn", text: 42 });
     rendererSide.postMessage("typed-turn");
+    rendererSide.postMessage({ type: "audio", frame: "not audio" });
+    rendererSide.postMessage({ type: "mic", change: null });
+    rendererSide.postMessage({ type: "settings", change: [1] });
+    rendererSide.postMessage({ type: "deepgram-key", key: 7 });
     rendererSide.postMessage({ type: "typed-turn", text: "real" });
     await nextMessages(2);
 
     expect(engine.viewModel().interview.entries.map((e) => e.text)).toEqual(["real"]);
+    expect(engine.viewModel().voice.hasDeepgramKey).toBe(false);
   });
 });

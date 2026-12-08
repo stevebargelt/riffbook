@@ -5,9 +5,9 @@ import type { MessagePortMain } from "electron";
 import { createSessionEngine } from "../engine/session-engine";
 import { RENDERER_PORT } from "../shared/ports";
 import { linkRenderer } from "./renderer-link";
-import { realAdapters } from "./world";
+import { realAdapters, userDataDirFromArgs } from "./world";
 
-const engine = createSessionEngine(realAdapters());
+const engine = createSessionEngine(realAdapters(userDataDirFromArgs()));
 
 process.parentPort.on("message", (event: { data: unknown; ports: MessagePortMain[] }) => {
   const [port] = event.ports;

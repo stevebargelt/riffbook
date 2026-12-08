@@ -8,3 +8,6 @@ export const RENDERER_PORT = "renderer-port";
 
 /** The IPC channel, then the window message, that carries the renderer's end of the port. */
 export const ENGINE_PORT = "engine-port";
+
+/** The agent host's command-line flag, followed by Electron's app data folder (where keys live). */
+export const USER_DATA_ARG = "--user-data";

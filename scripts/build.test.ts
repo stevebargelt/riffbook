@@ -1,13 +1,13 @@
 // The Electron wiring no unit test can run: these read what is registered instead.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sessionWindowOptions } from "../src/main/window-options";
-import { ENGINE_PORT, RENDERER_PORT } from "../src/shared/ports";
+import { ENGINE_PORT, RENDERER_PORT, USER_DATA_ARG } from "../src/shared/ports";
 // @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
 
@@ -90,7 +90,7 @@ describe("handing the renderer's port from process to process", () => {
     const loadHandlers: Array<() => void> = [];
     let channels = 0;
     const electron = {
-      app: { whenReady: () => Promise.resolve(), on: () => {} },
+      app: { whenReady: () => Promise.resolve(), on: () => {}, getPath: () => "/app-data" },
       utilityProcess: {
         fork: () => ({
           on: () => {},
@@ -153,13 +153,93 @@ describe("handing the renderer's port from process to process", () => {
       on: () => {},
       start: () => (started = true),
     };
-    runBundle("agent-host.js", {}, { process: { parentPort } });
+    const userData = mkdtempSync(path.join(tmpdir(), "riffbook-userdata-"));
+    try {
+      runBundle(
+        "agent-host.js",
+        {},
+        { process: { parentPort, argv: ["node", "agent-host.js", USER_DATA_ARG, userData] } },
+      );
 
-    onParentMessage!({ data: { type: "something-else" }, ports: [port] });
-    expect(started).toBe(false);
-    onParentMessage!({ data: { type: RENDERER_PORT }, ports: [port] });
+      onParentMessage!({ data: { type: "something-else" }, ports: [port] });
+      expect(started).toBe(false);
+      onParentMessage!({ data: { type: RENDERER_PORT }, ports: [port] });
 
-    expect(started).toBe(true);
-    expect(sent).toEqual([{ type: "view-model", viewModel: { interview: { entries: [] } } }]);
+      expect(started).toBe(true);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({
+        type: "view-model",
+        viewModel: { interview: { entries: [], live: "" }, voice: { hasDeepgramKey: false } },
+      });
+    } finally {
+      rmSync(userData, { recursive: true, force: true });
+    }
+  });
+
+  it("the agent host stores the Deepgram key in the app data folder the main process names, readable only by the owner", () => {
+    let onParentMessage: ((event: { data: unknown; ports: unknown[] }) => void) | undefined;
+    const parentPort = { on: (_: string, handler: typeof onParentMessage) => (onParentMessage = handler) };
+    let onPortMessage: ((event: { data: unknown }) => void) | undefined;
+    const sent: Array<{ viewModel: { voice: { hasDeepgramKey: boolean } } }> = [];
+    const port = {
+      postMessage: (message: never) => sent.push(message),
+      on: (event: string, handler: typeof onPortMessage) => event === "message" && (onPortMessage = handler),
+      start: () => {},
+    };
+    const userData = mkdtempSync(path.join(tmpdir(), "riffbook-userdata-"));
+    try {
+      runBundle(
+        "agent-host.js",
+        {},
+        { process: { parentPort, argv: ["node", "agent-host.js", USER_DATA_ARG, userData] } },
+      );
+      onParentMessage!({ data: { type: RENDERER_PORT }, ports: [port] });
+
+      onPortMessage!({ data: { type: "deepgram-key", key: "dg-secret" } });
+
+      const file = path.join(userData, "keys.json");
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ deepgram: "dg-secret" });
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(sent.at(-1)!.viewModel.voice.hasDeepgramKey).toBe(true);
+      expect(JSON.stringify(sent)).not.toContain("dg-secret");
+    } finally {
+      rmSync(userData, { recursive: true, force: true });
+    }
+  });
+
+  it("the main process starts the agent host with Electron's app data folder, outside the repo", async () => {
+    const forks: unknown[][] = [];
+    const electron = {
+      app: {
+        whenReady: () => Promise.resolve(),
+        on: () => {},
+        getPath: (name: string) => `/Users/owner/Library/Application Support/${name}`,
+      },
+      utilityProcess: {
+        fork: (...args: unknown[]) => {
+          forks.push(args);
+          return { on: () => {}, postMessage: () => {}, kill: () => {} };
+        },
+      },
+      MessageChannelMain: class {},
+      BrowserWindow: class {
+        static getAllWindows = () => [];
+        webContents = { on: () => {}, postMessage: () => {} };
+        loadFile = () => Promise.resolve();
+      },
+    };
+
+    runBundle("main.js", electron, { process: { platform: "darwin" }, console });
+    await Promise.resolve();
+
+    expect(forks[0]![1]).toEqual([USER_DATA_ARG, "/Users/owner/Library/Application Support/userData"]);
+  });
+
+  it("ships the mic worklet beside the page that loads it", () => {
+    const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
+    const worklet = readFileSync(path.join(outdir, "renderer/mic-worklet.js"), "utf8");
+    expect(renderer).toContain(`addModule("mic-worklet.js")`);
+    expect(renderer).toContain(`"mic-frames"`);
+    expect(worklet).toContain(`registerProcessor("mic-frames"`);
   });
 });

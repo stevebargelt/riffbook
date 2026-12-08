@@ -39,7 +39,7 @@ export async function build(outdir = path.join(root, "dist")) {
   ]);
 
   await mkdir(path.join(outdir, "renderer"), { recursive: true });
-  for (const file of ["index.html", "styles.css"]) {
+  for (const file of ["index.html", "styles.css", "mic-worklet.js"]) {
     await copyFile(path.join(root, "src/renderer", file), path.join(outdir, "renderer", file));
   }
   return outdir;

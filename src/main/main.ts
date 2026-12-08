@@ -3,15 +3,19 @@
 
 import { app, BrowserWindow, MessageChannelMain, utilityProcess, type UtilityProcess } from "electron";
 import * as path from "node:path";
-import { ENGINE_PORT, RENDERER_PORT } from "../shared/ports";
+import { ENGINE_PORT, RENDERER_PORT, USER_DATA_ARG } from "../shared/ports";
 import { sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
 
 function startAgentHost(): UtilityProcess {
-  const host = utilityProcess.fork(path.join(__dirname, "agent-host.js"), [], {
-    serviceName: "Riffbook agent host",
-  });
+  const host = utilityProcess.fork(
+    path.join(__dirname, "agent-host.js"),
+    [USER_DATA_ARG, app.getPath("userData")],
+    {
+      serviceName: "Riffbook agent host",
+    },
+  );
   host.on("exit", (code) => {
     if (agentHost === host) agentHost = undefined;
     console.error(`Riffbook agent host exited with code ${code}`);
