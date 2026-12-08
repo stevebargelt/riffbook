@@ -350,6 +350,42 @@ describe("handing the renderer's port from process to process", () => {
       ["conductor", "choose the Interviewer and start and stop Jobs"],
       ["background", "research: soil moisture sensors"],
     ]);
+
+    // A Job's course tool reaches Activity; the owner's overrides reach Decisions.
+    expect(await sdk.queries[2]!.tools.course!({ why: "outdoor sensors only" })).toEqual({
+      content: [{ type: "text", text: "noted" }],
+    });
+    expect(
+      await conductor.tools.stop_job!({ purpose: "research: soil moisture sensors", by_owner: true }),
+    ).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(await conductor.tools.unpin!({})).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(
+      await conductor.tools.switch_interviewer!({
+        skill: "stevieb-kit:wayfinder",
+        line: "Let's map it out.",
+        by_owner: true,
+      }),
+    ).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(sdk.queries).toHaveLength(4);
+    await settle();
+    const { decisions, activity } = lastViewModel().work;
+    expect(decisions.map((d) => d.text)).toEqual([
+      "Pin the Interviewer: grilling",
+      "Stop research: research: soil moisture sensors",
+      "Release the pin on grilling",
+      "Interviewer: wayfinder",
+    ]);
+    expect(activity[2]!.events).toEqual([
+      "Started",
+      "Changed course: outdoor sensors only",
+      "Stopped at the owner's word",
+    ]);
+    expect(activity.map((job) => [job.skill, job.status])).toEqual([
+      ["mattpocock-skills:grilling", "stopped"],
+      [null, "running"],
+      ["mattpocock-skills:research", "stopped"],
+      ["stevieb-kit:wayfinder", "running"],
+    ]);
   });
 });
 

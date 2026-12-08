@@ -255,6 +255,9 @@ describe("background Jobs", () => {
       ok: false,
       error: `A Job for "research: soil sensors" is already running (${RESEARCH}).`,
     });
+    expect(
+      conductor().startJob({ skill: RESEARCH, purpose: "Research - soil sensors", byOwner: false }),
+    ).toMatchObject({ ok: false });
     expect(fakes.jobs.running().filter((job) => !job.spec.interviewer)).toHaveLength(1);
   });
 

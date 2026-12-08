@@ -53,13 +53,13 @@ interface JobRecord {
   text: string;
 }
 
-/** Purposes are compared without case, spacing or end punctuation. */
+/** Purposes are compared by their words alone: no case, spacing or punctuation. */
 const samePurpose = (a: string, b: string) => {
   const norm = (s: string) =>
     s
       .toLowerCase()
-      .replace(/\s+/g, " ")
-      .replace(/^[\s.,;:!?]+|[\s.,;:!?]+$/g, "");
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
   return norm(a) === norm(b);
 };
 
