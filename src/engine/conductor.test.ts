@@ -354,6 +354,23 @@ describe("pins and the owner's overrides", () => {
     expect(fakes.speech.spoken).toEqual(["Who waters them now?"]);
   });
 
+  it("restarts the same Interviewer with no line, while another Skill still needs one (#79)", () => {
+    const { fakes, conductor, interviewers, agentLines, hearAll } = setUp();
+    fakes.jobs.started[0]!.calls.failed({ kind: "error", message: "boom" });
+
+    expect(conductor().switchInterviewer({ skill: WAYFINDER, line: " ", byOwner: false })).toEqual({
+      ok: false,
+      error: "A new Interviewer needs its one line announcing it.",
+    });
+    expect(conductor().switchInterviewer({ skill: GRILLING, line: "", byOwner: false })).toEqual({
+      ok: true,
+    });
+    interviewers()[0]!.calls.ask(question("Who waters them now?"));
+    hearAll();
+
+    expect(agentLines()).toEqual(["Who waters them now?"]);
+  });
+
   it("suggests once per pin: a new pin may suggest again, and releasing the pin withdraws an unasked suggestion", () => {
     const { engine, conductor } = setUp();
     conductor().pin({ skill: null, line: "" });

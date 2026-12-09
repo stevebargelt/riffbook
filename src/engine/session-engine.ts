@@ -1409,7 +1409,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /**
    * Closes the Interviewer and opens `skill` as the new one. Its line and first question are owed
-   * to the owner at once, even if the old Interviewer already asked after the last turn.
+   * to the owner at once, even if the old Interviewer already asked after the last turn. Restarting
+   * the same Skill after it stopped is no switch: only its first question is owed, never the line.
    */
   const switchTo = (record: SessionRecord, sitting: Sitting, skill: string, line: string) => {
     withdrawSuggestion(sitting);
@@ -1470,7 +1471,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           return { ok: false, error: `${skill} cannot be Interviewer in the ${playbook.name} Playbook.` };
         if (skill === sitting.interviewerSkill && sitting.interviewer)
           return { ok: false, error: `${skill} is already the Interviewer.` };
-        if (line.trim() === "") return { ok: false, error: NO_LINE };
+        // A restart of the same Skill says no line, so it needs none.
+        if (line.trim() === "" && skill !== sitting.interviewerSkill) return { ok: false, error: NO_LINE };
         // Restarting the pinned Interviewer after it stopped is not a switch away from it.
         if (sitting.pinned && !byOwner && skill !== sitting.interviewerSkill) {
           const pinned = `The owner pinned ${sitting.interviewerSkill}; it is not switched until they release it.`;
