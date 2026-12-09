@@ -27,13 +27,53 @@ const PROTOTYPE_FOLDER = "prototype";
 /** The branch a prototype starts from, and is rebased onto when the owner says "pull in main". */
 const MAIN = "main";
 
+/** A Session's branch is `riffbook/<session>`; its worktree folder `riffbook-<session>`. */
+const BRANCH_PREFIX = "riffbook/";
+const FOLDER_PREFIX = "riffbook-";
+
+/** Where git keeps local branches, and the branches `origin` had when it was last fetched. */
+const LOCAL_REFS = "refs/heads/";
+const ORIGIN_REFS = "refs/remotes/origin/";
+
+/** Runs git with `args` in `cwd`, waiting for it; returns its stdout, throws when it fails. */
+export type RunGitSync = (args: string[], cwd: string) => string;
+
+/**
+ * The Session ids an earlier Session's prototype has taken in the Project at `projectPath`,
+ * whatever the app data holds: its worktree folder in `<worktreesDir>/<app>`, its local branch, or
+ * its branch on `origin` as last fetched (a fresh clone has them all). Each once, in no set order.
+ * When git fails, the folders alone.
+ */
+export function takenSessionIds(
+  options: { worktreesDir: string; git: RunGitSync },
+  projectPath: string,
+): string[] {
+  const ids = new Set<string>();
+  const folders = path.join(options.worktreesDir, path.basename(projectPath));
+  for (const name of exists(folders) ? readdirSync(folders) : [])
+    if (name.startsWith(FOLDER_PREFIX)) ids.add(name.slice(FOLDER_PREFIX.length));
+  const branchRefs = [`${LOCAL_REFS}${BRANCH_PREFIX}`, `${ORIGIN_REFS}${BRANCH_PREFIX}`];
+  let refs = "";
+  try {
+    refs = options.git(["for-each-ref", "--format=%(refname)", ...branchRefs], projectPath);
+  } catch {
+    // Not a clone git can read: then no prototype can be made there either.
+  }
+  for (const ref of refs.split("\n").map((line) => line.trim())) {
+    const under = branchRefs.find((prefix) => ref.startsWith(prefix));
+    if (under) ids.add(ref.slice(under.length));
+  }
+  return [...ids];
+}
+
 /**
  * The Session's prototype worktree, `<worktreesDir>/<app>/riffbook-<session>` on branch
  * `riffbook/<session>`, where `<app>` is the Project's folder name. Made from `origin`'s `main`,
  * fetched just before, the first time (or from the branch, if it is already there), reused after
  * that, and pushed to the Project's `origin` with its upstream set. While it has no `prototype`
  * folder, the files of `templateDir` are copied there; while its branch has none, it is committed. Rejects with git's reason
- * when a step fails.
+ * when a step fails, and, making no worktree, when `origin` has the branch but this clone has
+ * neither it nor the worktree: an earlier Session's, which it never takes over (#78).
  */
 export async function prototypeWorktree(
   options: { worktreesDir: string; templateDir: string; git: RunGit },
@@ -50,7 +90,25 @@ export async function prototypeWorktree(
       () => true,
       () => false,
     );
-    if (!hasBranch) await git(["fetch", "origin", MAIN], request.projectPath);
+    if (!hasBranch) {
+      // `main` to start from, and every Session's branch on `origin`, so that this one never takes
+      // over an earlier Session's and the next new Session is numbered past them all (#78).
+      await git(
+        ["fetch", "origin", MAIN, `+refs/heads/${BRANCH_PREFIX}*:${ORIGIN_REFS}${BRANCH_PREFIX}*`],
+        request.projectPath,
+      );
+      const onOrigin = await git(
+        ["rev-parse", "--verify", "--quiet", `${ORIGIN_REFS}${branch}`],
+        request.projectPath,
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (onOrigin)
+        throw new Error(
+          `origin already has the branch ${branch}, from an earlier Session, so Riffbook leaves it alone: start a new Session for this prototype`,
+        );
+    }
     await git(
       hasBranch
         ? ["worktree", "add", folder, branch]

@@ -464,6 +464,16 @@ export class FakePrototypeRunner implements PrototypeRunner {
     return prototype;
   }
 
+  /**
+   * By Project path, the Session ids of the prototype worktree folders and branches that already
+   * exist, as the real one reads them from disk and git: none until a test sets them.
+   */
+  readonly taken = new Map<string, string[]>();
+
+  takenSessionIds(projectPath: string): string[] {
+    return [...(this.taken.get(projectPath) ?? [])];
+  }
+
   /** The prototypes not yet stopped. */
   running(): FakePrototype[] {
     return this.started.filter((p) => !p.stopped);
