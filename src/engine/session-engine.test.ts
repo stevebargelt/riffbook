@@ -668,6 +668,18 @@ describe("Session engine: closing and reopening Riffbook", () => {
 
     expect(startSession(engine, RECIPES)).toBe("2");
   });
+
+  it("numbers a new Session past an earlier Session's worktree or branch when the app data is new (#78)", () => {
+    const { engine, fakes } = setUp();
+    // riffbook/1 is on origin and ~/code/worktrees/recipes/riffbook-3 is still on disk, from
+    // Sessions this app data never held; the ledger's are its own.
+    fakes.prototypes.taken.set(RECIPES, ["1", "3"]);
+    fakes.prototypes.taken.set(LEDGER, ["7"]);
+
+    expect(startSession(engine, RECIPES)).toBe("4");
+    engine.showProjects();
+    expect(startSession(engine, LEDGER)).toBe("8");
+  });
 });
 
 describe("Session engine: typed turns", () => {

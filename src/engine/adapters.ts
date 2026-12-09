@@ -357,6 +357,12 @@ export interface Prototype {
 /** Runs prototypes for the Web view: one for each Job on a Skill of the Playbook's Prototype Step. */
 export interface PrototypeRunner {
   start(request: PrototypeRequest, calls: PrototypeCalls): Prototype;
+  /**
+   * The Session ids whose prototype worktree folder or branch already exists for the Project at
+   * `projectPath` (a local branch, or one on `origin` as last fetched), whatever the app data
+   * holds: a new Session is numbered past them, so it never takes over an earlier one's prototype.
+   */
+  takenSessionIds(projectPath: string): string[];
 }
 
 /** A codebase a Session can be about: its folder, and the name it goes by. */
