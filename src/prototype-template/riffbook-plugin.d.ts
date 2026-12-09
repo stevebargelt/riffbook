@@ -3,6 +3,15 @@
 /** What the dev server prints before each error's JSON on stdout. */
 export const ERROR_LINE: "riffbook:error";
 
+/** What the dev server prints before each pick's JSON on stdout. */
+export const PICK_LINE: "riffbook:pick";
+
+/** The window message that turns pick mode on or off: `{ type: PICK_MODE, on }`. */
+export const PICK_MODE: "riffbook:pick-mode";
+
+/** The most of a picked element's HTML sent. */
+export const PICK_HTML_LIMIT: 2000;
+
 /** An error the page or Vite reports, as printed after `riffbook:error ` on stdout. */
 export interface PrototypeErrorLine {
   kind: "build" | "runtime";

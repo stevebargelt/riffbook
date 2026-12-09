@@ -34,7 +34,7 @@ class StandInPlayer implements SpeechPlayer {
 /** A just-started Session, as the open Session's screen shows it. */
 const emptySession = {
   kind: "session",
-  interview: { entries: [], live: "", notice: null },
+  interview: { entries: [], live: "", notice: null, pointing: { picking: false, chip: null } },
   work: {
     questions: { asked: [], queued: [] },
     activity: [],
@@ -375,6 +375,62 @@ describe("agent host ↔ renderer link", () => {
     rendererSide.postMessage({ type: "confirm", id: confirmId() });
     await until((work) => work.spec !== null);
     expect(fakes.issues.issues).toMatchObject([{ number: 1, title: "Recipes", body: "Cook things." }]);
+  });
+
+  it("routes pick mode, a pick of a Spec section or a Ticket, and dropping the chip, to the Session engine", async () => {
+    const { engine, fakes, rendererSide, received, nextMessages } = setUp();
+    type Pointing = Extract<Screen, { kind: "session" }>["interview"]["pointing"];
+    /** Waits for the view model the renderer is sent once `ok` holds of the open Session's pointing. */
+    const until = async (ok: (pointing: Pointing) => boolean) => {
+      for (;;) {
+        const screen = received.at(-1)?.viewModel.screen;
+        if (screen?.kind === "session" && ok(screen.interview.pointing)) return;
+        await nextMessages(received.length + 1);
+      }
+    };
+    engine.typedTurn("A recipe app");
+    const job = fakes.jobs.running().find((j) => j.spec.interviewer)!;
+    job.calls.writeSpec({ title: "Recipes", body: "## Problem\n\nNo recipes." });
+    const screen = engine.viewModel().screen;
+    if (screen.kind !== "session") throw new Error("no Session open");
+    await engine.confirm(screen.work.confirms[0]!.id);
+
+    // A pick whose place is not a whole number is not passed on: pick mode stays on, with no chip.
+    rendererSide.postMessage({ type: "set-picking", on: true });
+    await until((p) => p.picking === true);
+    rendererSide.postMessage({
+      type: "pick",
+      target: { kind: "spec-section", index: "0", heading: "Problem" },
+    });
+    rendererSide.postMessage({ type: "set-picking", on: false });
+    await until((p) => p.picking === false);
+    expect(received.at(-1)!.viewModel.screen).toMatchObject({ interview: { pointing: { chip: null } } });
+    // Nor is pick mode that is not true or false: the pick after it finds pick mode off.
+    rendererSide.postMessage({ type: "set-picking", on: "yes" });
+    rendererSide.postMessage({
+      type: "pick",
+      target: { kind: "spec-section", index: 0, heading: "Problem" },
+    });
+    rendererSide.postMessage({ type: "set-picking", on: true });
+    await until((p) => p.picking === true);
+    expect(received.at(-1)!.viewModel.screen).toMatchObject({ interview: { pointing: { chip: null } } });
+
+    rendererSide.postMessage({
+      type: "pick",
+      target: { kind: "spec-section", index: 0, heading: "Problem" },
+    });
+    await until((p) => p.chip !== null);
+    expect(received.at(-1)!.viewModel.screen).toMatchObject({
+      interview: { pointing: { picking: false, chip: { kind: "spec-section", heading: "Problem" } } },
+    });
+
+    rendererSide.postMessage({ type: "drop-chip" });
+    await until((p) => p.chip === null);
+    rendererSide.postMessage({ type: "set-picking", on: true });
+    rendererSide.postMessage({ type: "pick", target: { kind: "ticket", number: "1" } });
+    rendererSide.postMessage({ type: "set-picking", on: false });
+    await until((p) => !p.picking);
+    expect(received.at(-1)!.viewModel.screen).toMatchObject({ interview: { pointing: { chip: null } } });
   });
 
   it("shows the prototype whose Web view tab the owner clicked, and ignores a tab with no purpose", async () => {

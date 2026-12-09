@@ -2,9 +2,11 @@
 // own. The prototype is code a Job wrote, so it runs as an untrusted page: its own in-memory
 // partition, a sandboxed renderer with no Node and no preload, no new windows, and no navigation
 // away from its dev server's origin. Shown again at the same URL, it is not reloaded, so the
-// prototype keeps its state while Vite swaps in each edit.
+// prototype keeps its state while Vite swaps in each edit. Pick mode reaches the page's pick
+// overlay (Riffbook's Vite plugin injects it) as a window message, sent again after each load.
 
 import type { Rectangle, WebContentsViewConstructorOptions } from "electron";
+import { PICK_MODE } from "../prototype-template/riffbook-plugin.js";
 
 /** The prototypes' session: in memory only, shared with nothing of Riffbook's. */
 export const PROTOTYPE_PARTITION = "riffbook-prototype";
@@ -33,6 +35,8 @@ export interface ViewLike {
       event: "will-navigate" | "will-redirect",
       listener: (event: { url: string; preventDefault(): void }) => void,
     ): void;
+    on(event: "did-finish-load", listener: () => void): void;
+    executeJavaScript(code: string): Promise<unknown>;
     close(): void;
     capturePage(): Promise<{ toPNG(): Buffer; isEmpty(): boolean }>;
   };
@@ -44,8 +48,11 @@ export interface WindowLike {
 }
 
 export interface WebView {
-  /** Shows the prototype at `url` over `bounds` of the window, loading it only if it is not already shown. */
-  show(url: string, bounds: Rectangle): void;
+  /**
+   * Shows the prototype at `url` over `bounds` of the window, loading it only if it is not already
+   * shown, with its pick overlay on while `picking`.
+   */
+  show(url: string, bounds: Rectangle, picking: boolean): void;
   /** Hides the Web view, keeping its page as it is. */
   hide(): void;
   /**
@@ -64,8 +71,16 @@ export interface WebView {
 
 /** The Web view of one Session window; `makeView` makes the page, with `webViewOptions()`. */
 export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
-  let shown: { view: ViewLike; url: string } | undefined;
+  let shown: { view: ViewLike; url: string; picking: boolean } | undefined;
   let visible = false;
+
+  /** Tells the page's pick overlay whether pick mode is on. */
+  function sendPicking(view: ViewLike, on: boolean): void {
+    const message = JSON.stringify({ type: PICK_MODE, on });
+    void view.webContents.executeJavaScript(`window.postMessage(${message}, "*")`).catch(() => {
+      // A page still loading: it is told again when it has.
+    });
+  }
 
   function close(): void {
     if (!shown) return;
@@ -83,6 +98,10 @@ export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
     view.webContents.on("will-navigate", stayHome);
     view.webContents.on("will-redirect", stayHome);
     view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // A load starts the overlay afresh, off: pick mode is sent again if it is on.
+    view.webContents.on("did-finish-load", () => {
+      if (shown?.view === view && shown.picking) sendPicking(view, true);
+    });
     window.contentView.addChildView(view as never);
     void view.webContents.loadURL(url).catch(() => {
       // A dev server that stopped answering: the next show loads it again.
@@ -92,14 +111,18 @@ export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
   }
 
   return {
-    show(url, bounds) {
+    show(url, bounds, picking) {
       if (shown && shown.url !== url) close();
       if (shown) {
         shown.view.setVisible(true);
       } else {
-        shown = { view: open(url), url };
+        shown = { view: open(url), url, picking: false };
       }
       shown.view.setBounds(roundBounds(bounds));
+      if (shown.picking !== picking) {
+        shown.picking = picking;
+        sendPicking(shown.view, picking);
+      }
       visible = true;
     },
     hide() {

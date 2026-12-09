@@ -6,13 +6,20 @@ import type {
   Decision,
   FiledSpec,
   FiledTicket,
+  Picked,
   ProjectRef,
   QuestionTag,
   SessionState,
   TranscriptEntry,
 } from "./adapters";
 
-export type { ProjectRef, SessionState };
+export type { Picked, ProjectRef, SessionState };
+
+/** One section of the Spec, under its heading (the Spec's title for what comes before the first). */
+export interface SpecSection {
+  heading: string;
+  text: string;
+}
 
 export type InterviewEntry = TranscriptEntry;
 
@@ -151,6 +158,11 @@ export type Screen =
         live: string;
         /** A message the owner must act on, such as signing in to Claude; null when none. */
         notice: string | null;
+        /**
+         * Pick mode: `picking` while a click on the prototype, a Spec section or a Ticket picks it;
+         * `chip`, what was picked, goes with the owner's next turn; null when nothing is.
+         */
+        pointing: { picking: boolean; chip: Picked | null };
       };
       work: {
         questions: {
@@ -167,6 +179,8 @@ export type Screen =
         interviewer: { skill: string; pinned: boolean } | null;
         /** The Spec tab, read-only: the Session's Spec issue as filed, or null before it is. */
         spec: FiledSpec | null;
+        /** The Spec's body in sections, each of which pick mode can pick; empty before it is filed. */
+        specSections: SpecSection[];
         /**
          * The Tickets filed under the Spec, oldest first. `held` names the purpose of the running
          * prototype a held Ticket waits on; null on any other.

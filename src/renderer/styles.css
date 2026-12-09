@@ -583,3 +583,58 @@ body {
   margin: 8px 0 2px;
   font-size: 0.95em;
 }
+
+/* Pointing: the chip that goes with the next turn, and what pick mode can pick. */
+.chip,
+.entry-pick {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+  margin: 4px 8px;
+  padding: 2px 8px;
+  border: 1px solid #2f6feb;
+  border-radius: 12px;
+  background: rgba(47, 111, 235, 0.15);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+
+.chip[hidden] {
+  display: none;
+}
+
+.entry-pick {
+  display: block;
+  width: fit-content;
+  margin: 0 0 4px;
+}
+
+.chip button {
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.spec-section h3 {
+  margin: 8px 0 2px;
+  font-size: 1em;
+}
+
+.spec-section p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.picking .spec-section,
+.picking .tickets li {
+  cursor: crosshair;
+  outline: 1px dashed #2f6feb;
+  outline-offset: 2px;
+}
+
+.picking .spec-section:hover,
+.picking .tickets li:hover {
+  background: rgba(47, 111, 235, 0.15);
+}

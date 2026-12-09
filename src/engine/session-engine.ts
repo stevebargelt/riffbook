@@ -9,6 +9,7 @@ import type {
   Job,
   JobCalls,
   JobFailure,
+  Picked,
   ProjectRef,
   Prototype,
   QuestionTag,
@@ -22,6 +23,7 @@ import type {
 import { MERGED_PULLS } from "./adapters";
 import { azureSpeechKey, azureSpeechKeyStatus, deepgramKey, deepgramKeyStatus } from "./keys";
 import type { Playbook } from "./playbook";
+import { pointedAt, specSections } from "./pointing";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 import type {
   BuildRow,
@@ -149,6 +151,22 @@ export interface SessionEngine {
   /** The owner turned down an on-screen confirm: nothing is filed. */
   decline(id: string): void;
   /**
+   * Pick mode on or off, in a Session open to talk in. While it is on, the next pick (a Spec
+   * section, a Ticket, or an element in a running prototype's page) becomes the chip and ends it.
+   */
+  setPicking(on: boolean): void;
+  /**
+   * The owner picked a Spec section, by its place in `work.specSections` and its heading, or a
+   * filed Ticket, by its number. Ignored out of pick mode, and for one that is not there (a
+   * section whose heading is no longer the one at that place). A prototype's picks come through
+   * its runner.
+   */
+  pick(
+    target: { kind: "spec-section"; index: number; heading: string } | { kind: "ticket"; number: number },
+  ): void;
+  /** The owner took the chip off before speaking: their next turn goes without it. */
+  dropChip(): void;
+  /**
    * Reads from GitHub every released Ticket of each Session that is Building, or open with Tickets
    * released, in every Project, for their Build rows. A Building Session whose Tickets are all
    * completed is Done: its Spec gets a comment listing the merged pull requests, and is closed.
@@ -222,6 +240,10 @@ interface Sitting {
   halted: boolean;
   /** What Jobs want filed, waiting on the owner's on-screen confirm; dropped when they leave. */
   confirms: ConfirmView[];
+  /** Pick mode is on. */
+  picking: boolean;
+  /** What the owner picked, for their next turn. */
+  chip: Picked | null;
   /**
    * The id of the Job whose prototype the Web view shows: the first to answer, until the owner
    * switches. When it stops, the oldest prototype left is shown.
@@ -314,6 +336,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     cueing: false,
     halted: false,
     confirms: [],
+    picking: false,
+    chip: null,
     shownPrototype: null,
   });
 
@@ -400,7 +424,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           kind: "session",
           project: place.project,
           session: { ...summary(record), readOnly: record.state === "Done" },
-          interview: { entries: record.transcript, live: liveWords(), notice: sitting.notice },
+          interview: {
+            entries: record.transcript,
+            live: liveWords(),
+            notice: sitting.notice,
+            pointing: { picking: sitting.picking, chip: sitting.chip },
+          },
           work: {
             questions: {
               asked: sitting.questions.filter((q) => q.asked).map(view),
@@ -419,6 +448,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             interviewer:
               sitting.jobs.length === 0 ? null : { skill: sitting.interviewerSkill, pinned: sitting.pinned },
             spec: record.spec ?? null,
+            specSections: record.spec ? specSections(record.spec.title, record.spec.body) : [],
             tickets: (record.tickets ?? []).map(({ number, title, held }) => ({
               number,
               title,
@@ -490,10 +520,34 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const showProjects = () => go({ kind: "projects", projects: listProjects() });
 
-  /** Adds a line to the Session's transcript and keeps it in app data. */
-  const say = (record: SessionRecord, speaker: TranscriptEntry["speaker"], text: string) => {
-    record.transcript.push({ id: `entry-${record.transcript.length + 1}`, speaker, text, at: clock.now() });
+  /**
+   * Adds a line to the Session's transcript and keeps it in app data; an owner's turn keeps the
+   * chip that went with it, if any.
+   */
+  const say = (
+    record: SessionRecord,
+    speaker: TranscriptEntry["speaker"],
+    text: string,
+    pick: Picked | null,
+  ) => {
+    const entry: TranscriptEntry = {
+      id: `entry-${record.transcript.length + 1}`,
+      speaker,
+      text,
+      at: clock.now(),
+    };
+    if (pick) entry.pick = pick;
+    record.transcript.push(entry);
     appData.saveSession(record);
+  };
+
+  /** In pick mode, `picked` becomes the chip for the owner's next turn, and pick mode ends. */
+  const takePick = (picked: Picked) => {
+    const open = talking();
+    if (!open?.sitting.picking) return;
+    open.sitting.chip = picked;
+    open.sitting.picking = false;
+    changed();
   };
 
   /** Records an override or pin in the Session's Decisions and keeps it in app data. */
@@ -508,13 +562,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    * With the voice muted, or after Stop halted the turn, it is only shown.
    */
   const utter = (record: SessionRecord, sitting: Sitting, text: string) => {
-    if (voiceMuted || sitting.halted) return say(record, "agent", text);
+    if (voiceMuted || sitting.halted) return say(record, "agent", text, null);
     if (sitting.playing) return void sitting.lineup.push(text);
     play(record, sitting, text);
   };
 
   const play = (record: SessionRecord, sitting: Sitting, text: string) => {
-    say(record, "agent", text);
+    say(record, "agent", text, null);
     const entry = record.transcript[record.transcript.length - 1]!;
     sitting.playing = entry;
     sitting.cueing = false;
@@ -549,7 +603,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       entry.cut = true;
       appData.saveSession(record);
     }
-    for (const line of sitting.lineup.splice(0)) say(record, "agent", line);
+    for (const line of sitting.lineup.splice(0)) say(record, "agent", line, null);
   };
 
   const announceBefore = (record: SessionRecord, sitting: Sitting, jobId: number) => {
@@ -857,6 +911,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
               if (!live()) return;
               started.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
             });
+          },
+          pick(element) {
+            // Only the prototype the open Session's Web view shows is told pick mode is on.
+            if (!live() || talking()?.sitting !== sitting || shownPrototype(sitting)?.id !== id) return;
+            takePick({ kind: "prototype", purpose, ...element });
           },
         },
       );
@@ -1574,16 +1633,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const earlier = [...record.transcript];
     // A suggestion already asked is answered by this turn: the Conductor sees it once more, with it.
     const answered = sitting.questions.find((q) => q.id === sitting.suggestion && q.asked);
-    say(record, "owner", turn);
+    const chip = sitting.chip;
+    sitting.chip = null;
+    say(record, "owner", turn, chip);
     sitting.notice = null;
     sitting.owed = true;
     sitting.halted = false;
     sayFinished(record, sitting);
     askNext(record, sitting);
     // The Jobs never saw the Conductor's suggestion, so a "yes" to it must not accept one of theirs.
+    const pointed = chip ? `\n\n(${pointedAt(chip)})` : "";
     const forJobs = answered
-      ? `${turn}\n\n(This answers Riffbook's question "${answered.spoken}", not one of yours.)`
-      : turn;
+      ? `${turn}${pointed}\n\n(This answers Riffbook's question "${answered.spoken}", not one of yours.)`
+      : turn + pointed;
     if (sitting.interviewer) sitting.interviewer.job.sendTurn(forJobs);
     else {
       const skill = sitting.interviewerSkill;
@@ -1593,7 +1655,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
     for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(forJobs);
     (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(
-      `${standing(sitting)}\n\nThe owner's turn: ${turn}`,
+      `${standing(sitting)}\n\nThe owner's turn: ${turn}${pointed}`,
     );
     if (answered) {
       sitting.questions = sitting.questions.filter((q) => q !== answered);
@@ -1925,6 +1987,34 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       open.sitting.confirms = open.sitting.confirms.filter((c) => c.id !== id);
       changed();
     },
+    setPicking(on) {
+      const open = talking();
+      if (!open || open.sitting.picking === on) return;
+      open.sitting.picking = on;
+      changed();
+    },
+    pick(target) {
+      const open = talking();
+      if (!open?.sitting.picking) return;
+      const { record } = open;
+      if (target.kind === "ticket") {
+        const ticket = (record.tickets ?? []).find((t) => t.number === target.number);
+        if (ticket) takePick({ kind: "ticket", number: ticket.number, title: ticket.title });
+        return;
+      }
+      // By its place, as two sections can share a heading; the heading checks the Spec was not
+      // rewritten under the owner's click.
+      const section = record.spec
+        ? specSections(record.spec.title, record.spec.body)[target.index]
+        : undefined;
+      if (section?.heading === target.heading) takePick({ kind: "spec-section", ...section });
+    },
+    dropChip() {
+      const open = talking();
+      if (!open?.sitting.chip) return;
+      open.sitting.chip = null;
+      changed();
+    },
     showPrototype(purpose) {
       const open = talking();
       if (open) showPrototype(open.sitting, purpose);
@@ -1962,10 +2052,14 @@ function ownerChecklist(remote: string): string[] {
   ];
 }
 
-/** One transcript line as Jobs read it; a line the owner cut off says so. */
+/**
+ * One transcript line as Jobs read it; a line the owner cut off says so, and an owner's turn says
+ * what they pointed at with it, as the Jobs then running were told.
+ */
 function transcriptLine(entry: TranscriptEntry): string {
   const who = entry.speaker === "owner" ? "Owner" : "Interviewer";
-  return `${who}: ${entry.text}${entry.cut ? " [cut off by the owner]" : ""}`;
+  const pointed = entry.pick ? ` (${pointedAt(entry.pick)})` : "";
+  return `${who}: ${entry.text}${entry.cut ? " [cut off by the owner]" : ""}${pointed}`;
 }
 
 /** A Session's Build rows: one per released Ticket, oldest first, as GitHub last said. */

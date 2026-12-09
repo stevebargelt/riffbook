@@ -6,6 +6,13 @@
 // - It forwards build and runtime errors over the HMR channel to the dev server, which prints each
 //   as one line on stdout, `riffbook:error {"kind":"build"|"runtime","message":"…"}`, for Riffbook
 //   to hand to the prototype's Job.
+// - It injects the pick overlay. Riffbook turns pick mode on and off with a window message,
+//   `{ type: "riffbook:pick-mode", on }`. In pick mode the element under the pointer is outlined,
+//   and a click picks it instead of acting: the nearest element with a `data-rb-loc` tag (or the
+//   one clicked, untagged), sent over the HMR channel to the dev server, which prints it as one
+//   line, `riffbook:pick {"loc":…,"selector":…,"html":…,"bounds":{…}}`, for Riffbook to attach
+//   to the owner's next turn. Only Riffbook ends pick mode, once it takes the pick, so the page
+//   never stops picking while Riffbook still shows "Picking…" (say, for a pick it did not take).
 
 import * as path from "node:path";
 
@@ -14,6 +21,18 @@ export const ERROR_LINE = "riffbook:error";
 
 /** The HMR event the page sends each error on. */
 const ERROR_EVENT = "riffbook:error";
+
+/** What the dev server prints before each pick's JSON on stdout. */
+export const PICK_LINE = "riffbook:pick";
+
+/** The HMR event the page sends each pick on. */
+const PICK_EVENT = "riffbook:pick";
+
+/** The window message that turns pick mode on or off: `{ type: PICK_MODE, on }`. */
+export const PICK_MODE = "riffbook:pick-mode";
+
+/** The most of a picked element's HTML sent: enough to see it, never a whole page. */
+export const PICK_HTML_LIMIT = 2000;
 
 const CLIENT_ID = "virtual:riffbook-client";
 const RESOLVED_CLIENT_ID = "\0" + CLIENT_ID;
@@ -37,6 +56,93 @@ if (import.meta.hot) {
     const reason = event.reason;
     send("runtime", "Unhandled rejection: " + ((reason && reason.stack) || reason));
   });
+
+  // The pick overlay.
+  let picking = false;
+  let box = null;
+  const picked = (node) => {
+    if (!node || typeof node.closest !== "function") return null;
+    return node.closest("[data-rb-loc]") || node;
+  };
+  // An id or class such as Tailwind's "md:flex" or "w-1/2" is escaped, so the selector stays valid.
+  const escape = (name) => (window.CSS && typeof window.CSS.escape === "function" ? window.CSS.escape(name) : name);
+  const selectorOf = (element) => {
+    const doc = window.document;
+    const parts = [];
+    for (let e = element; e && e.tagName && e !== doc.body && e !== doc.documentElement; e = e.parentElement) {
+      let part = e.tagName.toLowerCase();
+      if (e.id) {
+        parts.unshift(part + "#" + escape(e.id));
+        break;
+      }
+      const classes = String(e.getAttribute("class") || "").trim().split(/\\s+/).filter(Boolean).slice(0, 2);
+      if (classes.length) part += "." + classes.map(escape).join(".");
+      const parent = e.parentElement;
+      if (parent) {
+        const same = Array.from(parent.children).filter((c) => c.tagName === e.tagName);
+        if (same.length > 1) part += ":nth-of-type(" + (same.indexOf(e) + 1) + ")";
+      }
+      parts.unshift(part);
+    }
+    return parts.join(" > ");
+  };
+  const outline = (element) => {
+    if (!box) {
+      box = window.document.createElement("div");
+      box.setAttribute("data-riffbook-overlay", "");
+      Object.assign(box.style, {
+        position: "fixed",
+        pointerEvents: "none",
+        zIndex: "2147483647",
+        outline: "2px solid #2f6feb",
+        background: "rgba(47, 111, 235, 0.12)",
+      });
+      window.document.body.appendChild(box);
+    }
+    const r = element ? element.getBoundingClientRect() : null;
+    Object.assign(box.style, r
+      ? { display: "block", left: r.x + "px", top: r.y + "px", width: r.width + "px", height: r.height + "px" }
+      : { display: "none" });
+  };
+  const setPicking = (on) => {
+    picking = on;
+    window.document.documentElement.style.cursor = on ? "crosshair" : "";
+    if (!on && box) box.style.display = "none";
+  };
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source === window && data && data.type === ${JSON.stringify(PICK_MODE)}) setPicking(data.on === true);
+  });
+  window.addEventListener("mouseover", (event) => {
+    if (picking) outline(picked(event.target));
+  }, true);
+  // In pick mode the press itself is the overlay's too, so a page's onMouseDown or drag never acts.
+  for (const press of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+    window.addEventListener(press, (event) => {
+      if (!picking) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
+  window.addEventListener("click", (event) => {
+    if (!picking) return;
+    const element = picked(event.target);
+    if (!element) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // The outline is the overlay's, not the page's: out of the HTML of an element that holds it.
+    const holder = box && box.parentElement;
+    if (holder) holder.removeChild(box);
+    const html = String(element.outerHTML);
+    if (holder) holder.appendChild(box);
+    const r = element.getBoundingClientRect();
+    hot.send(${JSON.stringify(PICK_EVENT)}, {
+      loc: element.getAttribute("data-rb-loc"),
+      selector: selectorOf(element),
+      html: html.length > ${PICK_HTML_LIMIT} ? html.slice(0, ${PICK_HTML_LIMIT}) + "…" : html,
+      bounds: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
+    });
+  }, true);
 }
 `;
 
@@ -75,6 +181,8 @@ export default function riffbook({ report = (line) => process.stdout.write(line 
           data && typeof data.message === "string" ? data.message : String(data && data.message);
         report(`${ERROR_LINE} ${JSON.stringify({ kind, message })}`);
       });
+      // Riffbook checks each pick it reads; here it is only put on one line.
+      server.ws.on(PICK_EVENT, (data) => report(`${PICK_LINE} ${JSON.stringify(data ?? null)}`));
     },
   };
 }

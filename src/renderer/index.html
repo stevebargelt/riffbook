@@ -134,6 +134,14 @@
           >
             Mute voice
           </button>
+          <button
+            type="button"
+            id="pick"
+            aria-pressed="false"
+            title="Pick an element in the prototype, a Spec section or a Ticket to go with what you say next"
+          >
+            Pick
+          </button>
         </div>
         <details class="voice-settings">
           <summary>Voice settings</summary>
@@ -174,6 +182,10 @@
             >Keyterms (comma-separated) <input id="keyterms" type="text" placeholder="Riffbook, PWHL"
           /></label>
         </details>
+        <p class="chip" id="chip" hidden>
+          <span id="chip-label"></span>
+          <button type="button" id="chip-drop" aria-label="Take the pick off">×</button>
+        </p>
         <form class="foot" id="turn-form">
           <textarea
             id="turn-text"
@@ -224,7 +236,7 @@
             The Spec appears here once you confirm it. It changes only as you talk.
           </p>
           <h2 class="group" id="spec-title" hidden></h2>
-          <pre class="spec-body" id="spec-body"></pre>
+          <div class="spec-body" id="spec-body"></div>
           <h2 class="group" id="tickets-head" hidden>Tickets</h2>
           <ol class="tickets" id="ticket-list"></ol>
         </div>

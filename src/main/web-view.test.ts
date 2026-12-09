@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PICK_MODE } from "../prototype-template/riffbook-plugin.js";
 import { PROTOTYPE_PARTITION, webView, webViewOptions, type ViewLike } from "./web-view";
 
 /** Stands in for Electron's WebContentsView: records what is done to it. */
@@ -6,12 +7,17 @@ function standInView(loads: Promise<void> = Promise.resolve()) {
   /** What the page has drawn: a PNG's bytes, or nothing yet. */
   let drawn = Buffer.from("the page's PNG");
   const listeners = new Map<string, (event: { url: string; preventDefault(): void }) => void>();
+  let loaded: (() => void) | undefined;
   let openHandler: ((details: { url: string }) => { action: string }) | undefined;
   const record = {
     loaded: [] as string[],
     bounds: [] as unknown[],
     visible: [] as boolean[],
     closed: false,
+    /** The scripts run in the page. */
+    ran: [] as string[],
+    /** The page finishes loading, as after a reload. */
+    finishLoad: () => loaded!(),
     /** Whether the page may go to `url`. */
     navigates(url: string, event: "will-navigate" | "will-redirect" = "will-navigate"): boolean {
       let prevented = false;
@@ -30,7 +36,14 @@ function standInView(loads: Promise<void> = Promise.resolve()) {
         return loads;
       },
       setWindowOpenHandler: (handler) => (openHandler = handler),
-      on: (event, listener) => listeners.set(event, listener),
+      on: ((event: string, listener: never) => {
+        if (event === "did-finish-load") loaded = listener;
+        else listeners.set(event, listener);
+      }) as ViewLike["webContents"]["on"],
+      executeJavaScript: (code) => {
+        record.ran.push(code);
+        return Promise.resolve();
+      },
       close: () => (record.closed = true),
       capturePage: async () => ({ toPNG: () => drawn, isEmpty: () => drawn.length === 0 }),
     },
@@ -75,10 +88,10 @@ describe("the Web view", () => {
     const { window, make, views, children } = standInWindow();
     const web = webView(window, make);
 
-    web.show(url, bounds);
-    web.show(url, { ...bounds, width: 500 });
+    web.show(url, bounds, false);
+    web.show(url, { ...bounds, width: 500 }, false);
     web.hide();
-    web.show(url, bounds);
+    web.show(url, bounds, false);
 
     expect(views).toHaveLength(1);
     const [{ record, view }] = views as [ReturnType<typeof standInView>];
@@ -94,7 +107,7 @@ describe("the Web view", () => {
 
   it("lets the prototype navigate only within its dev server, and open no window", () => {
     const { window, make, views } = standInWindow();
-    webView(window, make).show(url, bounds);
+    webView(window, make).show(url, bounds, false);
     const { record } = views[0]!;
 
     expect(record.navigates("http://127.0.0.1:5199/settings")).toBe(true);
@@ -110,8 +123,8 @@ describe("the Web view", () => {
     const web = webView(window, make);
     const other = "http://127.0.0.1:5201/";
 
-    web.show(url, bounds);
-    web.show(other, bounds);
+    web.show(url, bounds, false);
+    web.show(other, bounds, false);
     expect(views.map((v) => [v.record.loaded, v.record.closed])).toEqual([
       [[url], true],
       [[other], false],
@@ -125,7 +138,7 @@ describe("the Web view", () => {
     expect(children).toEqual([]);
 
     // Shown again after it stopped, it loads afresh.
-    web.show(other, bounds);
+    web.show(other, bounds, false);
     expect(views).toHaveLength(3);
     expect(views[2]!.record.loaded).toEqual([other]);
   });
@@ -135,13 +148,13 @@ describe("the Web view", () => {
     const web = webView(window, make);
 
     web.close();
-    web.show(url, bounds);
+    web.show(url, bounds, false);
     web.hide();
     web.close();
     expect(views.map((v) => v.record.closed)).toEqual([true]);
     expect(children).toEqual([]);
 
-    web.show(url, bounds);
+    web.show(url, bounds, false);
     expect(views).toHaveLength(2);
     expect(views[1]!.record.loaded).toEqual([url]);
   });
@@ -150,10 +163,10 @@ describe("the Web view", () => {
     const { window, make, views } = standInWindow([Promise.reject(new Error("ERR_CONNECTION_REFUSED"))]);
     const web = webView(window, make);
 
-    web.show(url, bounds);
+    web.show(url, bounds, false);
     await Promise.resolve();
     await Promise.resolve();
-    web.show(url, bounds);
+    web.show(url, bounds, false);
 
     expect(views.map((v) => [v.record.loaded, v.record.closed])).toEqual([
       [[url], true],
@@ -161,10 +174,29 @@ describe("the Web view", () => {
     ]);
   });
 
+  it("turns the page's pick overlay on and off with pick mode, and on again after the page reloads", () => {
+    const { window, make, views } = standInWindow();
+    const web = webView(window, make);
+    const message = (on: boolean) => `window.postMessage(${JSON.stringify({ type: PICK_MODE, on })}, "*")`;
+
+    web.show(url, bounds, false);
+    const { record } = views[0]!;
+    web.show(url, bounds, true);
+    web.show(url, { ...bounds, width: 500 }, true);
+    expect(record.ran).toEqual([message(true)]);
+
+    record.finishLoad();
+    web.show(url, bounds, false);
+    expect(record.ran).toEqual([message(true), message(true), message(false)]);
+
+    record.finishLoad();
+    expect(record.ran).toHaveLength(3);
+  });
+
   it("takes a screenshot of the prototype it shows, as a base64 PNG", async () => {
     const { window, make } = standInWindow();
     const web = webView(window, make);
-    web.show(url, bounds);
+    web.show(url, bounds, false);
 
     expect(await web.capture(url)).toBe(Buffer.from("the page's PNG").toString("base64"));
   });
@@ -174,20 +206,20 @@ describe("the Web view", () => {
     const web = webView(window, make);
     expect(web.capture(url)).toBeUndefined();
 
-    web.show(url, bounds);
+    web.show(url, bounds, false);
     expect(web.capture("http://127.0.0.1:5200/")).toBeUndefined();
 
     web.hide();
     expect(web.capture(url)).toBeUndefined();
 
-    web.show(url, bounds);
+    web.show(url, bounds, false);
     expect(web.capture(url)).toBeDefined();
   });
 
   it("says so when the page has drawn nothing yet", async () => {
     const { window, make, views } = standInWindow();
     const web = webView(window, make);
-    web.show(url, bounds);
+    web.show(url, bounds, false);
     views[0]!.record.drawNothing();
 
     await expect(web.capture(url)).rejects.toThrow("the prototype's page has drawn nothing yet");

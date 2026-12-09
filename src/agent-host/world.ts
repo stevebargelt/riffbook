@@ -8,7 +8,15 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { Clock, Keys, KeyValues, ProjectRef, PrototypeCalls, SessionAdapters } from "../engine/adapters";
+import type {
+  Clock,
+  Keys,
+  KeyValues,
+  PickedElement,
+  ProjectRef,
+  PrototypeCalls,
+  SessionAdapters,
+} from "../engine/adapters";
 import { azureSpeechKey, deepgramKey, voiceKeys } from "../engine/keys";
 import { azureSpeech, type AzureSpeechWorld } from "./azure-speech";
 import { parseEnvFile } from "./env-file";
@@ -20,6 +28,7 @@ import {
   DEV_URLS,
   FOLDER_CHOSEN,
   PROTOTYPE_ERROR,
+  PROTOTYPE_PICK,
   PROTOTYPE_READY,
   PROTOTYPE_SCREENSHOT,
   PROTOTYPE_SCREENSHOT_TAKEN,
@@ -321,9 +330,9 @@ interface DevServer {
  * `folder` with the owner's `PATH`, and passes on what it says about it until it is stopped.
  */
 function prototypeServers(): {
-  start(folder: string, PATH: string, calls: Pick<PrototypeCalls, "ready" | "error">): DevServer;
+  start(folder: string, PATH: string, calls: Pick<PrototypeCalls, "ready" | "error" | "pick">): DevServer;
 } {
-  const running = new Map<number, Pick<PrototypeCalls, "ready" | "error">>();
+  const running = new Map<number, Pick<PrototypeCalls, "ready" | "error" | "pick">>();
   /** The screenshots asked for and not yet answered, by `shot`. */
   const shots = new Map<number, { id: number; answer(said: { png?: unknown; error?: unknown }): void }>();
   let nextId = 0;
@@ -335,6 +344,7 @@ function prototypeServers(): {
       shot?: unknown;
       url?: unknown;
       message?: unknown;
+      element?: unknown;
       png?: unknown;
       error?: unknown;
     } | null;
@@ -347,6 +357,9 @@ function prototypeServers(): {
     if (!calls) return;
     if (said?.type === PROTOTYPE_READY && typeof said.url === "string") calls.ready(said.url);
     if (said?.type === PROTOTYPE_ERROR && typeof said.message === "string") calls.error(said.message);
+    // The main process checked the element when it read it from the dev server.
+    if (said?.type === PROTOTYPE_PICK && typeof said.element === "object" && said.element !== null)
+      calls.pick(said.element as PickedElement);
   });
   return {
     start(folder, PATH, calls) {

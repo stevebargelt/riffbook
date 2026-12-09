@@ -2,6 +2,7 @@
 // process boundary: each command it starts is recorded, and the test prints for it and ends it.
 
 import { describe, expect, it } from "vitest";
+import type { PickedElement } from "../engine/adapters";
 import {
   PACKAGE_REGISTRY,
   startPrototypeServer,
@@ -74,12 +75,17 @@ function start(options: Packages) {
   const stand = standInWorld(options);
   const ready: string[] = [];
   const errors: string[] = [];
+  const picks: PickedElement[] = [];
   const server = startPrototypeServer(
     stand.world,
     { folder: FOLDER, PATH, HOME: "/Users/owner", appData: APP_DATA },
-    { ready: (url) => ready.push(url), error: (message) => errors.push(message) },
+    {
+      ready: (url) => ready.push(url),
+      error: (message) => errors.push(message),
+      pick: (element) => picks.push(element),
+    },
   );
-  return { ...stand, ready, errors, server };
+  return { ...stand, ready, errors, picks, server };
 }
 
 describe("a prototype's dev server", () => {
@@ -201,6 +207,46 @@ describe("a prototype's dev server", () => {
       "Runtime error:\nError: boom\n    at App (src/App.tsx:2:9)",
       "Build error:\nUnterminated JSX contents\nsrc/App.tsx:4:7",
     ]);
+  });
+
+  it("passes on each element the owner picks in the page, as Riffbook's Vite plugin prints it", async () => {
+    const { settle, named, picks, errors } = start({ installed: true });
+    await settle();
+    const pick = {
+      loc: "src/App.tsx:12:7",
+      selector: "main > button.water",
+      html: "<button>Water</button>",
+      bounds: { x: 10, y: 20, width: 120, height: 32 },
+    };
+    named("vite").print(`riffbook:pick ${JSON.stringify(pick)}\n`);
+    named("vite").print(`riffbook:pick ${JSON.stringify({ ...pick, loc: null })}\n`);
+
+    expect(picks).toEqual([pick, { ...pick, loc: null }]);
+    expect(errors).toEqual([]);
+  });
+
+  it("drops a pick line that is not a pick, and keeps a picked element's HTML, source and selector short", async () => {
+    const { settle, named, picks } = start({ installed: true });
+    await settle();
+    const bounds = { x: 0, y: 0, width: 1, height: 1 };
+    const vite = named("vite");
+    vite.print("riffbook:pick not json\n");
+    vite.print(
+      'riffbook:pick {"loc":7,"selector":"a","html":"","bounds":{"x":0,"y":0,"width":1,"height":1}}\n',
+    );
+    vite.print(
+      `riffbook:pick ${JSON.stringify({ loc: null, selector: "a", html: "", bounds: { ...bounds, x: "0" } })}\n`,
+    );
+    vite.print(
+      `riffbook:pick ${JSON.stringify({ loc: null, selector: "a", html: "x".repeat(9_000), bounds })}\n`,
+    );
+    const long = "y".repeat(9_000);
+    vite.print(`riffbook:pick ${JSON.stringify({ loc: long, selector: long, html: "", bounds })}\n`);
+
+    expect(picks).toHaveLength(2);
+    expect(picks[0]!.html).toHaveLength(2_001);
+    expect(picks[1]!.loc).toHaveLength(501);
+    expect(picks[1]!.selector).toHaveLength(501);
   });
 
   it("hands the Job each round of tsc's errors, and nothing for a clean round", async () => {

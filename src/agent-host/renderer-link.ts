@@ -34,7 +34,16 @@ export type RendererMessage =
   /** The owner turned an on-screen confirm down. */
   | { type: "decline"; id: string }
   /** The owner clicked a Web view tab: show the prototype whose Job has this purpose. */
-  | { type: "show-prototype"; purpose: string };
+  | { type: "show-prototype"; purpose: string }
+  /** Pick, on or off. */
+  | { type: "set-picking"; on: boolean }
+  /** In pick mode, the owner clicked a Spec section or a Ticket. */
+  | { type: "pick"; target: PickTarget }
+  /** The owner took the chip off before speaking. */
+  | { type: "drop-chip" };
+
+/** What the renderer can pick: a Spec section, by heading, or a Ticket, by number. */
+export type PickTarget = Parameters<SessionEngine["pick"]>[0];
 
 /** What the agent host sends the renderer: the view model, and the agent's voice to play. */
 export type HostMessage = { type: "view-model"; viewModel: ViewModel } | SpeechMessage;
@@ -118,6 +127,12 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
       return void engine.confirm(message.id);
     case "decline":
       return engine.decline(message.id);
+    case "set-picking":
+      return engine.setPicking(message.on);
+    case "pick":
+      return engine.pick(message.target);
+    case "drop-chip":
+      return engine.dropChip();
     case "show-prototype":
       return engine.showPrototype(message.purpose);
   }
@@ -127,7 +142,8 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, frame, change, key, name, whatItIs, muted, region, line, purpose } = message;
+  const { text, path, id, frame, change, key, name, whatItIs, muted, region, line, on, target, purpose } =
+    message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
@@ -150,6 +166,10 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return typeof muted === "boolean" ? { type: "voice-mute", muted } : undefined;
     case "pick-project":
       return typeof path === "string" ? { type: "pick-project", path } : undefined;
+    case "set-picking":
+      return typeof on === "boolean" ? { type: "set-picking", on } : undefined;
+    case "pick":
+      return asPickTarget(target) ? { type: "pick", target } : undefined;
     case "open-session":
     case "confirm":
     case "decline":
@@ -169,9 +189,18 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
     case "create-new-project":
     case "show-project":
     case "new-session":
+    case "drop-chip":
       return { type: message.type };
   }
   return undefined;
+}
+
+function asPickTarget(value: unknown): value is PickTarget {
+  if (!isRecord(value)) return false;
+  if (value.kind === "spec-section")
+    return Number.isInteger(value.index) && typeof value.heading === "string";
+  if (value.kind === "ticket") return typeof value.number === "number";
+  return false;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

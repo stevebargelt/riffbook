@@ -311,7 +311,27 @@ export interface PrototypeCalls {
   ready(url: string): void;
   /** A build or runtime error, as text, for the Job building the prototype to fix. */
   error(message: string): void;
+  /** The owner picked an element in the prototype's page, in pick mode. */
+  pick(element: PickedElement): void;
 }
+
+/**
+ * An element the owner picked in a prototype's page, as the pick overlay of Riffbook's Vite plugin
+ * reports it: where its JSX is written (`src/App.tsx:12:7`, null when untagged), a CSS selector
+ * for it, its HTML (trimmed) and where it sits on the page, in CSS pixels.
+ */
+export interface PickedElement {
+  loc: string | null;
+  selector: string;
+  html: string;
+  bounds: { x: number; y: number; width: number; height: number };
+}
+
+/** What the owner picked in pick mode: the chip that goes with their next turn. */
+export type Picked =
+  | ({ kind: "prototype"; /** The prototype's Job's purpose. */ purpose: string } & PickedElement)
+  | { kind: "spec-section"; heading: string; text: string }
+  | { kind: "ticket"; number: number; title: string };
 
 /** One running prototype. */
 export interface Prototype {
@@ -403,6 +423,8 @@ export interface TranscriptEntry {
    * Absent on lines heard whole, and on records written before cuts were kept.
    */
   cut?: true;
+  /** What the owner pointed at with this turn, in pick mode. Absent on turns with no chip, and on agent lines. */
+  pick?: Picked;
 }
 
 /** A Session as kept in app data: its record and transcript. Never its audio. */

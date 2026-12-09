@@ -1,10 +1,14 @@
 // A prototype's dev server, which the main process runs: its packages installed, then Vite on a
 // port Riffbook picks with `tsc --noEmit --watch` beside it, each inside the sandbox
 // (`@anthropic-ai/sandbox-runtime`: writes only to the prototype's folder, network only to an
-// allow-list). It reads what they print: the URL Vite answers at, the `riffbook:error` lines
-// Riffbook's Vite plugin prints, and `tsc`'s errors.
+// allow-list). It reads what they print: the URL Vite answers at, the `riffbook:error` and
+// `riffbook:pick` lines Riffbook's Vite plugin prints, and `tsc`'s errors.
 
 import * as path from "node:path";
+import type { PickedElement } from "../engine/adapters";
+// What Riffbook's Vite plugin prints before each error's and pick's JSON, and the most of a
+// picked element's HTML it sends (with its "…"), read from the plugin itself.
+import { ERROR_LINE, PICK_HTML_LIMIT, PICK_LINE } from "../prototype-template/riffbook-plugin.js";
 
 /** What the sandbox lets a command do: the settings `srt` reads. */
 export interface SandboxRules {
@@ -38,6 +42,8 @@ export interface PrototypeServerWorld {
 export interface PrototypeServerCalls {
   ready(url: string): void;
   error(message: string): void;
+  /** The owner picked an element in the prototype's page, in pick mode. */
+  pick(element: PickedElement): void;
 }
 
 /** The package registry the install may reach: the only network a prototype's processes get. */
@@ -54,8 +60,11 @@ function installed(world: PrototypeServerWorld, folder: string): boolean {
   return finished !== undefined && (wanted === undefined || wanted <= finished);
 }
 
-/** What Riffbook's Vite plugin prints before each error's JSON. Kept in step with `riffbook-plugin.js`. */
-const ERROR_LINE = "riffbook:error";
+/**
+ * The most of a picked element's source location and selector passed on. The plugin's are far
+ * shorter; the page is a Job's code, and these go into every Job's turn and the transcript.
+ */
+const PICK_NAME_LIMIT = 500;
 
 /**
  * Starts the dev server for the prototype in `folder`. `PATH` is the owner's login shell's, where
@@ -126,6 +135,11 @@ export function startPrototypeServer(
       lines((line) => {
         viteOutput += line + "\n";
         if (line.startsWith(ERROR_LINE + " ")) return report(pluginError(line.slice(ERROR_LINE.length + 1)));
+        if (line.startsWith(PICK_LINE + " ")) {
+          const element = pickedElement(line.slice(PICK_LINE.length + 1));
+          if (element && !stopped) calls.pick(element);
+          return;
+        }
         if (!answered && line.includes(url.slice(0, -1))) {
           answered = true;
           if (!stopped) calls.ready(url);
@@ -195,6 +209,34 @@ function pluginError(json: string): string {
   } catch {
     return `Error:\n${json}`;
   }
+}
+
+/**
+ * The element of a `riffbook:pick` line's JSON, or undefined if it is not one: the page is code a
+ * Job wrote, so what it sends is checked here. Its HTML is cut to the plugin's limit.
+ */
+function pickedElement(json: string): PickedElement | undefined {
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (typeof data !== "object" || data === null) return undefined;
+  const { loc, selector, html, bounds } = data as Record<string, unknown>;
+  if (loc !== null && typeof loc !== "string") return undefined;
+  if (typeof selector !== "string" || typeof html !== "string") return undefined;
+  if (typeof bounds !== "object" || bounds === null) return undefined;
+  const { x, y, width, height } = bounds as Record<string, unknown>;
+  const numbers = [x, y, width, height];
+  if (!numbers.every((n) => typeof n === "number" && Number.isFinite(n))) return undefined;
+  const cut = (text: string, limit: number) => (text.length > limit + 1 ? text.slice(0, limit) + "…" : text);
+  return {
+    loc: loc === null ? null : cut(loc, PICK_NAME_LIMIT),
+    selector: cut(selector, PICK_NAME_LIMIT),
+    html: cut(html, PICK_HTML_LIMIT),
+    bounds: { x: x as number, y: y as number, width: width as number, height: height as number },
+  };
 }
 
 /** Turns chunks of output into whole lines, without ANSI colour codes. */

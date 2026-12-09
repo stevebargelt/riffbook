@@ -35,6 +35,7 @@ import {
   ENGINE_PORT,
   FOLDER_CHOSEN,
   PROTOTYPE_ERROR,
+  PROTOTYPE_PICK,
   PROTOTYPE_READY,
   PROTOTYPE_SCREENSHOT,
   PROTOTYPE_SCREENSHOT_TAKEN,
@@ -86,9 +87,9 @@ function stopPrototypeServers(): void {
 function placeWebView(sender: WebContents, message: unknown): void {
   const web = webViews.get(sender);
   if (!web) return;
-  const { url, bounds } = (message ?? {}) as { url?: unknown; bounds?: unknown };
+  const { url, bounds, picking } = (message ?? {}) as { url?: unknown; bounds?: unknown; picking?: unknown };
   const known = typeof url === "string" && [...prototypeUrls.values()].includes(url);
-  if (known && isBounds(bounds)) web.show(url, bounds);
+  if (known && isBounds(bounds)) web.show(url, bounds, picking === true);
   else web.hide();
 }
 
@@ -136,6 +137,7 @@ function startPrototype(host: UtilityProcess, id: unknown, folder: string, PATH:
         host.postMessage({ type: PROTOTYPE_READY, id, url });
       },
       error: (message) => host.postMessage({ type: PROTOTYPE_ERROR, id, message }),
+      pick: (element) => host.postMessage({ type: PROTOTYPE_PICK, id, element }),
     },
   );
   prototypeServers.set(id, server);
