@@ -11,9 +11,11 @@ import * as path from "node:path";
 import type { Clock, SessionAdapters } from "../engine/adapters";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
+import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
+import { homeApps } from "./home-agents";
 import { newProjectCreator, type RunGh } from "./new-project";
-import { inspectFolder, scanRepos } from "./project-folders";
+import { inspectFolder } from "./project-folders";
 import { sdkJobs } from "./sdk-jobs";
 
 const systemClock: Clock = {
@@ -79,9 +81,12 @@ export function realAdapters(): SessionAdapters {
   return {
     clock: systemClock,
     projects: {
-      scan: () => scanRepos(codeDir),
+      apps: () => homeApps(home()),
       inspect: inspectFolder,
       chooseFolder: folderDialog(),
+      githubRemote: (folder) => githubRemote(folder, run(30_000)),
+      // The installer fetches, pushes and opens a pull request: it can take minutes.
+      adopt: repoAdopter({ homeDir: home(), run: run(600_000) }),
       newProjectPath: (name) => path.join(codeDir, name),
       create: newProjectCreator({ codeDir, homeDir: home(), gh }),
     },
@@ -103,15 +108,27 @@ export function realAdapters(): SessionAdapters {
   };
 }
 
-/** The owner's `gh`, found on their login shell's PATH, never prompting: it fails instead. */
-const gh: RunGh = (args, cwd) =>
-  new Promise((resolve, reject) => {
-    const env = { ...process.env, PATH: loginShellPath() ?? process.env.PATH, GH_PROMPT_DISABLED: "1" };
-    execFile("gh", args, { cwd, env, timeout: 120_000 }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout);
-      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-      reject(new Error(missing ? "the GitHub CLI (gh) is not installed" : stderr.trim() || error.message));
+/**
+ * Runs the owner's tools (`git`, `gh`, the Kit's installer) on their login shell's PATH, with no
+ * terminal to prompt on, giving up after `timeout` ms.
+ */
+const run =
+  (timeout: number): RunTool =>
+  (file, args, options) =>
+    new Promise((resolve, reject) => {
+      const env = { ...process.env, PATH: loginShellPath() ?? process.env.PATH, ...options.env };
+      const child = execFile(file, args, { cwd: options.cwd, env, timeout }, (error, stdout, stderr) => {
+        if (!error) return resolve(stdout);
+        const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+        reject(new Error(missing ? `${file} is not installed` : stderr.trim() || error.message));
+      });
+      child.stdin?.end();
     });
+
+/** The owner's `gh`, never prompting: it fails instead. */
+const gh: RunGh = (args, cwd) =>
+  run(120_000)("gh", args, { cwd, env: { GH_PROMPT_DISABLED: "1" } }).catch((error: Error) => {
+    throw error.message === "gh is not installed" ? new Error("the GitHub CLI (gh) is not installed") : error;
   });
 
 /** Asks the main process to show the folder dialog, and waits for its answer. */

@@ -1,4 +1,5 @@
-// The real app data and Project scan, against a temporary folder standing in for the disk.
+// The real app data, home's AGENTS.md, "New project…" and "Adopt repo…", against a temporary
+// folder standing in for the disk.
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,9 +8,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { SessionRecord } from "../engine/adapters";
 import { createSessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
+import { githubRemote, githubRepoUrl, kitClone, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
+import { homeApps } from "./home-agents";
 import { newProjectCreator, type RunGh } from "./new-project";
-import { inspectFolder, scanRepos } from "./project-folders";
+import { inspectFolder } from "./project-folders";
 
 const made: string[] = [];
 afterEach(() => {
@@ -38,13 +41,11 @@ describe("app data on disk", () => {
     const root = tempDir();
     fileAppData(root).saveSession(record());
     fileAppData(root).saveSession(record({ id: "1", projectPath: "/Users/owner/code/ledger" }));
-    fileAppData(root).setAddedFolders(["/Volumes/work/side"]);
 
     const reopened = fileAppData(root);
 
     expect(reopened.sessions("/Users/owner/code/recipes")).toEqual([record()]);
     expect(reopened.sessions("/Users/owner/code/ledger")).toHaveLength(1);
-    expect(reopened.addedFolders()).toEqual(["/Volumes/work/side"]);
   });
 
   it("replaces a Session's record when it is saved again, leaving no partial files", () => {
@@ -62,7 +63,6 @@ describe("app data on disk", () => {
     const root = tempDir();
     const appData = fileAppData(root);
     expect(appData.sessions("/Users/owner/code/recipes")).toEqual([]);
-    expect(appData.addedFolders()).toEqual([]);
 
     appData.saveSession(record());
     const dir = path.join(root, "projects", encodeURIComponent("/Users/owner/code/recipes"));
@@ -85,14 +85,16 @@ describe("app data on disk", () => {
 
   it("never numbers a new Session over a record it cannot read", () => {
     const root = tempDir();
-    const code = tempDir();
-    mkdirSync(path.join(code, "recipes", ".git"), { recursive: true });
-    const dir = path.join(root, "projects", encodeURIComponent(path.join(code, "recipes")));
+    const home = tempDir();
+    const recipes = path.join(home, "code", "recipes");
+    mkdirSync(path.join(recipes, ".git"), { recursive: true });
+    writeFileSync(path.join(home, "AGENTS.md"), "- recipes: `~/code/recipes`\n");
+    const dir = path.join(root, "projects", encodeURIComponent(recipes));
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "1.json"), "{ not json");
-    const engine = startEngine(root, code);
+    const engine = startEngine(root, home);
 
-    engine.pickProject(path.join(code, "recipes"));
+    engine.pickProject(recipes);
     engine.newSession();
 
     expect(engine.viewModel().screen).toMatchObject({ kind: "session", session: { id: "2" } });
@@ -101,16 +103,17 @@ describe("app data on disk", () => {
 
   it("keeps a Session and its transcript across a restart of the engine on real files", () => {
     const root = tempDir();
-    const code = tempDir();
-    mkdirSync(path.join(code, "recipes", ".git"), { recursive: true });
-    const start = () => startEngine(root, code);
+    const home = tempDir();
+    mkdirSync(path.join(home, "code", "recipes", ".git"), { recursive: true });
+    writeFileSync(path.join(home, "AGENTS.md"), "- recipes: `~/code/recipes`\n");
+    const start = () => startEngine(root, home);
     const first = start();
-    first.pickProject(path.join(code, "recipes"));
+    first.pickProject(path.join(home, "code", "recipes"));
     first.newSession();
     first.typedTurn("kept on disk");
 
     const engine = start();
-    engine.pickProject(path.join(code, "recipes"));
+    engine.pickProject(path.join(home, "code", "recipes"));
     engine.openSession("1");
 
     const screen = engine.viewModel().screen;
@@ -120,33 +123,75 @@ describe("app data on disk", () => {
   });
 });
 
-/** An engine on the real app data under `root` and the real scan of `code`; the rest are fakes. */
-function startEngine(root: string, code: string) {
+/** An engine on the real app data under `root` and the real apps of `home`; the rest are fakes. */
+function startEngine(root: string, home: string) {
   const fakes = createFakeAdapters({ startAt: 1_000 });
   return createSessionEngine({
     ...fakes.adapters,
     appData: fileAppData(root),
-    projects: { ...fakes.adapters.projects, scan: () => scanRepos(code), inspect: inspectFolder },
+    projects: { ...fakes.adapters.projects, apps: () => homeApps(home), inspect: inspectFolder },
   });
 }
 
-describe("Projects on disk", () => {
-  it("lists the folders under ~/code that hold a .git, and nothing else", () => {
-    const code = tempDir();
-    mkdirSync(path.join(code, "recipes", ".git"), { recursive: true });
-    mkdirSync(path.join(code, "worktree-app"), { recursive: true });
-    writeFileSync(path.join(code, "worktree-app", ".git"), "gitdir: elsewhere");
-    mkdirSync(path.join(code, "notes"), { recursive: true });
-    writeFileSync(path.join(code, "README.md"), "");
+describe("Projects on disk: home's AGENTS.md", () => {
+  it("no longer lists a folder an earlier Riffbook added, and shows its Sessions again once it is listed", () => {
+    const root = tempDir();
+    const home = tempDir();
+    const side = path.join(home, "work", "side");
+    mkdirSync(path.join(side, ".git"), { recursive: true });
+    writeFileSync(path.join(root, "added-folders.json"), JSON.stringify([side]));
+    fileAppData(root).saveSession(record({ projectPath: side }));
 
-    expect(scanRepos(code).sort((a, b) => a.name.localeCompare(b.name))).toEqual([
-      { name: "recipes", path: path.join(code, "recipes") },
-      { name: "worktree-app", path: path.join(code, "worktree-app") },
+    expect(startEngine(root, home).viewModel().screen).toEqual({ kind: "projects", projects: [] });
+    writeFileSync(path.join(home, "AGENTS.md"), "- side: `~/work/side`, https://github.com/owner/side\n");
+    const engine = startEngine(root, home);
+    engine.pickProject(side);
+
+    const screen = engine.viewModel().screen;
+    expect(screen.kind === "project" && screen.sessions.map((s) => s.title)).toEqual(["hello"]);
+    expect(readFileSync(path.join(root, "added-folders.json"), "utf8")).toBe(JSON.stringify([side]));
+  });
+
+  it("lists each app with a pointer line whose folder exists, named as the line names it, and nothing else", () => {
+    const home = tempDir();
+    for (const name of ["recipes", "ledger", "scratch"])
+      mkdirSync(path.join(home, "code", name, ".git"), { recursive: true });
+    mkdirSync(path.join(home, "work", "side"), { recursive: true });
+    writeFileSync(
+      path.join(home, "AGENTS.md"),
+      [
+        "# Home",
+        "",
+        "- recipes: `~/code/recipes`, https://github.com/owner/recipes",
+        "- Ledger app: `~/code/ledger`",
+        `* side: \`${path.join(home, "work", "side")}\` (adopted)`,
+        "- gone: `~/code/gone`, https://github.com/owner/gone",
+        "- notes in `~/code/scratch` are not a pointer line",
+        "Run `~/code/scratch` by hand.",
+        "",
+      ].join("\r\n"),
+    );
+
+    expect(homeApps(home)).toEqual([
+      { name: "recipes", path: path.join(home, "code", "recipes") },
+      { name: "Ledger app", path: path.join(home, "code", "ledger") },
+      { name: "side", path: path.join(home, "work", "side") },
     ]);
   });
 
-  it("lists nothing when ~/code is missing", () => {
-    expect(scanRepos(path.join(tempDir(), "code"))).toEqual([]);
+  it("lists the apps of an Apps table, as the Kit's create-home writes it", () => {
+    const home = tempDir();
+    mkdirSync(path.join(home, "code", "pocket"), { recursive: true });
+    writeFileSync(
+      path.join(home, "AGENTS.md"),
+      "## Apps\n\n| App | Where |\n|---|---|\n| pocket | `~/code/pocket` |\n| (none yet) | |\n",
+    );
+
+    expect(homeApps(home)).toEqual([{ name: "pocket", path: path.join(home, "code", "pocket") }]);
+  });
+
+  it("lists nothing when home has no AGENTS.md", () => {
+    expect(homeApps(tempDir())).toEqual([]);
   });
 
   it("takes any existing folder as a Project, named for it, and refuses a file or a missing path", () => {
@@ -196,7 +241,7 @@ describe('"New project…" on disk', () => {
     expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
       "# Home\n\n- recipes: `~/code/recipes`\n- plants: `~/code/plants`, https://github.com/owner/plants\n",
     );
-    expect(scanRepos(codeDir)).toEqual([project]);
+    expect(homeApps(home)).toEqual([project]);
   });
 
   it("makes home's AGENTS.md when there is none", async () => {
@@ -265,7 +310,7 @@ describe('"New project…" on disk', () => {
     await expect(newProjectCreator({ codeDir, homeDir: home, gh: standInGh().gh })("ledger")).rejects.toThrow(
       "Add `- ledger: `~/code/ledger`, https://github.com/owner/ledger` to it yourself.",
     );
-    expect(scanRepos(codeDir).map((p) => p.name)).toEqual(["ledger", "plants"]);
+    expect(readdirSync(codeDir).sort()).toEqual(["ledger", "plants"]);
   });
 
   it("adds a pointer line once, after a last line with no newline or with CRLF, and without a URL when gh prints none", async () => {
@@ -288,5 +333,174 @@ describe('"New project…" on disk', () => {
     expect(readFileSync(agents, "utf8")).toBe(
       "# Home\r\n- plants: `~/code/plants`, https://github.com/owner/plants\n- ledger: `~/code/ledger`\n",
     );
+  });
+});
+
+describe('"Adopt repo…" on disk', () => {
+  const REMOTE = "https://github.com/owner/side";
+
+  it("reads a clone's GitHub remote in each form git keeps it, and none for another host", () => {
+    for (const url of [
+      "https://github.com/owner/side",
+      "https://github.com/owner/side.git",
+      "https://token@github.com/owner/side.git\n",
+      "git@github.com:owner/side.git",
+      "ssh://git@github.com/owner/side.git",
+    ]) {
+      expect(githubRepoUrl(url)).toBe(REMOTE);
+    }
+    expect(githubRepoUrl("https://gitlab.com/owner/side.git")).toBeUndefined();
+    expect(githubRepoUrl("/srv/git/side.git")).toBeUndefined();
+  });
+
+  it("asks git for a clone's origin, and finds none when git fails or the folder is not the top of a clone", async () => {
+    const clone = tempDir();
+    mkdirSync(path.join(clone, ".git"));
+    mkdirSync(path.join(clone, "src"));
+    const calls: Array<{ file: string; args: string[] }> = [];
+    const run =
+      (answer: () => string): RunTool =>
+      async (file, args) => {
+        calls.push({ file, args });
+        return answer();
+      };
+    const origin = run(() => "git@github.com:owner/side.git\n");
+
+    expect(await githubRemote(clone, origin)).toBe(REMOTE);
+    expect(calls).toEqual([{ file: "git", args: ["-C", clone, "remote", "get-url", "origin"] }]);
+    expect(await githubRemote(path.join(clone, "src"), origin)).toBeUndefined();
+    const noOrigin = run(() => {
+      throw new Error("error: No such remote 'origin'");
+    });
+    expect(await githubRemote(clone, noOrigin)).toBeUndefined();
+    expect(calls).toHaveLength(2);
+  });
+
+  /** A home with the Kit cloned at `~/code/stevieb-kit` (its installer a stand-in) and a clone at `~/work/side`. */
+  function adoptHome(agents = "# Home\n") {
+    const home = tempDir();
+    const installer = path.join(
+      home,
+      "code",
+      "stevieb-kit",
+      "runners",
+      "github-actions",
+      "bin",
+      "install-agent-action",
+    );
+    mkdirSync(path.dirname(installer), { recursive: true });
+    writeFileSync(installer, "#!/bin/sh\n", { mode: 0o755 });
+    mkdirSync(path.join(home, "work", "side", ".git"), { recursive: true });
+    writeFileSync(path.join(home, "AGENTS.md"), agents);
+    return { home, installer, project: { name: "side", path: path.join(home, "work", "side") } };
+  }
+
+  /** Stands in for running the installer: records each run, and prints `output` or fails with `fail`. */
+  function standInRun(options: { output?: string; fail?: string } = {}) {
+    const runs: Array<{ file: string; args: string[]; cwd: string; env: Record<string, string> }> = [];
+    const run: RunTool = async (file, args, { cwd, env }) => {
+      runs.push({ file, args, cwd, env });
+      if (options.fail) throw new Error(options.fail);
+      return (
+        options.output ?? "workflows: https://github.com/owner/side/pull/7\nlabel ready-for-agent: created\n"
+      );
+    };
+    return { run, runs };
+  }
+
+  it("adds the pointer line, then runs the Kit's installer with AGENT_HELPERS at home's bin/, and returns its PR link", async () => {
+    const { home, installer, project } = adoptHome();
+    const { run, runs } = standInRun();
+
+    const installed = await repoAdopter({ homeDir: home, run })(project, REMOTE);
+
+    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n- side: `~/work/side`, https://github.com/owner/side\n",
+    );
+    expect(runs).toEqual([
+      {
+        file: installer,
+        args: ["side"],
+        cwd: home,
+        env: {
+          AGENT_CLONE_ROOT: path.join(home, "work"),
+          AGENT_HELPERS: path.join(home, "bin"),
+          GH_PROMPT_DISABLED: "1",
+        },
+      },
+    ]);
+    expect(installed).toEqual({
+      prUrl: "https://github.com/owner/side/pull/7",
+      output: "workflows: https://github.com/owner/side/pull/7\nlabel ready-for-agent: created\n",
+    });
+    expect(homeApps(home)).toEqual([project]);
+  });
+
+  it("finds no PR link when the installer opened none", async () => {
+    const { home, project } = adoptHome();
+    const { run } = standInRun({ output: "workflows: up to date on origin/main\n" });
+
+    expect((await repoAdopter({ homeDir: home, run })(project, REMOTE)).prUrl).toBeUndefined();
+  });
+
+  it("runs the installer from the Kit clone home's AGENTS.md names", async () => {
+    const { home, project } = adoptHome();
+    const kit = path.join(home, "src", "kit");
+    writeFileSync(
+      path.join(home, "AGENTS.md"),
+      `## The Kit\n\nThe Kit's clone on this machine: \`${kit}\`.\n`,
+    );
+    const installer = path.join(kit, "runners", "github-actions", "bin", "install-agent-action");
+    mkdirSync(path.dirname(installer), { recursive: true });
+    writeFileSync(installer, "#!/bin/sh\n", { mode: 0o755 });
+    const { run, runs } = standInRun();
+
+    await repoAdopter({ homeDir: home, run })(project, REMOTE);
+
+    expect(kitClone(home)).toBe(kit);
+    expect(runs.map((r) => r.file)).toEqual([installer]);
+  });
+
+  it("changes nothing when the Kit's installer is missing, and says where it looked", async () => {
+    const { home, installer, project } = adoptHome();
+    rmSync(installer);
+    const { run, runs } = standInRun();
+
+    await expect(repoAdopter({ homeDir: home, run })(project, REMOTE)).rejects.toThrow(
+      "the Kit's install-agent-action is not at ~/code/stevieb-kit/runners/github-actions/bin/install-agent-action.",
+    );
+    expect(runs).toEqual([]);
+    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe("# Home\n");
+  });
+
+  it("says the pointer line is in and how to finish when the installer fails, and adds the line once on a retry", async () => {
+    const { home, project } = adoptHome();
+
+    await expect(
+      repoAdopter({
+        homeDir: home,
+        run: standInRun({ fail: "push of ci/agent-runner failed; nothing opened" }).run,
+      })(project, REMOTE),
+    ).rejects.toThrow(
+      "added its pointer line to ~/AGENTS.md, but install-agent-action failed (push of ci/agent-runner failed; nothing opened). To finish, run " +
+        "`AGENT_CLONE_ROOT=~/work AGENT_HELPERS=~/bin ~/code/stevieb-kit/runners/github-actions/bin/install-agent-action side` in a terminal, or try again",
+    );
+    await repoAdopter({ homeDir: home, run: standInRun().run })(project, REMOTE);
+
+    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n- side: `~/work/side`, https://github.com/owner/side\n",
+    );
+  });
+
+  it("runs nothing when home's AGENTS.md cannot be written", async () => {
+    const { home, project } = adoptHome();
+    rmSync(path.join(home, "AGENTS.md"));
+    mkdirSync(path.join(home, "AGENTS.md"));
+    const { run, runs } = standInRun();
+
+    await expect(repoAdopter({ homeDir: home, run })(project, REMOTE)).rejects.toThrow(
+      /^could not add its pointer line to ~\/AGENTS.md \(.*\); nothing was installed$/,
+    );
+    expect(runs).toEqual([]);
   });
 });

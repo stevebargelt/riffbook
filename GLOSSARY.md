@@ -10,7 +10,7 @@
 
 **Done**: a **Session** whose **Spec** is closed, every Ticket built. A change after that is a new Session.
 
-**Project**: the one codebase a **Session** is about, either an existing app or a new one.
+**Project**: the one codebase a **Session** is about, either an existing app or a new one: an app listed in home's `AGENTS.md`, which the agent runner can build.
 _Avoid_: workspace
 
 **Skill**: a packaged way of working an agent can follow (grilling, wayfinder, triage, prototype), from the owner's installed plugins.

@@ -6,7 +6,8 @@ export type RendererMessage =
   | { type: "typed-turn"; text: string }
   | { type: "show-projects" }
   | { type: "pick-project"; path: string }
-  | { type: "add-folder" }
+  | { type: "adopt-repo" }
+  | { type: "confirm-adopt" }
   | { type: "new-project" }
   | { type: "name-new-project"; name: string }
   | { type: "create-new-project" }
@@ -47,8 +48,10 @@ function act(engine: SessionEngine, message: RendererMessage): void {
       return engine.showProjects();
     case "pick-project":
       return engine.pickProject(message.path);
-    case "add-folder":
-      return void engine.addFolder();
+    case "adopt-repo":
+      return void engine.adoptRepo();
+    case "confirm-adopt":
+      return void engine.confirmAdopt();
     case "new-project":
       return engine.newProject();
     case "name-new-project":
@@ -79,7 +82,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
     case "name-new-project":
       return typeof name === "string" ? { type: "name-new-project", name } : undefined;
     case "show-projects":
-    case "add-folder":
+    case "adopt-repo":
+    case "confirm-adopt":
     case "new-project":
     case "create-new-project":
     case "show-project":

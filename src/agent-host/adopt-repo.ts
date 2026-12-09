@@ -1,0 +1,107 @@
+// "Adopt repo…" for real: a local clone of a GitHub repo becomes a Project by getting its pointer
+// line in home's `AGENTS.md` and the agent runner, installed by the Kit's `install-agent-action`.
+
+import { readFileSync, statSync } from "node:fs";
+import * as path from "node:path";
+import type { Installed, ProjectRef } from "../engine/adapters";
+import { addPointerLine, homeAgents, pointerLine, shownPath } from "./home-agents";
+
+/**
+ * Runs the program `file` with `args` in `cwd`, with `env` added to the environment; resolves to
+ * what it printed, rejects with an Error saying why it failed.
+ */
+export type RunTool = (
+  file: string,
+  args: string[],
+  options: { cwd: string; env: Record<string, string> },
+) => Promise<string>;
+
+/** The installer, inside the Kit's clone. */
+const INSTALLER = path.join("runners", "github-actions", "bin", "install-agent-action");
+
+/** The repo a git remote URL names, as `https://github.com/<owner>/<repo>`; undefined when not on GitHub. */
+export function githubRepoUrl(remote: string): string | undefined {
+  const match = remote
+    .trim()
+    .match(
+      /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+    );
+  return match ? `https://github.com/${match[1]}/${match[2]}` : undefined;
+}
+
+/**
+ * The GitHub repo the clone at `folder` pushes to (its `origin`, as the installer reads it), or
+ * undefined: also for a folder inside a clone, which the installer cannot run on.
+ */
+export async function githubRemote(folder: string, run: RunTool): Promise<string | undefined> {
+  if (!statSync(path.join(folder, ".git"), { throwIfNoEntry: false })) return undefined;
+  try {
+    return githubRepoUrl(
+      await run("git", ["-C", folder, "remote", "get-url", "origin"], { cwd: folder, env: {} }),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Where the Kit's clone is: the one home's `AGENTS.md` names ("The Kit's clone on this machine:
+ * `<path>`", as the Kit's create-home writes it), else `~/code/stevieb-kit`.
+ */
+export function kitClone(homeDir: string): string {
+  let text = "";
+  try {
+    text = readFileSync(homeAgents(homeDir), "utf8");
+  } catch {
+    // No AGENTS.md: the default.
+  }
+  const named = text.match(/The Kit's clone on this machine: `([^`]+)`/)?.[1];
+  const where = named ?? "~/code/stevieb-kit";
+  return where.startsWith("~/") ? path.join(homeDir, where.slice(2)) : where;
+}
+
+/**
+ * Adopts the clone `project` of the GitHub repo `remote`: adds its pointer line to `homeDir`'s
+ * `AGENTS.md` (once), then runs the Kit's `install-agent-action <folder name>` with
+ * `AGENT_CLONE_ROOT` set to the clone's parent folder and `AGENT_HELPERS` to `homeDir/bin`.
+ * Refuses, writing nothing, when the installer is not in the Kit's clone. Resolves to what the
+ * installer printed and the pull request it names.
+ */
+export function repoAdopter(options: { homeDir: string; run: RunTool }) {
+  const { homeDir, run } = options;
+  const shown = (file: string) => shownPath(homeDir, file);
+
+  return async (project: ProjectRef, remote: string): Promise<Installed> => {
+    const installer = path.join(kitClone(homeDir), INSTALLER);
+    if (!statSync(installer, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(
+        `the Kit's install-agent-action is not at ${shown(installer)}. Clone the Kit there, or name its clone in ${shown(homeAgents(homeDir))}; nothing was changed`,
+      );
+    }
+    try {
+      addPointerLine(homeDir, pointerLine(homeDir, project.name, project.path, remote));
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `could not add its pointer line to ${shown(homeAgents(homeDir))} (${why}); nothing was installed`,
+      );
+    }
+    const app = path.basename(project.path);
+    const env = {
+      AGENT_CLONE_ROOT: path.dirname(project.path),
+      AGENT_HELPERS: path.join(homeDir, "bin"),
+      GH_PROMPT_DISABLED: "1",
+    };
+    let output: string;
+    try {
+      output = await run(installer, [app], { cwd: homeDir, env });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `added its pointer line to ${shown(homeAgents(homeDir))}, but install-agent-action failed (${why}). ` +
+          `To finish, run \`AGENT_CLONE_ROOT=${shown(env.AGENT_CLONE_ROOT)} AGENT_HELPERS=${shown(env.AGENT_HELPERS)} ${shown(installer)} ${app}\` in a terminal, or try again`,
+      );
+    }
+    return { prUrl: output.match(/https:\/\/github\.com\/\S+?\/pull\/\d+/)?.[0], output };
+  };
+}

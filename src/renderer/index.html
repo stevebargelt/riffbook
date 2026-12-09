@@ -14,11 +14,11 @@
     <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
     <main class="screen picker" id="projects-screen" hidden>
       <h1>Pick a Project</h1>
-      <p class="hint">Git repos under ~/code, and folders you have added.</p>
+      <p class="hint">The apps in ~/AGENTS.md: the repos the agent runner can build.</p>
       <ul class="list" id="project-list"></ul>
       <div class="actions">
         <button type="button" id="new-project">New project…</button>
-        <button type="button" id="add-folder">Add folder…</button>
+        <button type="button" id="adopt-repo">Adopt repo…</button>
       </div>
     </main>
     <main class="screen new-project" id="new-project-screen" hidden>
@@ -47,6 +47,35 @@
         <div class="actions">
           <button type="button" id="new-project-create">Create public repo</button>
           <button type="button" id="new-project-back">Change name</button>
+        </div>
+      </section>
+    </main>
+    <main class="screen adopt" id="adopt-screen" hidden>
+      <h1>Adopt <span id="adopt-name"></span></h1>
+      <p class="hint" id="adopt-path"></p>
+      <p class="notice" id="adopt-error" role="alert" hidden></p>
+      <section class="confirm" id="adopt-confirm" aria-label="Confirm adopting the repo" hidden>
+        <p>One click will, for <code id="adopt-remote"></code>:</p>
+        <ul>
+          <li>add its pointer line to <code>~/AGENTS.md</code>, so it is listed as a Project</li>
+          <li>
+            run the Kit's <code>install-agent-action</code> for it, which opens a pull request with the agent
+            runner's workflows and creates its labels
+          </li>
+        </ul>
+        <div class="actions">
+          <button type="button" id="adopt-go">Adopt repo</button>
+        </div>
+      </section>
+      <section class="confirm" id="adopt-done" aria-label="Adopted" hidden>
+        <p id="adopt-pr-line">The installer's pull request: <code id="adopt-pr"></code></p>
+        <p id="adopt-no-pr">The installer opened no pull request; what it printed is below.</p>
+        <h2 class="group">Left for you</h2>
+        <ol class="checklist" id="adopt-checklist"></ol>
+        <h2 class="group">What the installer printed</h2>
+        <pre class="activity" id="adopt-output"></pre>
+        <div class="actions">
+          <button type="button" id="adopt-open">Open the Project</button>
         </div>
       </section>
     </main>

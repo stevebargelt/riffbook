@@ -1,4 +1,4 @@
-// Riffbook's app data on disk: the added folders, and each Session's record and transcript,
+// Riffbook's app data on disk: each Session's record and transcript,
 // in a folder per Project under Riffbook's own app-data folder (never inside a Project, so
 // nothing here is ever committed). Audio is never written.
 
@@ -8,20 +8,13 @@ import type { AppData, SessionRecord } from "../engine/adapters";
 
 /**
  * App data kept under `root` (Electron's userData folder):
- * `added-folders.json`, and `projects/<the Project's path, URI-encoded>/<Session id>.json`.
+ * `projects/<the Project's path, URI-encoded>/<Session id>.json`. An `added-folders.json` from an
+ * earlier Riffbook ("Add folder…") is left alone and no longer read: the Projects are home's apps.
  */
 export function fileAppData(root: string): AppData {
-  const foldersFile = path.join(root, "added-folders.json");
   const projectDir = (projectPath: string) => path.join(root, "projects", encodeURIComponent(projectPath));
 
   return {
-    addedFolders() {
-      const folders = readJson(foldersFile);
-      return Array.isArray(folders) ? folders.filter((f): f is string => typeof f === "string") : [];
-    },
-    setAddedFolders(paths) {
-      writeJson(foldersFile, paths);
-    },
     sessions(projectPath) {
       const dir = projectDir(projectPath);
       return recordFiles(dir)
