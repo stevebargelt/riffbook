@@ -13,7 +13,10 @@ import { createFakeAdapters } from "../engine/fakes";
 import { fileAppData } from "./app-data";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder, scanRepos } from "./project-folders";
-import { prototypeWorktree, type RunGit } from "./prototype-worktree";
+import { prototypeWorktree, TEMPLATE_COMMIT, type RunGit } from "./prototype-worktree";
+
+/** Riffbook's prototype template, as the build ships it. */
+const PROTOTYPE_TEMPLATE = path.join(__dirname, "..", "prototype-template");
 
 const made: string[] = [];
 afterEach(() => {
@@ -448,9 +451,16 @@ describe('"New project…" on disk', () => {
 });
 
 describe("a Session's prototype worktree", () => {
+  // The owner's git, with the name and email their config would give it.
+  const identity = {
+    GIT_AUTHOR_NAME: "Owner",
+    GIT_AUTHOR_EMAIL: "owner@example.com",
+    GIT_COMMITTER_NAME: "Owner",
+    GIT_COMMITTER_EMAIL: "owner@example.com",
+  };
   const git: RunGit = (args, cwd) =>
     new Promise((resolve, reject) =>
-      execFile("git", args, { cwd }, (error, stdout, stderr) =>
+      execFile("git", args, { cwd, env: { ...process.env, ...identity } }, (error, stdout, stderr) =>
         error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout),
       ),
     );
@@ -471,20 +481,28 @@ describe("a Session's prototype worktree", () => {
     );
     await git(["remote", "add", "origin", remote], project);
     await git(["push", "origin", "main"], project);
-    return { root, remote, project, worktreesDir: path.join(root, "code", "worktrees") };
+    return {
+      root,
+      remote,
+      project,
+      worktreesDir: path.join(root, "code", "worktrees"),
+      templateDir: PROTOTYPE_TEMPLATE,
+    };
   }
 
   it("makes ~/code/worktrees/<app>/riffbook-<session> on riffbook/<session> and pushes the branch", async () => {
-    const { remote, project, worktreesDir } = await plantsRepo();
+    const { remote, project, worktreesDir, templateDir } = await plantsRepo();
 
     const made = await prototypeWorktree(
-      { worktreesDir, git },
+      { worktreesDir, templateDir, git },
       { purpose: "the watering screen", projectPath: project, sessionId: "7" },
     );
 
-    expect(made).toEqual({ path: path.join(worktreesDir, "plants", "riffbook-7"), branch: "riffbook/7" });
+    const folder = path.join(worktreesDir, "plants", "riffbook-7");
+    expect(made).toEqual({ path: folder, prototype: path.join(folder, "prototype"), branch: "riffbook/7" });
     expect((await git(["branch", "--show-current"], made.path)).trim()).toBe("riffbook/7");
-    expect((await git(["--git-dir", remote, "rev-parse", "riffbook/7"], project)).trim()).toBe(
+    // Pushed: main, and the template's commit on top.
+    expect((await git(["--git-dir", remote, "rev-parse", "riffbook/7~1"], project)).trim()).toBe(
       (await git(["rev-parse", "main"], project)).trim(),
     );
     expect((await git(["rev-parse", "--abbrev-ref", "@{upstream}"], made.path)).trim()).toBe(
@@ -492,10 +510,60 @@ describe("a Session's prototype worktree", () => {
     );
   });
 
-  it("reuses the worktree the next time, pushing what was committed in it", async () => {
-    const { remote, project, worktreesDir } = await plantsRepo();
+  it("starts the prototype from Riffbook's template, in the worktree's prototype folder, committed and pushed", async () => {
+    const { remote, project, worktreesDir, templateDir } = await plantsRepo();
+
+    const made = await prototypeWorktree(
+      { worktreesDir, templateDir, git },
+      { purpose: "the watering screen", projectPath: project, sessionId: "7" },
+    );
+
+    const pushed = (await git(["--git-dir", remote, "ls-tree", "-r", "--name-only", "riffbook/7"], project))
+      .trim()
+      .split("\n");
+    expect(pushed).toEqual(
+      expect.arrayContaining([
+        "README.md",
+        "prototype/.gitignore",
+        "prototype/index.html",
+        "prototype/package.json",
+        "prototype/riffbook-plugin.js",
+        "prototype/src/App.tsx",
+        "prototype/src/main.tsx",
+        "prototype/vite.config.ts",
+      ]),
+    );
+    expect(pushed).not.toContain("prototype/gitignore");
+    expect((await git(["--git-dir", remote, "log", "-1", "--format=%s", "riffbook/7"], project)).trim()).toBe(
+      TEMPLATE_COMMIT,
+    );
+    expect(readFileSync(path.join(made.prototype, "riffbook-plugin.js"), "utf8")).toBe(
+      readFileSync(path.join(templateDir, "riffbook-plugin.js"), "utf8"),
+    );
+    expect((await git(["status", "--porcelain"], made.path)).trim()).toBe("");
+  });
+
+  it("leaves the prototype as its Job wrote it when the worktree is reused", async () => {
+    const { project, worktreesDir, templateDir } = await plantsRepo();
     const request = { purpose: "the watering screen", projectPath: project, sessionId: "7" };
-    const first = await prototypeWorktree({ worktreesDir, git }, request);
+    const first = await prototypeWorktree({ worktreesDir, templateDir, git }, request);
+    writeFileSync(path.join(first.prototype, "src", "App.tsx"), "export const App = () => <h1>Water</h1>;\n");
+
+    await prototypeWorktree({ worktreesDir, templateDir, git }, request);
+
+    expect(readFileSync(path.join(first.prototype, "src", "App.tsx"), "utf8")).toBe(
+      "export const App = () => <h1>Water</h1>;\n",
+    );
+    expect((await git(["log", "--format=%s"], first.path)).trim().split("\n")).toEqual([
+      TEMPLATE_COMMIT,
+      "init",
+    ]);
+  });
+
+  it("reuses the worktree the next time, pushing what was committed in it", async () => {
+    const { remote, project, worktreesDir, templateDir } = await plantsRepo();
+    const request = { purpose: "the watering screen", projectPath: project, sessionId: "7" };
+    const first = await prototypeWorktree({ worktreesDir, templateDir, git }, request);
     writeFileSync(path.join(first.path, "App.tsx"), "export const App = () => null;\n");
     await git(["add", "App.tsx"], first.path);
     await git(
@@ -503,7 +571,7 @@ describe("a Session's prototype worktree", () => {
       first.path,
     );
 
-    const again = await prototypeWorktree({ worktreesDir, git }, request);
+    const again = await prototypeWorktree({ worktreesDir, templateDir, git }, request);
 
     expect(again).toEqual(first);
     expect((await git(["--git-dir", remote, "log", "-1", "--format=%s", "riffbook/7"], project)).trim()).toBe(
@@ -512,11 +580,14 @@ describe("a Session's prototype worktree", () => {
   });
 
   it("says why when the Project has no origin to push to", async () => {
-    const { project, worktreesDir } = await plantsRepo();
+    const { project, worktreesDir, templateDir } = await plantsRepo();
     await git(["remote", "remove", "origin"], project);
 
     await expect(
-      prototypeWorktree({ worktreesDir, git }, { purpose: "p", projectPath: project, sessionId: "7" }),
+      prototypeWorktree(
+        { worktreesDir, templateDir, git },
+        { purpose: "p", projectPath: project, sessionId: "7" },
+      ),
     ).rejects.toThrow(/origin/);
   });
 });

@@ -1,8 +1,9 @@
 // Bundles Riffbook's three processes (and the preload) into dist/, the layout
-// src/main/main.ts expects: main.js, preload.js, agent-host.js and renderer/.
+// src/main/main.ts expects: main.js, preload.js, agent-host.js and renderer/, with the
+// prototype template beside them in prototype-template/.
 
 import { build as esbuild } from "esbuild";
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, rm } from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,6 +51,10 @@ export async function build(outdir = path.join(root, "dist")) {
   for (const file of ["index.html", "styles.css", "mic-worklet.js"]) {
     await copyFile(path.join(root, "src/renderer", file), path.join(outdir, "renderer", file));
   }
+  // Riffbook's prototype template, which the agent host copies into each Session's worktree.
+  await cp(path.join(root, "src/prototype-template"), path.join(outdir, "prototype-template"), {
+    recursive: true,
+  });
   return outdir;
 }
 

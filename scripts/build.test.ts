@@ -486,7 +486,7 @@ describe("handing the renderer's port from process to process", () => {
     ]);
   });
 
-  it("the agent host makes a prototype Job's worktree in ~/code/worktrees with the owner's git, and pushes its branch", async () => {
+  it("the agent host makes a prototype Job's worktree in ~/code/worktrees with the owner's git, starts it from the prototype template, and pushes its branch", async () => {
     const sdk = standInAgentSdk();
     const home = ownerHome();
     const bin = tempDir("riffbook-bin-");
@@ -524,15 +524,24 @@ describe("handing the renderer's port from process to process", () => {
     expect(log()).toBe(
       `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `worktree add -b riffbook/${sessionId} ${worktree} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `add -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `commit -m chore: start the prototype from Riffbook's template in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `push --set-upstream origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
+    // Started from the prototype template the build ships beside the agent host.
+    const prototype = path.join(worktree, "prototype");
+    for (const file of ["package.json", "vite.config.ts", "riffbook-plugin.js", "src/App.tsx", ".gitignore"])
+      expect(existsSync(path.join(prototype, file)), file).toBe(true);
+    expect(readFileSync(path.join(prototype, "vite.config.ts"), "utf8")).toContain(
+      "plugins: [riffbook(), react()]",
+    );
 
-    // The prototype Job may write in its Session's worktree and nowhere else, and is told where it is.
+    // The prototype Job may write in its Session's prototype folder and nowhere else, and is told where it is.
     const builder = sdk.queries[2]!;
     const builderTools = builder.options.allowedTools as string[];
     expect(builderTools.filter((t) => /^(Edit|Write|Bash)/.test(t))).toEqual([
-      `Edit(/${worktree}/**)`,
-      `Write(/${worktree}/**)`,
+      `Edit(/${prototype}/**)`,
+      `Write(/${prototype}/**)`,
     ]);
     expect(builder.options.additionalDirectories).toEqual([path.join(home, "code", "worktrees")]);
     expect(await builder.nextInput()).toMatchObject({
@@ -541,7 +550,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(await builder.nextInput()).toMatchObject({
       message: {
         content: expect.stringContaining(
-          `Riffbook: write the prototype in ${worktree}, on branch riffbook/${sessionId}`,
+          `Riffbook: write the prototype in ${prototype}, on branch riffbook/${sessionId}`,
         ),
       },
     });
