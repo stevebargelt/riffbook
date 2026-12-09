@@ -145,6 +145,7 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
   });
   // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
   const homeRepo = path.join(codeDir, "home");
+  const worktreesDir = path.join(codeDir, "worktrees");
   const adapters: SessionAdapters = {
     clock: systemClock,
     projects: {
@@ -161,22 +162,25 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     turnEvents,
     keys,
     speech: voice,
-    // Jobs still run in the owner's home folder, with read-only tools, not in the Session's Project.
+    // Jobs run in the owner's home folder, not in the Session's Project, with read-only tools:
+    // a prototype Job may also write in `~/code/worktrees`.
     jobs: sdkJobs({
       env: process.env,
       loginShellPath,
       installedPlugins,
       claudeExecutable: claudeExecutable(),
       cwd: home(),
+      prototypesDir: worktreesDir,
     }),
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },
-    // So far only the Session's worktree, made and pushed: no dev server starts yet, so `ready`
-    // never comes and the Web view stays a rail.
+    // So far only the Session's worktree, made, pushed and handed to the Job: no dev server starts
+    // yet, so `ready` never comes and the Web view stays a rail.
     prototypes: {
-      start(request) {
-        prototypeWorktree({ worktreesDir: path.join(codeDir, "worktrees"), git }, request).catch(
+      start(request, calls) {
+        prototypeWorktree({ worktreesDir, git }, request).then(
+          (worktree) => calls.folder(worktree.path, worktree.branch),
           (error: unknown) =>
             console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
         );
