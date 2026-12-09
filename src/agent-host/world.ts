@@ -1,19 +1,27 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
 // agent host that reads the clock, the console, the environment, the network and the
-// owner's files. The issue tracker is not built yet, and the prototype runner only makes the
-// Session's worktree and starts its prototype from the template: each does the rest in the
-// ticket that brings it.
+// owner's files. The issue tracker is not built yet. The prototype runner makes the Session's
+// worktree and starts its prototype from the template, and asks the main process to run its
+// dev server.
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { Clock, Keys, SessionAdapters } from "../engine/adapters";
+import type { Clock, Keys, PrototypeCalls, SessionAdapters } from "../engine/adapters";
 import { azureSpeech, type AzureKey, type AzureSpeechWorld } from "./azure-speech";
 import type { SpeechPlayer } from "./renderer-link";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
-import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
+import {
+  APP_DATA_ENV,
+  CHOOSE_FOLDER,
+  FOLDER_CHOSEN,
+  PROTOTYPE_ERROR,
+  PROTOTYPE_READY,
+  PROTOTYPE_START,
+  PROTOTYPE_STOP,
+} from "../shared/ports";
 import { fileAppData } from "./app-data";
 import { fluxTurnEvents } from "./flux";
 import { newProjectCreator, type RunGh } from "./new-project";
@@ -145,6 +153,7 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
   // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
   const homeRepo = path.join(codeDir, "home");
   const worktreesDir = path.join(codeDir, "worktrees");
+  const devServers = prototypeServers();
   const adapters: SessionAdapters = {
     clock: systemClock,
     projects: {
@@ -171,17 +180,27 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },
-    // So far only the Session's worktree, made, started from Riffbook's prototype template, pushed
-    // and handed to the Job: no dev server starts yet, so `ready` never comes and the Web view
-    // stays a rail.
+    // The Session's worktree, made, started from Riffbook's prototype template, pushed and handed
+    // to the Job; then the main process runs its dev server, sandboxed.
     prototypes: {
       start(request, calls) {
+        let stopped = false;
+        let server: { stop(): void } | undefined;
         prototypeWorktree({ worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git }, request).then(
-          (worktree) => calls.folder(worktree.prototype, worktree.branch),
+          (worktree) => {
+            if (stopped) return;
+            calls.folder(worktree.prototype, worktree.branch);
+            server = devServers.start(worktree.prototype, loginShellPath() ?? process.env.PATH ?? "", calls);
+          },
           (error: unknown) =>
             console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
         );
-        return { stop: () => {} };
+        return {
+          stop() {
+            stopped = true;
+            server?.stop();
+          },
+        };
       },
     },
   };
@@ -211,6 +230,37 @@ const git: RunGit = (args, cwd) =>
       reject(new Error(stderr.trim() || error.message));
     });
   });
+
+/**
+ * Asks the main process, which owns the prototype runners, to run a prototype's dev server in
+ * `folder` with the owner's `PATH`, and passes on what it says about it until it is stopped.
+ */
+function prototypeServers(): {
+  start(folder: string, PATH: string, calls: Pick<PrototypeCalls, "ready" | "error">): { stop(): void };
+} {
+  const running = new Map<number, Pick<PrototypeCalls, "ready" | "error">>();
+  let nextId = 0;
+  process.parentPort.on("message", (event: { data: unknown }) => {
+    const said = event.data as { type?: unknown; id?: unknown; url?: unknown; message?: unknown } | null;
+    const calls = typeof said?.id === "number" ? running.get(said.id) : undefined;
+    if (!calls) return;
+    if (said?.type === PROTOTYPE_READY && typeof said.url === "string") calls.ready(said.url);
+    if (said?.type === PROTOTYPE_ERROR && typeof said.message === "string") calls.error(said.message);
+  });
+  return {
+    start(folder, PATH, calls) {
+      const id = ++nextId;
+      running.set(id, calls);
+      process.parentPort.postMessage({ type: PROTOTYPE_START, id, folder, PATH });
+      return {
+        stop() {
+          if (!running.delete(id)) return;
+          process.parentPort.postMessage({ type: PROTOTYPE_STOP, id });
+        },
+      };
+    },
+  };
+}
 
 /** Asks the main process to show the folder dialog, and waits for its answer. */
 function folderDialog(): () => Promise<string | undefined> {

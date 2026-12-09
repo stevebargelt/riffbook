@@ -1,7 +1,7 @@
 // The main process: owns windows and dialogs, and joins each renderer to the agent host with
 // a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
-// app data lives (Electron's userData folder, which also holds the owner's keys), and shows the
-// "Add folder…" dialog for it.
+// app data lives (Electron's userData folder, which also holds the owner's keys), shows the
+// "Add folder…" dialog for it, and runs the prototypes' dev servers it asks for, each sandboxed.
 
 import {
   app,
@@ -11,18 +11,75 @@ import {
   utilityProcess,
   type UtilityProcess,
 } from "electron";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import * as path from "node:path";
-import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../shared/ports";
+import {
+  APP_DATA_ENV,
+  CHOOSE_FOLDER,
+  ENGINE_PORT,
+  FOLDER_CHOSEN,
+  PROTOTYPE_ERROR,
+  PROTOTYPE_READY,
+  PROTOTYPE_START,
+  PROTOTYPE_STOP,
+  RENDERER_PORT,
+} from "../shared/ports";
+import { startPrototypeServer } from "./prototype-server";
+import { sandboxWorld } from "./sandbox";
 import { sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
+
+/** The prototypes' dev servers the main process runs, by the agent host's id for each. */
+const prototypeServers = new Map<unknown, { stop(): void }>();
+
+function stopPrototypeServers(): void {
+  for (const server of prototypeServers.values()) server.stop();
+  prototypeServers.clear();
+}
+
+/** Starts the dev server the agent host asks for, and tells it when it answers and what goes wrong. */
+function startPrototype(host: UtilityProcess, id: unknown, folder: string, PATH: string): void {
+  prototypeServers.get(id)?.stop();
+  let world;
+  try {
+    const srt = createRequire(__filename).resolve("@anthropic-ai/sandbox-runtime/dist/cli.js");
+    world = sandboxWorld({ node: process.execPath, srt });
+  } catch (error) {
+    host.postMessage({
+      type: PROTOTYPE_ERROR,
+      id,
+      message: `Riffbook cannot find its sandbox: ${String(error)}`,
+    });
+    return;
+  }
+  const server = startPrototypeServer(
+    world,
+    { folder, PATH, HOME: process.env.HOME || homedir() },
+    {
+      ready: (url) => host.postMessage({ type: PROTOTYPE_READY, id, url }),
+      error: (message) => host.postMessage({ type: PROTOTYPE_ERROR, id, message }),
+    },
+  );
+  prototypeServers.set(id, server);
+}
 
 function startAgentHost(): UtilityProcess {
   const host = utilityProcess.fork(path.join(__dirname, "agent-host.js"), [], {
     serviceName: "Riffbook agent host",
     env: { ...process.env, [APP_DATA_ENV]: app.getPath("userData") },
   });
-  host.on("message", (message: { type?: unknown; id?: unknown } | null) => {
+  host.on("message", (message: { type?: unknown; id?: unknown; folder?: unknown; PATH?: unknown } | null) => {
+    if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
+      startPrototype(host, message.id, message.folder, typeof message.PATH === "string" ? message.PATH : "");
+      return;
+    }
+    if (message?.type === PROTOTYPE_STOP) {
+      prototypeServers.get(message.id)?.stop();
+      prototypeServers.delete(message.id);
+      return;
+    }
     if (message?.type !== CHOOSE_FOLDER) return;
     const options = { title: "Add folder", properties: ["openDirectory" as const] };
     const window = BrowserWindow.getFocusedWindow();
@@ -38,6 +95,8 @@ function startAgentHost(): UtilityProcess {
       .then((folder) => host.postMessage({ type: FOLDER_CHOSEN, id: message.id, path: folder }));
   });
   host.on("exit", (code) => {
+    // Its prototypes went with it.
+    stopPrototypeServers();
     if (agentHost === host) agentHost = undefined;
     console.error(`Riffbook agent host exited with code ${code}`);
   });
@@ -71,5 +130,6 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  stopPrototypeServers();
   agentHost?.kill();
 });
