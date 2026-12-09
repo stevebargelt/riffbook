@@ -36,7 +36,7 @@ process.parentPort.on("message", (event: { data: unknown; ports: MessagePortMain
   const message = event.data as { type?: unknown; keys?: unknown; canSave?: unknown } | null;
   if (message?.type === SAVED_KEYS && !started) {
     const keys = typeof message.keys === "object" && message.keys !== null ? message.keys : {};
-    return start(voiceKeys(keys as Record<string, string | undefined>), message.canSave !== false);
+    return start(voiceKeys(keys as Record<string, string | undefined>), message.canSave === true);
   }
   const [port] = event.ports;
   if (!port || message?.type !== RENDERER_PORT) return;

@@ -82,6 +82,23 @@ describe("keys saved in Voice settings", () => {
     expect(existsSync(path.join(appData, "keys.enc"))).toBe(false);
   });
 
+  it("moves a file it cannot decrypt aside before saving or moving keys in, never writing over it", () => {
+    const appData = appDataDir();
+    const file = path.join(appData, "keys.enc");
+    const aside = path.join(appData, "keys.enc.unreadable");
+    writeFileSync(file, "sealed by a Keychain item it cannot reach");
+
+    savedKeys(appData, standInSafeStorage()).save({ DEEPGRAM_API_KEY: "dg-new" });
+
+    expect(readFileSync(aside, "utf8")).toBe("sealed by a Keychain item it cannot reach");
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({ DEEPGRAM_API_KEY: "dg-new" });
+
+    writeFileSync(file, "sealed again");
+    writeFileSync(path.join(appData, "keys.json"), JSON.stringify({ deepgram: "dg-old" }));
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({ DEEPGRAM_API_KEY: "dg-old" });
+    expect(readFileSync(aside, "utf8")).toBe("sealed again");
+  });
+
   it("reads no keys from a file it cannot decrypt, and has none before any is saved", () => {
     const appData = appDataDir();
     expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({});

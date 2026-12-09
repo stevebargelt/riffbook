@@ -199,7 +199,7 @@ describe("handing the renderer's port from process to process", () => {
     host.parentSends({ type: RENDERER_PORT }, [port]);
     expect(port.started).toBe(false);
 
-    host.parentSends({ type: SAVED_KEYS, keys: { DEEPGRAM_API_KEY: "dg-saved" } });
+    host.parentSends({ type: SAVED_KEYS, keys: { DEEPGRAM_API_KEY: "dg-saved" }, canSave: true });
 
     expect(port.started).toBe(true);
     const first = port.sent[0] as { viewModel: ViewModel };
@@ -219,6 +219,19 @@ describe("handing the renderer's port from process to process", () => {
     const last = port.sent.at(-1) as { viewModel: ViewModel };
     expect(last.viewModel.voice.keys.deepgram).toMatchObject({ source: undefined, editable: false });
     expect(last.viewModel.voice.keys.deepgram.note).toMatch(/cannot encrypt/);
+  });
+
+  it("the agent host lets no key be entered when the saved keys do not say a key can be encrypted", () => {
+    const host = runAgentHost({ savedKeys: null });
+    const port = host.rendererPort();
+    host.parentSends({ type: SAVED_KEYS, keys: {} });
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    expect(host.toParent).toEqual([]);
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.keys.deepgram.editable).toBe(false);
   });
 
   it("the agent host hands the Deepgram key the owner enters to the main process to save, and writes no key itself", () => {
@@ -1537,7 +1550,8 @@ function runAgentHost(
   const parentSends = (data: unknown, ports: unknown[] = []) =>
     parentHandlers.forEach((handle) => handle({ data, ports }));
   // As the main process does, first of all.
-  if (options.savedKeys !== null) parentSends({ type: SAVED_KEYS, keys: options.savedKeys ?? {} });
+  if (options.savedKeys !== null)
+    parentSends({ type: SAVED_KEYS, keys: options.savedKeys ?? {}, canSave: true });
 
   return {
     toParent,

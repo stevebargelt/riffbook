@@ -102,7 +102,7 @@ export class FakeTurnEvents implements TurnEvents {
 
 /**
  * The keys in each place they can be set, in memory. Saving merges over what was saved, as the
- * real store does; tests set `environment` and `envFileKeys` to stand for the other two places.
+ * real store does; tests set `environmentKeys` and `envFileKeys` to stand for the other two places.
  */
 export class FakeKeys implements Keys {
   environmentKeys: KeyValues = {};
