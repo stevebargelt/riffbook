@@ -1,7 +1,7 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
 // agent host that reads the clock, the console, the environment, the network and the
-// owner's files. Speech, the issue tracker and the prototype runner are not built yet:
-// each does nothing until the ticket that brings it.
+// owner's files. The issue tracker and the prototype runner are not built yet: each does
+// nothing until the ticket that brings it.
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,6 +9,8 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { Clock, Keys, SessionAdapters } from "../engine/adapters";
+import { azureSpeech, type AzureKey, type AzureSpeechWorld, type SpeechMessage } from "./azure-speech";
+import type { SpeechPlayer } from "./renderer-link";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
 import { fileAppData } from "./app-data";
@@ -74,7 +76,9 @@ function installedPlugins(): string | null {
 }
 
 /** The owner's keys, in a file only they can read, in Riffbook's app data (never the repo). */
-function fileKeys(file: string): Keys & { deepgramKey(): string | undefined } {
+function fileKeys(
+  file: string,
+): Keys & { deepgramKey(): string | undefined; azureKey(): AzureKey | undefined } {
   const read = (): Record<string, string> => {
     try {
       return JSON.parse(readFileSync(file, "utf8"));
@@ -82,19 +86,59 @@ function fileKeys(file: string): Keys & { deepgramKey(): string | undefined } {
       return {};
     }
   };
+  const write = (change: Record<string, string>) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ ...read(), ...change }), { mode: 0o600 });
+    chmodSync(file, 0o600);
+  };
+  const azureKey = (): AzureKey | undefined => {
+    const { azureSpeech: key, azureRegion: region } = read();
+    return key && region ? { key, region } : undefined;
+  };
   return {
     deepgramKey: () => read().deepgram || undefined,
     hasDeepgramKey: () => Boolean(read().deepgram),
-    setDeepgramKey(key) {
-      mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify({ ...read(), deepgram: key }), { mode: 0o600 });
-      chmodSync(file, 0o600);
+    setDeepgramKey: (key) => write({ deepgram: key }),
+    azureKey,
+    hasAzureSpeechKey: () => azureKey() !== undefined,
+    setAzureSpeechKey: (key, region) => write({ azureSpeech: key, azureRegion: region }),
+  };
+}
+
+/**
+ * The agent's voice: Azure AI Speech, played through the renderer linked last. With no renderer
+ * linked, or after it goes, a line counts as over at once, so the next one is not held up.
+ */
+function rendererSpeech(world: Omit<AzureSpeechWorld, "play">): {
+  speech: SessionAdapters["speech"];
+  player: SpeechPlayer;
+} {
+  let play: ((message: SpeechMessage) => void) | undefined;
+  const speech = azureSpeech({
+    ...world,
+    play: (message) => {
+      if (play) play(message);
+      else if (message.type === "speech-end") speech.played(message.line);
+    },
+  });
+  return {
+    speech,
+    player: {
+      attach(next) {
+        play = next;
+        return () => {
+          if (play !== next) return;
+          play = undefined;
+          speech.rendererGone();
+        };
+      },
+      played: (line) => speech.played(line),
     },
   };
 }
 
 /** App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`. */
-export function realAdapters(): SessionAdapters {
+export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
@@ -119,10 +163,18 @@ export function realAdapters(): SessionAdapters {
       storedKeys.setDeepgramKey(key);
       turnEvents.keyChanged();
     },
+    hasAzureSpeechKey: storedKeys.hasAzureSpeechKey,
+    setAzureSpeechKey: storedKeys.setAzureSpeechKey,
   };
+  const voice = rendererSpeech({
+    fetch: (url, init) => fetch(url, init) as unknown as ReturnType<AzureSpeechWorld["fetch"]>,
+    azureKey: storedKeys.azureKey,
+    now: () => systemClock.now(),
+    log: (message) => console.error(message),
+  });
   // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
   const homeRepo = path.join(codeDir, "home");
-  return {
+  const adapters: SessionAdapters = {
     clock: systemClock,
     projects: {
       scan: () => scanRepos(codeDir),
@@ -134,8 +186,7 @@ export function realAdapters(): SessionAdapters {
     appData: fileAppData(appDataDir),
     turnEvents,
     keys,
-    // Azure AI Speech is not connected yet: each line is shown, never spoken, and over at once.
-    speech: { speak: (_text, done) => done(), thinkingCue: () => {}, stop: () => 0 },
+    speech: voice.speech,
     // Jobs still run in the owner's home folder, with read-only tools, not in the Session's Project.
     jobs: sdkJobs({
       env: process.env,
@@ -149,6 +200,7 @@ export function realAdapters(): SessionAdapters {
     },
     prototypes: { start: () => {}, stop: () => {} },
   };
+  return { adapters, speechPlayer: voice.player };
 }
 
 /** The owner's `gh`, found on their login shell's PATH, never prompting: it fails instead. */

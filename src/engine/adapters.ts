@@ -1,8 +1,8 @@
 // The Session engine's only ways to reach the world. It has no vendor code of its own:
 // each real adapter lives in the agent host, and each has a fake in ./fakes for tests.
-// The engine uses the clock, turn events, keys, Jobs, the Projects and app data today; the
-// others are given to it now so that the tickets that bring them (voice out, Spec and
-// Tickets, prototypes) fill them in without changing how the engine is built.
+// The engine uses the clock, turn events, keys, speech, Jobs, the Projects and app data today;
+// the others are given to it now so that the tickets that bring them (Spec and Tickets,
+// prototypes) fill them in without changing how the engine is built.
 
 /** Time, owned here so the engine never reads `Date` or timers itself. */
 export interface Clock {
@@ -42,6 +42,9 @@ export interface TurnEvents {
 export interface Keys {
   hasDeepgramKey(): boolean;
   setDeepgramKey(key: string): void;
+  hasAzureSpeechKey(): boolean;
+  /** The Azure Speech key and its region, such as `eastus`. */
+  setAzureSpeechKey(key: string, region: string): void;
 }
 
 /**

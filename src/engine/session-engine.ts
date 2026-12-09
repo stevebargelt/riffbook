@@ -104,6 +104,11 @@ export interface SessionEngine {
   stopTurn(): void;
   /** Mute for the agent's voice, apart from the mic's: its lines are shown, never spoken. */
   setVoiceMuted(muted: boolean): void;
+  /**
+   * The owner entered their Azure Speech key and its region (letters and digits, such as `eastus`).
+   * A blank key or a region that is not one is ignored.
+   */
+  setAzureSpeechKey(key: string, region: string): void;
   /** The owner entered their Deepgram key. A blank one is ignored. */
   setDeepgramKey(key: string): void;
   /** A copy of what the panes should show now. */
@@ -242,6 +247,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       settings: { ...settings, keyterms: [...settings.keyterms] },
       mic: { ...mic, live: micLive() },
       hasDeepgramKey: keys.hasDeepgramKey(),
+      hasAzureSpeechKey: keys.hasAzureSpeechKey(),
       speech: {
         muted: voiceMuted,
         speaking: place.kind === "session" && (place.sitting.playing !== null || place.sitting.cueing),
@@ -977,6 +983,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       if (typeof muted !== "boolean" || muted === voiceMuted) return;
       voiceMuted = muted;
       if (muted && place.kind === "session") hushSpeech(place.record, place.sitting);
+      changed();
+    },
+    setAzureSpeechKey(key, region) {
+      const trimmed = key.trim();
+      const where = region.trim().toLowerCase();
+      if (trimmed === "" || !/^[a-z0-9]+$/.test(where)) return;
+      keys.setAzureSpeechKey(trimmed, where);
       changed();
     },
     setDeepgramKey(key) {

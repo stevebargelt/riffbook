@@ -105,6 +105,16 @@ export class FakeKeys implements Keys {
   setDeepgramKey(key: string): void {
     this.deepgramKey = key;
   }
+
+  azureSpeechKey: { key: string; region: string } | undefined;
+
+  hasAzureSpeechKey(): boolean {
+    return this.azureSpeechKey !== undefined;
+  }
+
+  setAzureSpeechKey(key: string, region: string): void {
+    this.azureSpeechKey = { key, region };
+  }
 }
 
 /**

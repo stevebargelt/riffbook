@@ -36,6 +36,10 @@ const voiceMute = byId<HTMLButtonElement>("voice-mute");
 const keyForm = byId<HTMLFormElement>("key-form");
 const keyBox = byId<HTMLInputElement>("deepgram-key");
 const keyLabel = byId<HTMLLabelElement>("key-label");
+const azureForm = byId<HTMLFormElement>("azure-form");
+const azureKeyBox = byId<HTMLInputElement>("azure-key");
+const azureRegionBox = byId<HTMLInputElement>("azure-region");
+const azureLabel = byId<HTMLLabelElement>("azure-label");
 const holdBox = byId<HTMLInputElement>("hold");
 const thresholdBox = byId<HTMLInputElement>("threshold");
 const keytermsBox = byId<HTMLInputElement>("keyterms");
@@ -64,6 +68,7 @@ let micError: string | undefined;
 // Audio frames are copied, not transferred: 2.5 KB each, and a port to a utilityProcess
 // is only sure to carry MessagePorts in its transfer list.
 const send = (message: RendererMessage) => engine?.postMessage(message);
+const voiceOut = voicePlayer();
 
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.data !== ENGINE_PORT) return;
@@ -71,10 +76,108 @@ window.addEventListener("message", (event) => {
   if (!port) return;
   engine?.close();
   engine = port;
+  voiceOut.stop();
   port.onmessage = (message: MessageEvent<HostMessage>) => {
-    if (message.data.type === "view-model") render(message.data.viewModel);
+    const data = message.data;
+    switch (data.type) {
+      case "view-model":
+        return render(data.viewModel);
+      case "speech-audio":
+        return voiceOut.audio(data.line, data.pcm);
+      case "speech-end":
+        return voiceOut.end(data.line);
+      case "speech-cue":
+        return voiceOut.cue();
+      case "speech-stop":
+        return voiceOut.stop();
+    }
   };
 });
+
+/**
+ * Plays the agent's voice: 16 kHz mono linear16 pieces, scheduled back to back, and says
+ * `speech-played` once a line's last piece has played. Headphones are the v1 default, so the
+ * mic's echo cancellation is all that keeps the voice out of the transcript.
+ */
+function voicePlayer() {
+  let context: AudioContext | undefined;
+  let sources: AudioScheduledSourceNode[] = [];
+  /** When the next piece starts, on the context's clock. */
+  let nextAt = 0;
+  let line = 0;
+  let cueTimer: number | undefined;
+  const audioContext = () =>
+    (context ??= new AudioContext({ sampleRate: 16_000, latencyHint: "interactive" }));
+
+  const stop = () => {
+    for (const source of sources) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // never started
+      }
+    }
+    sources = [];
+    nextAt = 0;
+    line = 0;
+    if (cueTimer !== undefined) window.clearInterval(cueTimer);
+    cueTimer = undefined;
+  };
+
+  /** A soft tone, rising and falling over 600 ms. */
+  const blip = () => {
+    const ctx = audioContext();
+    const tone = ctx.createOscillator();
+    const gain = ctx.createGain();
+    tone.frequency.value = 392;
+    gain.gain.setValueAtTime(0, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(0.04, ctx.currentTime + 0.3);
+    gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.6);
+    tone.connect(gain).connect(ctx.destination);
+    tone.start();
+    tone.stop(ctx.currentTime + 0.6);
+    sources.push(tone);
+    tone.onended = () => (sources = sources.filter((s) => s !== tone));
+  };
+
+  return {
+    audio(id: number, pcm: ArrayBuffer) {
+      if (id !== line) {
+        stop();
+        line = id;
+      }
+      const ctx = audioContext();
+      const samples = new Int16Array(pcm);
+      const buffer = ctx.createBuffer(1, samples.length, 16_000);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) channel[i] = samples[i]! / 32_768;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      nextAt = Math.max(nextAt, ctx.currentTime);
+      source.start(nextAt);
+      nextAt += buffer.duration;
+      sources.push(source);
+      source.onended = () => (sources = sources.filter((s) => s !== source));
+    },
+    end(id: number) {
+      if (id !== line) return;
+      const last = sources.at(-1);
+      if (!last) return send({ type: "speech-played", line: id });
+      last.onended = () => {
+        sources = sources.filter((s) => s !== last);
+        if (line === id) send({ type: "speech-played", line: id });
+      };
+    },
+    cue() {
+      stop();
+      blip();
+      cueTimer = window.setInterval(blip, 1_200);
+    },
+    stop,
+  };
+}
 
 function render(viewModel: ViewModel): void {
   current = viewModel;
@@ -219,6 +322,7 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   voiceMute.setAttribute("aria-pressed", String(voice.speech.muted));
   voiceMute.textContent = voice.speech.muted ? "Unmute voice" : "Mute voice";
   keyLabel.textContent = hasDeepgramKey ? "Deepgram key (saved)" : "Deepgram key";
+  azureLabel.textContent = voice.hasAzureSpeechKey ? "Azure Speech key (saved)" : "Azure Speech key";
   const editing = document.activeElement;
   if (editing !== holdBox) holdBox.value = String(settings.holdMs / 1000);
   if (editing !== thresholdBox) thresholdBox.value = String(settings.eotThreshold);
@@ -372,6 +476,12 @@ keyForm.addEventListener("submit", (event) => {
   if (keyBox.value.trim() === "") return;
   send({ type: "deepgram-key", key: keyBox.value });
   keyBox.value = "";
+});
+azureForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (azureKeyBox.value.trim() === "" || azureRegionBox.value.trim() === "") return;
+  send({ type: "azure-key", key: azureKeyBox.value, region: azureRegionBox.value });
+  azureKeyBox.value = "";
 });
 holdBox.addEventListener("change", () =>
   send({ type: "settings", change: { holdMs: Math.round(Number(holdBox.value) * 1000) } }),
