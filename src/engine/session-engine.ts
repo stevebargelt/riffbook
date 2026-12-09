@@ -726,6 +726,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         {
           folder(folderPath, branch) {
             if (!live()) return;
+            pushedPrototype(record, branch);
             started.sendTurn(
               `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
                 "You cannot run commands there, so only write its files.",
@@ -881,6 +882,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       now.spec = { number, ...spec };
       appData.saveSession(now);
       changed();
+      void linkPrototype(record);
     } catch (error) {
       // Nothing was made: the confirm comes back, for the owner to try again, showing the latest
       // Spec a Job wrote, so that an older draft never lands on the Spec once it is created.
@@ -894,6 +896,51 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       work.busy = false;
     }
     await pushSpec(record);
+  };
+
+  /** The prototype's worktree is pushed on `branch`: kept in the record, and linked from the Spec. */
+  const pushedPrototype = (record: SessionRecord, branch: string) => {
+    const now = current(record);
+    if (now.prototype?.branch !== branch) {
+      now.prototype = { branch };
+      appData.saveSession(now);
+    }
+    void linkPrototype(record);
+  };
+
+  /** The Sessions whose prototype branch is being linked from the Spec now, by `sessionKey`. */
+  const linking = new Set<string>();
+
+  /**
+   * Comments a link to the prototype's branch on the Spec, once both are there: never twice, and
+   * tried again, when it fails, the next time either comes or the Session is opened.
+   */
+  const linkPrototype = async (record: SessionRecord) => {
+    const key = sessionKey(record);
+    const { spec, prototype } = current(record);
+    if (!spec || !prototype || prototype.linked || linking.has(key)) return;
+    const { branch } = prototype;
+    linking.add(key);
+    try {
+      const url = await adapters.issues.branchUrl(record.projectPath, branch);
+      await adapters.issues.comment(
+        record.projectPath,
+        spec.number,
+        `Prototype: [\`${branch}\`](${url}), its branch, pushed with no pull request. It is never merged.`,
+      );
+      const now = current(record);
+      if (now.prototype?.branch === branch) {
+        now.prototype.linked = true;
+        appData.saveSession(now);
+      }
+    } catch (error) {
+      report(
+        record,
+        `Could not link the prototype's branch ${branch} from the Spec (#${spec.number}): ${errorText(error)}`,
+      );
+    } finally {
+      linking.delete(key);
+    }
   };
 
   /** Files a Ticket under the Spec, then releases it; announced at the next gap. */
@@ -1452,6 +1499,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         appData.saveSession(record);
       }
       go({ kind: "session", project: place.project, record, sitting: newSitting() });
+      // A prototype's branch whose link from the Spec failed in an earlier sitting is tried again.
+      void linkPrototype(record);
     },
     typedTurn(text) {
       if (!talking() || text.trim() === "") return;

@@ -232,6 +232,8 @@ export interface IssueTracker {
   readIssue(repo: string, number: number): Promise<IssueOnGitHub>;
   /** Closes the issue as completed. */
   closeIssue(repo: string, number: number): Promise<void>;
+  /** The web address of the repo's branch `branch` on GitHub. */
+  branchUrl(repo: string, branch: string): Promise<string>;
 }
 
 /** An issue as GitHub has it now. */
@@ -366,6 +368,11 @@ export interface SessionRecord {
   spec?: FiledSpec;
   /** The Tickets filed under the Spec, oldest first; absent before the first. */
   tickets?: FiledTicket[];
+  /**
+   * The branch the Session's prototype is pushed on, once its worktree is; `linked` once the Spec
+   * links it. Absent before, and on records written before prototypes were linked.
+   */
+  prototype?: { branch: string; linked?: true };
   transcript: TranscriptEntry[];
 }
 
