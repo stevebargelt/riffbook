@@ -1,8 +1,11 @@
 import type {
   AskedQuestion,
+  BuildState,
   ConductorCalls,
   Decision,
   FiledSpec,
+  FiledTicket,
+  IssueOnGitHub,
   Job,
   JobCalls,
   JobFailure,
@@ -12,6 +15,7 @@ import type {
   RouteResult,
   SessionAdapters,
   SessionRecord,
+  TicketBuild,
   TranscriptEntry,
   TurnEvent,
 } from "./adapters";
@@ -50,6 +54,10 @@ const CONDUCTOR_PURPOSE = "choose the Interviewer and start and stop Jobs";
 const MID_TURN = "The owner is still talking: route only at turn end.";
 /** The label that releases a Ticket to the agent runner. */
 export const READY_FOR_AGENT = "ready-for-agent";
+/** The agent runner's labels on a Ticket it is working on, that waits on the owner, and that it parked. */
+const AGENT_WORKING = "agent-working";
+const NEEDS_OWNER = "needs-owner";
+const READY_FOR_HUMAN = "ready-for-human";
 const NO_LINE = "A new Interviewer needs its one line announcing it.";
 
 /**
@@ -131,11 +139,37 @@ export interface SessionEngine {
   confirm(id: string): Promise<void>;
   /** The owner turned down an on-screen confirm: nothing is filed. */
   decline(id: string): void;
+  /**
+   * Reads from GitHub every released Ticket of each Session that is Building, or open with Tickets
+   * released, in every Project, for their Build rows. A Building Session whose Tickets are all
+   * completed is Done: its Spec gets a comment listing the merged pull requests, and is closed.
+   * Resolves to whether any Session still needs following (it is Building, or a released Ticket of
+   * it is not yet completed), so the caller knows whether to check again, and the macOS
+   * notifications to show: a Ticket that has come to need the owner (`needs-owner`) or been parked
+   * (`ready-for-human`), and a Spec whose Build rows have all come to say merged. Nothing else.
+   * A check called while one runs waits for that one.
+   */
+  checkBuild(): Promise<BuildCheck>;
   /** A copy of what the panes should show now. */
   viewModel(): ViewModel;
   /** Calls `listener` with the new view model after each change, until unsubscribed. */
   onViewModel(listener: (viewModel: ViewModel) => void): () => void;
 }
+
+/** What one `checkBuild` found. */
+export interface BuildCheck {
+  building: boolean;
+  notices: BuildNotice[];
+}
+
+/** One macOS notification. */
+export interface BuildNotice {
+  title: string;
+  body: string;
+}
+
+/** A Ticket's row coming to one of these states is news to the owner; the rest wait for them to look. */
+const NEWS: Partial<Record<BuildState, string>> = { "needs you": "needs you", parked: "is parked" };
 
 type Place =
   | { kind: "projects"; projects: ProjectRef[] }
@@ -359,8 +393,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             interviewer:
               sitting.jobs.length === 0 ? null : { skill: sitting.interviewerSkill, pinned: sitting.pinned },
             spec: record.spec ?? null,
-            tickets: record.tickets ?? [],
+            tickets: (record.tickets ?? []).map(({ number, title }) => ({ number, title })),
             confirms: sitting.confirms,
+            build: released(record).map(({ number, title, build }) => ({
+              number,
+              title,
+              state: build?.state ?? "waiting",
+              url: build?.url ?? null,
+              pullUrl: build?.pullUrl ?? null,
+            })),
           },
           web: {
             prototypes: sitting.jobs.flatMap((r) =>
@@ -384,6 +425,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       hushSpeech(place.record, sitting);
       for (const record of sitting.jobs)
         end(sitting, record, "stopped", "Stopped: the owner left the Session");
+      // A sitting that ends with Tickets released leaves the Session Building, for the agent runner.
+      if (place.record.state === "Talking" && released(place.record).length > 0) {
+        place.record.state = "Building";
+        appData.saveSession(place.record);
+      }
       // A turn the owner was still in when they left never ends: it must not hold routing.
       midTurn = false;
       stopHold();
@@ -862,9 +908,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
     // Made on GitHub: kept in the record whether or not it can be released, so that the Spec tab
     // never loses track of it. A Ticket already made is never offered twice.
-    const keep = () => {
+    const keep = (release: boolean) => {
       const now = current(record);
-      (now.tickets ??= []).push({ number, title: ticket.title });
+      (now.tickets ??= []).push({
+        number,
+        title: ticket.title,
+        ...(release ? { released: true as const } : {}),
+      });
+      // Released after the owner left the sitting: that sitting ended with a Ticket released.
+      if (release && !openSitting(record) && now.state === "Talking") now.state = "Building";
       appData.saveSession(now);
       return now;
     };
@@ -872,11 +924,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       await adapters.issues.addSubIssue(projectPath, spec.number, number);
       await adapters.issues.addLabels(projectPath, number, [READY_FOR_AGENT]);
     } catch (error) {
-      keep();
+      keep(false);
       report(record, `Could not file the Ticket #${number} (${ticket.title}): ${errorText(error)}`);
       return;
     }
-    const now = keep();
+    const now = keep(true);
     const sitting = openSitting(record);
     if (sitting) {
       sitting.unsaid.push(`Filed Ticket ${number}: ${ticket.title}.`);
@@ -886,6 +938,93 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   };
 
   const routing = (): string | null => (midTurn ? MID_TURN : null);
+
+  /** Reads one Session's released Tickets from GitHub; a Ticket that cannot be read keeps its last state. */
+  const readTickets = async (record: SessionRecord, project: ProjectRef, notices: BuildNotice[]) => {
+    const read = await Promise.all(
+      released(record).map(async (ticket) => {
+        try {
+          return {
+            number: ticket.number,
+            build: toBuild(await adapters.issues.readIssue(record.projectPath, ticket.number)),
+          };
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    const now = current(record);
+    const allMerged = () => released(now).every((t) => t.build?.state === "merged");
+    const mergedBefore = allMerged();
+    for (const found of read) {
+      const ticket = found && now.tickets?.find((t) => t.number === found.number);
+      if (!ticket) continue;
+      const news = NEWS[found.build.state];
+      if (news && ticket.build?.state !== found.build.state)
+        notices.push({ title: `Ticket ${ticket.number} ${news}`, body: `${project.name}: ${ticket.title}` });
+      ticket.build = found.build;
+    }
+    // Every row coming to say merged is news once, whether or not the Spec can be closed yet.
+    if (now.spec && !mergedBefore && allMerged())
+      notices.push({ title: `${now.spec.title} is built`, body: `${project.name}: every Ticket has merged` });
+    appData.saveSession(now);
+    return now;
+  };
+
+  /** Every Ticket built: the Spec gets its summary, once, and is closed; then the Session is Done. */
+  const finishBuild = async (record: SessionRecord) => {
+    const spec = record.spec;
+    // The owner may have reopened it while GitHub was read: a Session being talked in is not closed.
+    if (!spec || current(record).state !== "Building") return;
+    try {
+      if (!spec.summarized) {
+        const lines = released(record).map(
+          (t) => `- #${t.number} ${t.title}${t.build?.pullUrl ? `: ${t.build.pullUrl}` : ""}`,
+        );
+        await adapters.issues.comment(
+          record.projectPath,
+          spec.number,
+          [`Built from Session ${day(record.startedAt)}:`, "", ...lines].join("\n"),
+        );
+        const now = current(record);
+        if (now.spec) now.spec.summarized = true;
+        appData.saveSession(now);
+      }
+      await adapters.issues.closeIssue(record.projectPath, spec.number);
+    } catch {
+      // Still Building: the next check tries again.
+      return;
+    }
+    const now = current(record);
+    if (now.state !== "Building") return;
+    now.state = "Done";
+    appData.saveSession(now);
+  };
+
+  let checking: Promise<BuildCheck> | undefined;
+  const checkBuild = async (): Promise<BuildCheck> => {
+    const open = place.kind === "session" ? place.record : undefined;
+    const followed = listProjects()
+      .flatMap((project) => appData.sessions(project.path).map((record) => ({ project, record })))
+      .map((it) => (open && sessionKey(open) === sessionKey(it.record) ? { ...it, record: open } : it))
+      .filter(({ record }) => record.state !== "Done" && released(record).length > 0);
+    const notices: BuildNotice[] = [];
+    const after = await Promise.all(
+      followed.map(async ({ project, record }) => {
+        // Each Session's notices in its own list, so that they keep its Tickets' order.
+        const own: BuildNotice[] = [];
+        const now = await readTickets(record, project, own);
+        const built = released(now).every((t) => t.build?.completed);
+        if (now.state === "Building" && built) await finishBuild(now);
+        const left = current(now);
+        // Checked again while it is Building, or while any of its Tickets is still open.
+        return { following: left.state === "Building" || (left.state !== "Done" && !built), own };
+      }),
+    );
+    for (const { own } of after) notices.push(...own);
+    changed();
+    return { building: after.some(({ following }) => following), notices };
+  };
 
   /**
    * Closes the Interviewer and opens `skill` as the new one. Its line and first question are owed
@@ -1410,6 +1549,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       if (confirm.kind === "spec") await createSpec(open.record, { title, body });
       else await fileTicket(open.record, { title, body });
     },
+    checkBuild() {
+      checking ??= checkBuild().finally(() => {
+        checking = undefined;
+      });
+      return checking;
+    },
     decline(id) {
       const open = talking();
       if (!open || !open.sitting.confirms.some((c) => c.id === id)) return;
@@ -1453,6 +1598,46 @@ function ownerChecklist(remote: string): string[] {
 function transcriptLine(entry: TranscriptEntry): string {
   const who = entry.speaker === "owner" ? "Owner" : "Interviewer";
   return `${who}: ${entry.text}${entry.cut ? " [cut off by the owner]" : ""}`;
+}
+
+/** The Tickets of a Session released to the agent runner, oldest first. */
+function released(record: SessionRecord): FiledTicket[] {
+  return (record.tickets ?? []).filter((t) => t.released);
+}
+
+/**
+ * Where a Ticket is with the agent runner, from what GitHub shows. The runner's labels say where
+ * its agent is; its pull request says how far the work got; done beats everything.
+ */
+function toBuild(issue: IssueOnGitHub): TicketBuild {
+  const live = issue.pulls.filter((p) => p.state === "open");
+  const merged = issue.pulls.filter((p) => p.state === "merged");
+  const has = (label: string) => issue.labels.includes(label);
+  const state: BuildState =
+    issue.closedAs === "completed"
+      ? "merged"
+      : // Closed as not planned is never built, even with a pull request merged for it.
+        issue.closedAs === "not-planned"
+        ? "parked"
+        : merged.length > 0
+          ? "merged"
+          : has(READY_FOR_HUMAN)
+            ? "parked"
+            : has(NEEDS_OWNER)
+              ? "needs you"
+              : live.some((p) => !p.draft)
+                ? "in review"
+                : live.length > 0
+                  ? "draft PR"
+                  : has(AGENT_WORKING)
+                    ? "agent working"
+                    : "waiting";
+  return {
+    state,
+    url: issue.url,
+    pullUrl: (merged.at(-1) ?? live.at(-1))?.url ?? null,
+    completed: issue.closedAs === "completed",
+  };
 }
 
 function summary(record: SessionRecord): SessionSummary {
