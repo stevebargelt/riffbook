@@ -22,7 +22,7 @@ function session(engine: SessionEngine): Extract<Screen, { kind: "session" }> {
 /** A Session open in ~/code/plants, its first turn sent. */
 function setUp() {
   const fakes = createFakeAdapters({ startAt: 1_000 });
-  fakes.projects.repos = [PLANTS];
+  fakes.projects.listed = [PLANTS];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   engine.pickProject(PLANTS);
   engine.newSession();

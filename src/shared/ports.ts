@@ -9,7 +9,7 @@ export const RENDERER_PORT = "renderer-port";
 /** The IPC channel, then the window message, that carries the renderer's end of the port. */
 export const ENGINE_PORT = "engine-port";
 
-// "Add folder…": the agent host asks the main process, which owns windows and dialogs, to show
+// "Adopt repo…": the agent host asks the main process, which owns windows and dialogs, to show
 // the folder dialog, and the main process answers with the folder chosen.
 
 /** Agent host to main process: `{ type: CHOOSE_FOLDER, id }`, asking for a folder. */

@@ -157,6 +157,18 @@ body {
   background: var(--panel);
 }
 
+/* "Adopt repo…": the confirm, then the installer's pull request and what is left for the owner. */
+.checklist li {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.adopt code,
+.adopt .activity {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .list .detail {
   color: var(--muted);
   overflow: hidden;

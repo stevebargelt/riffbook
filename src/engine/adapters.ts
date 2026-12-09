@@ -226,14 +226,33 @@ export interface ProjectRef {
   path: string;
 }
 
-/** Where Projects come from: the git repos under `~/code`, and folders the owner picks. */
+/** What the Kit's `install-agent-action` did for an adopted repo. */
+export interface Installed {
+  /** The pull request it opened (or updated) with the runner's workflows; undefined when it opened none. */
+  prUrl: string | undefined;
+  /** What it printed, for the owner to read: missing secrets, notes. */
+  output: string;
+}
+
+/**
+ * Where Projects come from: the apps in home's `AGENTS.md`, each a repo the agent runner can
+ * build. "New project…" and "Adopt repo…" add to that list.
+ */
 export interface ProjectSource {
-  /** The git repos directly under `~/code`. */
-  scan(): ProjectRef[];
+  /** The apps in home's `AGENTS.md`: each pointer line whose folder exists. */
+  apps(): ProjectRef[];
   /** The folder at `path` as a Project, or undefined when it is not a folder. */
   inspect(path: string): ProjectRef | undefined;
-  /** Asks the owner for a folder (the "Add folder…" dialog); undefined when they cancel. */
+  /** Asks the owner for a folder (the "Adopt repo…" dialog); undefined when they cancel. */
   chooseFolder(): Promise<string | undefined>;
+  /** The GitHub repo the clone at `path` pushes to, as `https://github.com/<owner>/<repo>`; undefined when it has none. */
+  githubRemote(path: string): Promise<string | undefined>;
+  /**
+   * "Adopt repo…", once confirmed: adds the repo's pointer line to home's `AGENTS.md` (as
+   * "New project…" writes it), then runs the Kit's `install-agent-action` for it with
+   * `AGENT_HELPERS` set to home's `bin/`. Rejects with an Error saying why when a step fails.
+   */
+  adopt(project: ProjectRef, remote: string): Promise<Installed>;
   /** Where "New project…" clones a repo named `name`: `~/code/<name>`. */
   newProjectPath(name: string): string;
   /**
@@ -288,9 +307,6 @@ export interface Decision {
 
 /** Riffbook's app data: kept outside every Project, so nothing in it is ever committed. */
 export interface AppData {
-  /** Folders added with "Add folder…", in the order they were added. */
-  addedFolders(): string[];
-  setAddedFolders(paths: string[]): void;
   /** The Project's Sessions it can read, in no particular order. */
   sessions(projectPath: string): SessionRecord[];
   /** Every Session id kept for the Project, including records it cannot read, so a new id never replaces one. */

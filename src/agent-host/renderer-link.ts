@@ -21,7 +21,8 @@ export type RendererMessage =
   | { type: "voice-mute"; muted: boolean }
   | { type: "show-projects" }
   | { type: "pick-project"; path: string }
-  | { type: "add-folder" }
+  | { type: "adopt-repo" }
+  | { type: "confirm-adopt" }
   | { type: "new-project" }
   | { type: "name-new-project"; name: string; whatItIs: string }
   | { type: "create-new-project" }
@@ -91,8 +92,10 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
       return engine.showProjects();
     case "pick-project":
       return engine.pickProject(message.path);
-    case "add-folder":
-      return void engine.addFolder();
+    case "adopt-repo":
+      return void engine.adoptRepo();
+    case "confirm-adopt":
+      return void engine.confirmAdopt();
     case "new-project":
       return engine.newProject();
     case "name-new-project":
@@ -144,7 +147,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
     case "hush":
     case "stop-turn":
     case "show-projects":
-    case "add-folder":
+    case "adopt-repo":
+    case "confirm-adopt":
     case "new-project":
     case "create-new-project":
     case "show-project":

@@ -13,6 +13,7 @@ const screens = {
   projects: byId("projects-screen"),
   project: byId("project-screen"),
   "new-project": byId("new-project-screen"),
+  adopt: byId("adopt-screen"),
   session: byId("session-screen"),
 };
 const projectList = byId<HTMLUListElement>("project-list");
@@ -56,6 +57,8 @@ const tabs = [
   { tab: byId("tab-activity"), panel: byId("activity") },
 ];
 
+/** The folder on the adopt screen, for its "Open the Project" button. */
+let adoptPath = "";
 /** The talk key for hold-to-talk, when the focus is not in a text field. */
 const TALK_KEY = "`";
 /** The kind of screen last drawn, to tell arriving on a screen from redrawing it. */
@@ -201,6 +204,8 @@ function render(viewModel: ViewModel): void {
       return sessionList.replaceChildren(...screen.sessions.map(sessionRow));
     case "new-project":
       return renderNewProject(screen, arrived);
+    case "adopt":
+      return renderAdopt(screen);
     case "session":
       return renderSession(screen, viewModel.voice);
   }
@@ -210,6 +215,7 @@ function render(viewModel: ViewModel): void {
 function renderCrumbs(screen: Screen): void {
   const parts: Array<[string, RendererMessage]> = [["Projects", { type: "show-projects" }]];
   if (screen.kind === "new-project") parts.push(["New project", { type: "new-project" }]);
+  if (screen.kind === "adopt") parts.push(["Adopt repo", { type: "show-projects" }]);
   if (screen.kind === "project" || screen.kind === "session") {
     parts.push([screen.project.name, { type: "show-project" }]);
   }
@@ -280,6 +286,34 @@ function renderNewProject(screen: Extract<Screen, { kind: "new-project" }>, arri
   createButton.disabled = changeNameButton.disabled = screen.creating;
   createButton.textContent = screen.creating ? "Creating…" : "Create public repo";
   if (arrived) newProjectName.focus();
+}
+
+/** The adopt confirm, then the installer's pull request and the owner's checklist. Nothing is adopted by voice. */
+function renderAdopt(screen: Extract<Screen, { kind: "adopt" }>): void {
+  adoptPath = screen.project.path;
+  byId("adopt-name").textContent = screen.project.name;
+  byId("adopt-path").textContent = screen.project.path;
+  const error = byId("adopt-error");
+  error.hidden = screen.error === null;
+  error.textContent = screen.error ?? "";
+  byId("adopt-confirm").hidden = screen.remote === null || screen.adopted !== null;
+  byId("adopt-remote").textContent = screen.remote ?? "";
+  const go = byId<HTMLButtonElement>("adopt-go");
+  go.disabled = screen.adopting;
+  go.textContent = screen.adopting ? "Adopting…" : "Adopt repo";
+  const { adopted } = screen;
+  byId("adopt-done").hidden = adopted === null;
+  byId("adopt-pr-line").hidden = !adopted?.prUrl;
+  byId("adopt-no-pr").hidden = !adopted || adopted.prUrl !== null;
+  byId("adopt-pr").textContent = adopted?.prUrl ?? "";
+  byId("adopt-checklist").replaceChildren(
+    ...(adopted?.checklist ?? []).map((item) => {
+      const li = document.createElement("li");
+      li.textContent = item;
+      return li;
+    }),
+  );
+  byId("adopt-output").textContent = adopted?.output ?? "";
 }
 
 function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: ViewModel["voice"]): void {
@@ -513,7 +547,11 @@ function sendTurn(): void {
   textBox.value = "";
 }
 
-byId<HTMLButtonElement>("add-folder").addEventListener("click", () => send({ type: "add-folder" }));
+byId<HTMLButtonElement>("adopt-repo").addEventListener("click", () => send({ type: "adopt-repo" }));
+byId<HTMLButtonElement>("adopt-go").addEventListener("click", () => send({ type: "confirm-adopt" }));
+byId<HTMLButtonElement>("adopt-open").addEventListener("click", () =>
+  send({ type: "pick-project", path: adoptPath }),
+);
 byId<HTMLButtonElement>("new-project").addEventListener("click", () => send({ type: "new-project" }));
 newProjectForm.addEventListener("submit", (event) => {
   event.preventDefault();

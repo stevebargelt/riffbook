@@ -18,7 +18,7 @@ function interview(viewModel: ViewModel) {
 /** Riffbook with a Session open in a Project: spoken turns, like typed ones, belong to one. */
 function setUp(startAt = 1_000) {
   const fakes = createFakeAdapters({ startAt });
-  fakes.projects.repos = [RECIPES];
+  fakes.projects.listed = [RECIPES];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   engine.pickProject(RECIPES);
   engine.newSession();
@@ -491,7 +491,7 @@ describe("Session engine: the Deepgram key", () => {
 describe("Session engine: the mic belongs to an open Session", () => {
   it("hears nothing on the Project picker or a Project home", () => {
     const fakes = createFakeAdapters({ startAt: 0 });
-    fakes.projects.repos = [RECIPES];
+    fakes.projects.listed = [RECIPES];
     const engine = createSessionEngine(fakes.adapters, DISCOVERY);
 
     engine.audio(frame());
@@ -508,7 +508,7 @@ describe("Session engine: the mic belongs to an open Session", () => {
 
   it("hears nothing in a Done Session, which is only read", () => {
     const fakes = createFakeAdapters({ startAt: 0 });
-    fakes.projects.repos = [RECIPES];
+    fakes.projects.listed = [RECIPES];
     fakes.appData.saveSession({
       id: "1",
       projectPath: RECIPES,

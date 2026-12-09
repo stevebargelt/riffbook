@@ -44,10 +44,10 @@ afterEach(() => {
 
 const RECIPES = "/Users/owner/code/recipes";
 
-/** An engine with one repo under ~/code, a Session already open in it. */
+/** An engine with one app in home's AGENTS.md, a Session already open in it. */
 function openEngine() {
   const fakes = createFakeAdapters({ startAt: 0 });
-  fakes.projects.repos = [RECIPES];
+  fakes.projects.listed = [RECIPES];
   const engine = createSessionEngine(fakes.adapters, parsePlaybook(discovery));
   engine.pickProject(RECIPES);
   engine.newSession();
@@ -280,19 +280,31 @@ describe("agent host ↔ renderer link", () => {
     expect(screen.kind === "session" && screen.session.id).toBe("1");
   });
 
-  it('asks for a folder when the renderer sends "add-folder", and opens its home', async () => {
+  it('routes "Adopt repo…": the folder dialog, then the on-screen confirm, then the installer\'s PR and checklist', async () => {
     const { fakes, rendererSide, nextMessages } = setUp();
-    fakes.projects.folders = ["/Volumes/work/side"];
-    fakes.projects.choices = ["/Volumes/work/side"];
+    fakes.projects.folders = ["/Volumes/work/side-project"];
+    fakes.projects.remotes["/Volumes/work/side-project"] = "https://github.com/owner/side-project";
+    fakes.projects.choices = ["/Volumes/work/side-project"];
 
     rendererSide.postMessage({ type: "show-projects" });
-    rendererSide.postMessage({ type: "add-folder" });
-    const [, , third] = await nextMessages(3);
+    rendererSide.postMessage({ type: "adopt-repo" });
+    await nextMessages(3);
+    rendererSide.postMessage({ type: "confirm-adopt" });
+    const messages = await nextMessages(5);
 
-    expect(third!.viewModel.screen).toMatchObject({
-      kind: "project",
-      project: { path: "/Volumes/work/side" },
-    });
+    expect(messages.slice(2).map((m) => m.viewModel.screen)).toEqual([
+      expect.objectContaining({
+        kind: "adopt",
+        remote: "https://github.com/owner/side-project",
+        adopted: null,
+      }),
+      expect.objectContaining({ kind: "adopt", adopting: true }),
+      expect.objectContaining({
+        kind: "adopt",
+        adopted: expect.objectContaining({ prUrl: "https://github.com/owner/side-project/pull/1" }),
+      }),
+    ]);
+    expect(fakes.projects.adopted).toHaveLength(1);
   });
 
   it('routes "New project…": the name, then the on-screen confirm, then the new Project\'s home', async () => {

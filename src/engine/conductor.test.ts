@@ -27,7 +27,7 @@ function session(engine: SessionEngine): Extract<Screen, { kind: "session" }> {
 /** A Session open in ~/code/plants, its first turn sent. */
 function setUp() {
   const fakes = createFakeAdapters({ startAt: 1_000 });
-  fakes.projects.repos = [PLANTS];
+  fakes.projects.listed = [PLANTS];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   engine.pickProject(PLANTS);
   engine.newSession();
@@ -402,7 +402,7 @@ describe("pins and the owner's overrides", () => {
 
   it("opens a Session kept before Decisions were, with none", () => {
     const fakes = createFakeAdapters({ startAt: 1_000 });
-    fakes.projects.repos = [PLANTS];
+    fakes.projects.listed = [PLANTS];
     fakes.appData.saveSession({
       id: "1",
       projectPath: PLANTS,
