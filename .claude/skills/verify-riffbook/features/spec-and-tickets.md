@@ -22,6 +22,7 @@ Preconditions:
 - **Reach the confirm.** Answer the Interviewer until `$R wait '#send-offs li' --timeout 180000` shows; `$R text '#send-offs'`; shot.
 - **Not now.** `$R click '#send-offs button' --text 'Not now'`, `$R wait '#send-offs li' --gone`; `gh issue list -R <throwaway>` is empty.
 - **Create.** On the next confirm, `$R click '#send-offs button' --text 'Create Spec'`; `$R click '#tab-spec'`, `$R wait '#spec-title'`; `gh issue list -R <throwaway>` shows it.
+- **File and release.** Answer on until a Ticket confirm shows (`$R wait '#send-offs li' --text 'File and release' --timeout 180000`), shot, then `$R click '#send-offs button' --text 'File and release'`; `$R click '#tab-spec'`, `$R wait '#ticket-list li'`; `gh issue list -R <throwaway> --label ready-for-agent` lists the Ticket, and `gh api repos/<throwaway>/issues/<spec>/sub_issues --jq '.[].title'` names it.
 - **Proof.** Shots; `gh issue view` output; close the issues after.
 
 ## Gotchas

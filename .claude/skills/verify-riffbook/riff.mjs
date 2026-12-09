@@ -134,6 +134,8 @@ async function main() {
   if (cmd === "launch") {
     const repo = repoRoot();
     const port = Number(flag("port", 9333));
+    if (existsSync(CURRENT) && alive(-state().pid))
+      die("an earlier run is still up: `riff.mjs stop` it first, or it can no longer be stopped");
     try {
       await fetch(`http://127.0.0.1:${port}/json/version`);
       die(`port ${port} already answers: another instance? use --port or riff.mjs stop`);
@@ -145,11 +147,15 @@ async function main() {
     mkdirSync(data, { recursive: true });
     mkdirSync(evidence, { recursive: true });
     writeFileSync(path.join(dir, "launched"), run); // a fixed mtime for "written since launch" checks
+    const log = openSync(path.join(evidence, "app.log"), "a");
     console.log("building…");
-    execFileSync("pnpm", ["build"], { cwd: repo, stdio: "ignore" });
+    try {
+      execFileSync("pnpm", ["build"], { cwd: repo, stdio: ["ignore", log, log] });
+    } catch {
+      die(`pnpm build failed; see ${path.join(evidence, "app.log")}`);
+    }
     const electron = path.join(repo, "node_modules", ".bin", "electron");
     if (!existsSync(electron)) die("no node_modules: run `pnpm install` in the checkout");
-    const log = openSync(path.join(evidence, "app.log"), "a");
     const child = spawn(
       electron,
       [
@@ -224,14 +230,12 @@ async function main() {
   if (cmd === "stop") {
     if (!existsSync(CURRENT)) return console.log("nothing to stop");
     const s = state();
-    if (alive(s.pid)) {
-      try {
-        process.kill(-s.pid, "SIGTERM"); // the process group we spawned, never by name
-      } catch {
-        process.kill(s.pid, "SIGTERM");
-      }
-      for (let i = 0; i < 20 && alive(s.pid); i++) await sleep(250);
-      if (alive(s.pid)) process.kill(-s.pid, "SIGKILL");
+    // The process group we spawned, never by name, even when Electron itself has already exited:
+    // the agent host, dev servers and Jobs it left are still in the group.
+    if (alive(-s.pid)) {
+      process.kill(-s.pid, "SIGTERM");
+      for (let i = 0; i < 20 && alive(-s.pid); i++) await sleep(250);
+      if (alive(-s.pid)) process.kill(-s.pid, "SIGKILL");
     }
     rmSync(s.data, { recursive: true, force: true });
     rmSync(CURRENT, { force: true });
