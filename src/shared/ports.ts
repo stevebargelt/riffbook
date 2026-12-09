@@ -42,3 +42,9 @@ export const PROTOTYPE_ERROR = "prototype-error";
 
 /** Agent host to main process: `{ type: BUILD_NOTICE, title, body }`, one macOS notification. */
 export const BUILD_NOTICE = "build-notice";
+
+// The Projects' dev URLs: the agent host reads them from home's `AGENTS.md`, and the main
+// process, which opens the Build tab's links in the owner's browser, opens those and GitHub's only.
+
+/** Agent host to main process: `{ type: DEV_URLS, urls }`, every dev URL home's `AGENTS.md` names now. */
+export const DEV_URLS = "dev-urls";

@@ -18,11 +18,14 @@ export function sessionWindowOptions(preloadPath: string): BrowserWindowConstruc
   };
 }
 
-/** A link the Session window may hand to the owner's browser: GitHub's, over https, and nothing else. */
-export function opensInBrowser(url: string): boolean {
+/**
+ * A link the Session window may hand to the owner's browser: GitHub's, over https, or one of
+ * `devUrls` (the Projects' dev URLs, as `new URL(…).href` gives them) exactly; nothing else.
+ */
+export function opensInBrowser(url: string, devUrls: ReadonlySet<string>): boolean {
   try {
-    const { protocol, host } = new URL(url);
-    return protocol === "https:" && host === "github.com";
+    const { protocol, host, href } = new URL(url);
+    return (protocol === "https:" && host === "github.com") || devUrls.has(href);
   } catch {
     return false;
   }

@@ -24,6 +24,7 @@ import {
   APP_DATA_ENV,
   BUILD_NOTICE,
   CHOOSE_FOLDER,
+  DEV_URLS,
   ENGINE_PORT,
   FOLDER_CHOSEN,
   PROTOTYPE_ERROR,
@@ -1168,6 +1169,61 @@ describe("following the build", () => {
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(`issue view 2 in ${plants}\n`);
   });
 
+  it("the agent host gives the Build tab the Project's dev URL from home's AGENTS.md, and tells the main process each dev URL named there", async () => {
+    const home = tempDir("riffbook-home-");
+    const plants = path.join(home, "code", "plants");
+    mkdirSync(path.join(plants, ".git"), { recursive: true });
+    const agents = writeHomeAgents(
+      home,
+      "## Apps\n\n- plants: `~/code/plants`. Dev URL: https://plants-dev.example.com\n",
+    );
+
+    const host = runAgentHost({ env: { HOME: home } });
+    const port = host.rendererPort();
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+    port.receive({ type: "pick-project", path: plants });
+    port.receive({ type: "new-session" });
+
+    const last = port.sent.findLast((m) => (m as { type: string }).type === "view-model");
+    const { screen } = (last as { viewModel: ViewModel }).viewModel;
+    expect((screen as SessionScreen).work.devUrl).toBe("https://plants-dev.example.com/");
+    expect(host.toParent).toEqual([{ type: DEV_URLS, urls: ["https://plants-dev.example.com/"] }]);
+
+    // The line loses its dev URL: the main process is told, once, that none is named now.
+    writeFileSync(agents, "## Apps\n\n- plants: `~/code/plants`\n");
+    port.receive({ type: "show-projects" });
+    port.receive({ type: "show-projects" });
+    expect(host.toParent).toEqual([
+      { type: DEV_URLS, urls: ["https://plants-dev.example.com/"] },
+      { type: DEV_URLS, urls: [] },
+    ]);
+  });
+
+  it("the Session window opens a Project's dev URL in the owner's browser once the agent host names it", async () => {
+    const { forks, openHandlers, opened } = await runMain();
+    const [handler] = openHandlers;
+    const dev = "https://plants-dev.example.com/";
+
+    expect(handler!({ url: dev })).toEqual({ action: "deny" });
+    expect(opened).toEqual([]);
+
+    forks[0]!.emit("message", { type: DEV_URLS, urls: [dev] });
+    expect(handler!({ url: dev })).toEqual({ action: "deny" });
+    expect(handler!({ url: "https://plants-dev.example.com/admin" })).toEqual({ action: "deny" });
+    expect(handler!({ url: "https://evil.example/" })).toEqual({ action: "deny" });
+    expect(opened).toEqual([dev]);
+
+    forks[0]!.emit("message", { type: DEV_URLS, urls: [] });
+    handler!({ url: dev });
+    expect(opened).toEqual([dev]);
+
+    // An agent host that exits takes the dev URLs it named with it.
+    forks[0]!.emit("message", { type: DEV_URLS, urls: [dev] });
+    forks[0]!.emit("exit", 1);
+    handler!({ url: dev });
+    expect(opened).toEqual([dev]);
+  });
+
   it("the Session window opens the Build tab's GitHub links in the owner's browser, and no window of its own", async () => {
     const { openHandlers, opened } = await runMain();
     const [handler] = openHandlers;
@@ -1498,6 +1554,7 @@ function runAgentHost(
       clearTimeout,
       queueMicrotask,
       AbortController,
+      URL,
       fetch: options.fetch,
     },
     options.sdk ? { "@anthropic-ai/claude-agent-sdk": options.sdk.module } : {},

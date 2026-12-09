@@ -385,7 +385,9 @@ export class FakePrototypeRunner implements PrototypeRunner {
 /**
  * Home's `AGENTS.md` and the folders on disk. `listed` are the folders with a pointer line in
  * home's `AGENTS.md`; `folders` are other folders that exist; `remotes` maps a folder to its
- * GitHub repo. Like the real one (`inspectFolder`), a path is a Project only if it is absolute
+ * GitHub repo; `devUrls` maps a listed folder to the dev URL its line names, which the real
+ * one (`listApps`) normalises: give them as `new URL(…).href` would. Like the real one
+ * (`inspectFolder`), a path is a Project only if it is absolute
  * and a folder; its path loses any trailing slash and it is named for its last segment.
  * `chooseFolder` answers with the next of `choices` (undefined: the owner cancelled).
  */
@@ -393,10 +395,14 @@ export class FakeProjectSource implements ProjectSource {
   listed: string[] = [];
   folders: string[] = [];
   remotes: Record<string, string> = {};
+  devUrls: Record<string, string> = {};
   choices: Array<string | undefined> = [];
 
   apps(): ProjectRef[] {
-    return this.listed.map(asProject);
+    return this.listed.map((path) => {
+      const devUrl = this.devUrls[path];
+      return devUrl ? { ...asProject(path), devUrl } : asProject(path);
+    });
   }
 
   inspect(path: string): ProjectRef | undefined {

@@ -334,6 +334,23 @@ describe("the Build rows", () => {
     ]);
   });
 
+  it("come with the Project's dev URL when its line in home's AGENTS.md names one", async () => {
+    const fakes = createFakeAdapters({ startAt: START });
+    fakes.projects.listed = [PLANTS, "/Users/owner/code/ledger"];
+    fakes.projects.devUrls = { [PLANTS]: "https://plants-dev.example.com/" };
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+
+    engine.pickProject(PLANTS);
+    engine.newSession();
+    expect(session(engine).work.devUrl).toBe("https://plants-dev.example.com/");
+
+    engine.showProjectHome();
+    engine.showProjects();
+    engine.pickProject("/Users/owner/code/ledger");
+    engine.newSession();
+    expect(session(engine).work.devUrl).toBeNull();
+  });
+
   it("say waiting, unlinked, before GitHub is first read", async () => {
     const { engine } = await withTickets();
     expect(session(engine).work.build).toEqual([

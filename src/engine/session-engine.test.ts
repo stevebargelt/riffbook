@@ -458,6 +458,7 @@ describe("Session engine: creating a Session", () => {
         spec: null,
         tickets: [],
         build: [],
+        devUrl: null,
         confirms: [],
       },
       web: { prototypes: [] },
@@ -1103,6 +1104,7 @@ describe("Session engine: the Interviewer belongs to the open Session", () => {
       spec: null,
       tickets: [],
       build: [],
+      devUrl: null,
       confirms: [],
     });
   });
