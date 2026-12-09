@@ -713,11 +713,12 @@ describe("handing the renderer's port from process to process", () => {
     const sdk = standInAgentSdk();
     const home = ownerHome();
     const bin = tempDir("riffbook-bin-");
-    // Stands in for git: logs its arguments and folder, knows no branch yet, and makes the worktree folder.
+    // Stands in for git: logs its arguments and folder, knows an earlier Session 4's branch on origin
+    // (#78) but not this Session's, and makes the worktree folder.
     writeFileSync(
       path.join(bin, "git"),
       '#!/bin/sh\necho "$* in $PWD, GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$HOME/git.log"\n' +
-        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; esac\n',
+        'case "$1" in for-each-ref) echo refs/remotes/origin/riffbook/4;; rev-parse) exit 1;; worktree) mkdir -p "$6";; esac\n',
       { mode: 0o755 },
     );
     // Stands in for gh: one pull request merged into main.
@@ -742,6 +743,8 @@ describe("handing the renderer's port from process to process", () => {
     });
     typeTurn("A tiny plant-watering app");
     const sessionId = lastViewModel().session.id;
+    // Numbered past the earlier Session's branch the owner's git knows of, whatever the app data holds (#78).
+    expect(sessionId).toBe("5");
 
     await sdk.queries[1]!.tools.start_job!({
       skill: "mattpocock-skills:prototype",
@@ -908,6 +911,57 @@ describe("handing the renderer's port from process to process", () => {
     expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_STOP)).toEqual([
       { type: PROTOTYPE_STOP, id: 1 },
     ]);
+  });
+
+  it("the agent host tells a prototype Job when origin already has its branch from an earlier Session, and asks for no dev server (#78)", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome();
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for git: no local branch, but origin has this Session's branch, pushed from another Mac.
+    writeFileSync(
+      path.join(bin, "git"),
+      '#!/bin/sh\necho "$*" >> "$HOME/git.log"\n' +
+        'case "$1 $4" in "rev-parse refs/remotes/"*) exit 0;; rev-parse*) exit 1;; worktree*) mkdir -p "$6";; esac\n',
+      { mode: 0o755 },
+    );
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const { typeTurn, lastViewModel, host } = sessionHost(sdk, {
+      HOME: home,
+      SHELL: shell,
+      PATH: "/usr/bin:/bin",
+    });
+    typeTurn("A tiny plant-watering app");
+    const sessionId = lastViewModel().session.id;
+
+    await sdk.queries[1]!.tools.start_job!({
+      skill: "mattpocock-skills:prototype",
+      purpose: "the watering screen",
+      by_owner: false,
+    });
+
+    const builder = sdk.queries[2]!;
+    expect(await builder.nextInput()).toMatchObject({
+      message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
+    });
+    // Its Job hears why, so it can tell the owner to start a new Session, rather than wait in silence.
+    expect(await builder.nextInput()).toMatchObject({
+      message: {
+        content: expect.stringContaining(
+          `origin already has the branch riffbook/${sessionId}, from an earlier Session, so Riffbook leaves it alone: start a new Session for this prototype`,
+        ),
+      },
+    });
+    const log = readFileSync(path.join(home, "git.log"), "utf8");
+    expect(log).not.toMatch(/^worktree /m);
+    expect(log).not.toMatch(/^push /m);
+    expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_START)).toEqual([]);
   });
 
   it("the agent host asks for no dev server for a prototype Job stopped before its worktree is pushed", async () => {

@@ -266,8 +266,12 @@ export function realWorld(
             calls.folder(worktree.prototype, worktree.branch);
             server = devServers.start(worktree.prototype, loginShellPath() ?? process.env.PATH ?? "", calls);
           },
-          (error: unknown) =>
-            console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
+          (error: unknown) => {
+            const why = `The prototype's worktree for "${request.purpose}" failed: ${error instanceof Error ? error.message : String(error)}`;
+            console.error(why);
+            // Its Job tells the owner, who may need to act (start a new Session, say: #78).
+            if (!stopped) calls.error(why);
+          },
         );
         return {
           save() {
