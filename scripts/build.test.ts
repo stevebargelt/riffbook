@@ -1086,9 +1086,38 @@ describe("packaging the Mac app", () => {
     expect(pkg.build.asarUnpack).toEqual([
       "node_modules/@anthropic-ai/claude-agent-sdk/**",
       "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
+      // The sandbox runtime and what it loads: the next test reads why.
+      "node_modules/@anthropic-ai/sandbox-runtime/**",
+      "node_modules/@pondwader/socks5-server/**",
+      "node_modules/commander/**",
+      "node_modules/node-forge/**",
+      "node_modules/zod/**",
     ]);
     const agentHost = readFileSync(path.join(outdir, "agent-host.js"), "utf8");
     expect(agentHost).toContain('require("@anthropic-ai/claude-agent-sdk")');
+  });
+
+  it("unpacks the sandbox runtime and every package it loads from app.asar, so srt and the files it finds beside itself are outside the archive", () => {
+    // What srt loads, read from the installed packages, so a new dependency of it fails here.
+    const loaded = new Set<string>();
+    // Node's lookup: the nearest node_modules above `from` that holds the package.
+    const folderOf = (name: string, from: string): string => {
+      const candidate = path.join(from, "node_modules", name);
+      if (existsSync(path.join(candidate, "package.json"))) return realpathSync(candidate);
+      if (path.dirname(from) === from) throw new Error(`${name} is not installed`);
+      return folderOf(name, path.dirname(from));
+    };
+    const visit = (name: string, from: string) => {
+      const folder = folderOf(name, from);
+      if (loaded.has(name)) return;
+      loaded.add(name);
+      const { dependencies = {} } = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8"));
+      for (const dependency of Object.keys(dependencies)) visit(dependency, folder);
+    };
+    visit("@anthropic-ai/sandbox-runtime", root);
+
+    expect(loaded.size).toBeGreaterThan(1);
+    for (const name of loaded) expect(pkg.build.asarUnpack).toContain(`node_modules/${name}/**`);
   });
 });
 
@@ -1740,6 +1769,54 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     host.emit("exit", 1);
     expect(child.spawned.slice(2).map((run) => run.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
   });
+
+  it("the packaged main process runs the sandbox's srt unpacked beside app.asar, not the one inside it", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const resources = tempDir("riffbook-resources-");
+    // The sandbox runtime as electron-builder lays it out: inside app.asar (here a plain folder)
+    // and unpacked beside it.
+    for (const archive of ["app.asar", "app.asar.unpacked"]) {
+      const runtime = path.join(resources, archive, "node_modules", "@anthropic-ai", "sandbox-runtime");
+      mkdirSync(path.join(runtime, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(runtime, "package.json"),
+        JSON.stringify({ name: "@anthropic-ai/sandbox-runtime", type: "module" }),
+      );
+      writeFileSync(path.join(runtime, "dist", "cli.js"), "");
+    }
+    const child = standInSpawn();
+    const { forks } = await runMain(
+      [],
+      { "node:child_process": child.module },
+      "/userData",
+      path.join(resources, "app.asar", "dist", "main.js"),
+    );
+
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(child.spawned).toHaveLength(2));
+
+    for (const run of child.spawned) {
+      expect(run.args[0]).toBe(
+        path.join(
+          resources,
+          "app.asar.unpacked",
+          "node_modules",
+          "@anthropic-ai",
+          "sandbox-runtime",
+          "dist",
+          "cli.js",
+        ),
+      );
+      // Nothing else the outside program is given (Node, its arguments, its folder, its
+      // environment, srt's rules) points inside the archive either.
+      const given = [run.command, ...run.args, run.options.cwd, ...Object.values(run.options.env)];
+      for (const value of [...given, JSON.stringify(run.settings)]) {
+        expect(value).not.toMatch(/[\\/]app\.asar[\\/]/);
+      }
+    }
+  });
 });
 
 describe("the Web view shows the running prototype", () => {
@@ -1927,6 +2004,8 @@ async function runMain(
   standIns: Record<string, unknown> = {},
   /** Electron's userData folder; `/userData`, never written to, by default. */
   userData = "/userData",
+  /** Where the bundle sits; the repo's `dist/`, where the packages are in node_modules, by default. */
+  filename = path.join(root, "dist", "main.js"),
 ) {
   const hostPosts: unknown[][] = [];
   const pagePosts: unknown[][] = [];
@@ -2089,8 +2168,7 @@ async function runMain(
         execPath: "/Applications/Riffbook.app/electron",
       },
       console,
-      // Where the bundle sits in the repo, so it finds the packages in node_modules.
-      __filename: path.join(root, "dist", "main.js"),
+      __filename: filename,
       setImmediate,
       URL,
     },

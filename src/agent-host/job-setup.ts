@@ -2,6 +2,7 @@
 // loads and the voice contract. Plain functions of what world.ts reads, so they are tested.
 
 import { KEY_NAMES } from "../engine/keys";
+import { outsideAsar } from "../shared/asar";
 
 /** Removed from a Job's environment so the `claude` subprocess uses the owner's login. */
 export const LOGIN_OVERRIDES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"] as const;
@@ -49,8 +50,8 @@ export function pathFromShellOutput(output: string): string | undefined {
  * finds its own binary there.
  */
 export function claudeExecutableOutsideAsar(binary: string): string | undefined {
-  const inside = /([\\/])app\.asar([\\/])/;
-  return inside.test(binary) ? binary.replace(inside, "$1app.asar.unpacked$2") : undefined;
+  const outside = outsideAsar(binary);
+  return outside === binary ? undefined : outside;
 }
 
 /**

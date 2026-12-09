@@ -59,7 +59,7 @@ On an Apple silicon Mac:
 pnpm package    # builds, then writes release/mac-arm64/Riffbook.app (signed ad hoc)
 ```
 
-Open `release/mac-arm64/Riffbook.app` from the Finder by double-clicking it. It is signed ad hoc and not notarized. A copy you built yourself opens without a warning. A copy you downloaded may be blocked: then choose System Settings → Privacy & Security → **Open Anyway**. The Agent SDK and its darwin-arm64 `claude` binary are unpacked beside `app.asar`, in `app.asar.unpacked`, and Jobs run that binary from there. An app opened from the Finder gets a bare `PATH`, so each Job gets the one your interactive login shell (`$SHELL -ilc`) sets, and `git`, `gh` and `node` work in it.
+Open `release/mac-arm64/Riffbook.app` from the Finder by double-clicking it. It is signed ad hoc and not notarized. A copy you built yourself opens without a warning. A copy you downloaded may be blocked: then choose System Settings → Privacy & Security → **Open Anyway**. The Agent SDK and its darwin-arm64 `claude` binary are unpacked beside `app.asar`, in `app.asar.unpacked`, and Jobs run that binary from there. So are the sandbox runtime (`@anthropic-ai/sandbox-runtime`) and every package it loads: a prototype's dev server runs its `srt` from there, since `srt` hands files it finds beside itself (its vendored binaries and Java agent) to other programs, which cannot open them inside the archive. An app opened from the Finder gets a bare `PATH`, so each Job gets the one your interactive login shell (`$SHELL -ilc`) sets, and `git`, `gh` and `node` work in it.
 
 ### Check "Adopt repo…" live
 
@@ -67,7 +67,7 @@ CI runs it only against a stand-in installer. To check it, sign in to GitHub (`g
 
 ### Check the packaged app live
 
-Run `pnpm package`, open `release/mac-arm64/Riffbook.app` from the Finder and do the Interviewer check below in it. Then check a Job's tools: `ps -E -o command= -p $(pgrep -f 'app.asar.unpacked/.*claude' | head -1) | tr ' ' '\n' | grep '^PATH='` prints the Job's `PATH`, which matches `zsh -ilc 'echo PATH=$PATH'`, and running `PATH=<that value> sh -c 'command -v git gh node'` prints all three.
+Run `pnpm package`, open `release/mac-arm64/Riffbook.app` from the Finder and do the Interviewer check below in it. Then check a Job's tools: `ps -E -o command= -p $(pgrep -f 'app.asar.unpacked/.*claude' | head -1) | tr ' ' '\n' | grep '^PATH='` prints the Job's `PATH`, which matches `zsh -ilc 'echo PATH=$PATH'`, and running `PATH=<that value> sh -c 'command -v git gh node'` prints all three. Then do the prototype check below in it, as far as the Web view showing the running prototype: `ps -Ao command | grep -E 'srt-settings\.json -- .*(vite|tsc)'` prints lines whose `srt` script is under `app.asar.unpacked`, and no Job reports a path inside `app.asar`.
 
 ### Check the Interviewer live
 
