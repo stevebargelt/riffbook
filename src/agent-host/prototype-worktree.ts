@@ -84,7 +84,33 @@ export async function savePrototype(
       ["commit", "--no-verify", "-m", `chore: ${oneLine(purpose)}, as the prototype's Job wrote it`],
       folder,
     );
-  await git(["push", "origin", branch], folder);
+  // Pushed at the end of each of the Job's turns: the Project's pre-push hook (its whole check,
+  // say) would slow every turn and refuse a prototype that is not the Project's code.
+  await git(["push", "--no-verify", "origin", branch], folder);
+}
+
+/**
+ * Runs git work on a worktree, `work`, once the work queued on that same worktree before it has
+ * settled, so two Jobs' saves, or a stopped Job's last save and its successor making the worktree,
+ * never run git there at once (and fail on its index lock).
+ */
+export type WorktreeQueue = <T>(worktreePath: string, work: () => Promise<T>) => Promise<T>;
+
+/** A WorktreeQueue: one for all of Riffbook's prototypes. */
+export function worktreeQueue(): WorktreeQueue {
+  const last = new Map<string, Promise<unknown>>();
+  return (worktreePath, work) => {
+    const done = (last.get(worktreePath) ?? Promise.resolve()).then(work, work);
+    const tail = done.then(
+      () => {},
+      () => {},
+    );
+    last.set(worktreePath, tail);
+    void tail.then(() => {
+      if (last.get(worktreePath) === tail) last.delete(worktreePath);
+    });
+    return done;
+  };
 }
 
 function oneLine(text: string): string {

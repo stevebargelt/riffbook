@@ -16,7 +16,13 @@ import { fileAppData } from "./app-data";
 import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
-import { prototypeWorktree, savePrototype, TEMPLATE_COMMIT, type RunGit } from "./prototype-worktree";
+import {
+  prototypeWorktree,
+  savePrototype,
+  TEMPLATE_COMMIT,
+  worktreeQueue,
+  type RunGit,
+} from "./prototype-worktree";
 
 /** Riffbook's prototype template, as the build ships it. */
 const PROTOTYPE_TEMPLATE = path.join(__dirname, "..", "prototype-template");
@@ -1053,6 +1059,7 @@ describe("saving a Session's prototype", () => {
     const hooks = path.join(worktree.path, "..", "hooks");
     mkdirSync(hooks);
     writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(path.join(hooks, "pre-push"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     await git(["config", "core.hooksPath", hooks], worktree.path);
 
     await savePrototype(git, worktree, "the watering screen");
@@ -1101,5 +1108,54 @@ describe("saving a Session's prototype", () => {
     expect(await onOrigin(["rev-parse", "riffbook/7"])).toBe(
       (await git(["rev-parse", "HEAD"], worktree.path)).trim(),
     );
+  });
+
+  it("runs a stopped Job's last save and the worktree made again for the next one after each other, not at once", async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    const project = path.join(worktree.path, "..", "..", "..", "plants");
+    writeFileSync(
+      path.join(worktree.prototype, "src", "App.tsx"),
+      "export function App() { return <p>Water</p>; }\n",
+    );
+    // Like git's index lock: a second git in the worktree while one runs there fails.
+    const busy = new Set<string>();
+    const locking: RunGit = async (args, cwd) => {
+      if (busy.has(cwd)) throw new Error(`fatal: Unable to create '${cwd}/.git/index.lock': File exists.`);
+      busy.add(cwd);
+      try {
+        return await git(args, cwd);
+      } finally {
+        busy.delete(cwd);
+      }
+    };
+    const inTurn = worktreeQueue();
+
+    await Promise.all([
+      inTurn(worktree.path, () => savePrototype(locking, worktree, "the watering screen")),
+      inTurn(worktree.path, () =>
+        prototypeWorktree(
+          {
+            worktreesDir: path.dirname(path.dirname(worktree.path)),
+            templateDir: PROTOTYPE_TEMPLATE,
+            git: locking,
+          },
+          { purpose: "the watering screen again", projectPath: project, sessionId: "7" },
+        ),
+      ),
+      inTurn(worktree.path, () => savePrototype(locking, worktree, "the watering screen again")),
+    ]);
+
+    expect(await onOrigin(["show", "riffbook/7:prototype/src/App.tsx"])).toBe(
+      "export function App() { return <p>Water</p>; }",
+    );
+  });
+
+  it("goes on with a worktree's next git work after one fails", async () => {
+    const inTurn = worktreeQueue();
+    const failed = inTurn("/w", () => Promise.reject(new Error("push rejected")));
+    const next = inTurn("/w", async () => "saved");
+
+    await expect(failed).rejects.toThrow("push rejected");
+    expect(await next).toBe("saved");
   });
 });

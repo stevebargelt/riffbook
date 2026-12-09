@@ -821,7 +821,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(log()).toBe(
       `add --all -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `diff --cached --name-only -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
-        `push origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
+        `push --no-verify origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
     // Its errors go to the Job building it.
     host.parentSends({ type: PROTOTYPE_ERROR, id: 1, message: "Runtime error:\nError: boom" });

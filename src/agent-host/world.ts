@@ -35,7 +35,13 @@ import { ghIssueTracker } from "./gh-issues";
 import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
-import { prototypeWorktree, savePrototype, type RunGit } from "./prototype-worktree";
+import {
+  prototypeWorktree,
+  prototypeWorktreeOf,
+  savePrototype,
+  worktreeQueue,
+  type RunGit,
+} from "./prototype-worktree";
 import { sdkJobs } from "./sdk-jobs";
 
 const systemClock: Clock = {
@@ -195,6 +201,8 @@ export function realWorld(
   // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
   const homeRepo = path.join(codeDir, "home");
   const worktreesDir = path.join(codeDir, "worktrees");
+  // Git work on a Session's worktree, one at a time: its Jobs' saves and making it again.
+  const inTurn = worktreeQueue();
   const devServers = prototypeServers();
   const tellDevUrls = devUrlTeller();
   const adapters: SessionAdapters = {
@@ -229,12 +237,16 @@ export function realWorld(
     issues: ghIssueTracker(gh),
     // The Session's worktree, made, started from Riffbook's prototype template, pushed and handed
     // to the Job; then the main process runs its dev server, sandboxed, and shows it in the Web
-    // view, which screenshots it. What the Job writes is committed and pushed, one save at a time.
+    // view, which screenshots it. What the Job writes is committed and pushed, and no two
+    // of these run git in one worktree at once.
     prototypes: {
       start(request, calls) {
         let stopped = false;
         let server: DevServer | undefined;
-        const made = prototypeWorktree({ worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git }, request);
+        const where = prototypeWorktreeOf(worktreesDir, request).path;
+        const made = inTurn(where, () =>
+          prototypeWorktree({ worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git }, request),
+        );
         made.then(
           (worktree) => {
             if (stopped) return;
@@ -244,14 +256,11 @@ export function realWorld(
           (error: unknown) =>
             console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
         );
-        let saving: Promise<void> = Promise.resolve();
         return {
           save() {
-            const saved = saving
-              .then(() => made)
-              .then((worktree) => savePrototype(git, worktree, request.purpose));
-            saving = saved.catch(() => {});
-            return saved;
+            return inTurn(where, () =>
+              made.then((worktree) => savePrototype(git, worktree, request.purpose)),
+            );
           },
           screenshot() {
             return server ? server.screenshot() : Promise.reject(new Error("its dev server has not started"));
