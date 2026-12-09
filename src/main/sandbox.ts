@@ -17,7 +17,8 @@ import type { PrototypeServerWorld } from "./prototype-server";
  *   is never left to whatever temp folder the environment names, or none); the folder's name is
  *   kept short, as a socket's path may be at most 104 bytes on macOS;
  * - `tmp`, the command's temp folder (`srt` hands it on as `TMPDIR`, or `/tmp/claude`, which it
- *   never makes, when not told), the one place it may write besides what its rules allow.
+ *   never makes, when not told), which it may write besides what its rules allow and what `srt`
+ *   always allows (stdio, `/dev/null`, `/tmp/claude`, `~/.npm/_logs`).
  */
 export function sandboxWorld(options: { node: string; srt: string }): PrototypeServerWorld {
   return {
@@ -25,9 +26,18 @@ export function sandboxWorld(options: { node: string; srt: string }): PrototypeS
       const dir = mkdtempSync(path.join(tmpdir(), "srt-"));
       const settings = path.join(dir, "srt-settings.json");
       const commandTemp = path.join(dir, "tmp");
-      mkdirSync(commandTemp);
-      const allowWrite = [...rules.filesystem.allowWrite, commandTemp];
-      writeFileSync(settings, JSON.stringify({ ...rules, filesystem: { ...rules.filesystem, allowWrite } }));
+      try {
+        mkdirSync(commandTemp);
+        const allowWrite = [...rules.filesystem.allowWrite, commandTemp];
+        writeFileSync(
+          settings,
+          JSON.stringify({ ...rules, filesystem: { ...rules.filesystem, allowWrite } }),
+        );
+      } catch (cause) {
+        // Not started, so never exits: the half-made folder goes now. The caller hears the throw.
+        rmSync(dir, { recursive: true, force: true });
+        throw cause;
+      }
       const child = spawn(options.node, [options.srt, "--settings", settings, "--", command, ...args], {
         cwd,
         env: { ...env, ELECTRON_RUN_AS_NODE: "1", TMPDIR: dir, CLAUDE_CODE_TMPDIR: commandTemp },

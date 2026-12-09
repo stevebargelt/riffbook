@@ -73,7 +73,8 @@ const PICK_NAME_LIMIT = 500;
  * Installs the prototype's packages first, unless an install has finished since `package.json`
  * last changed; then runs Vite on a free port and `tsc --noEmit --watch` beside it. `ready` gets Vite's URL the
  * first time it prints it; `error` gets each build or runtime error the plugin reports, each round
- * of `tsc`'s errors, a failed install, and Vite or `tsc` stopping on its own. `stop` kills them
+ * of `tsc`'s errors, a failed install, Vite or `tsc` stopping on its own, and a command the sandbox
+ * could not start at all. `stop` kills them
  * all, and no call comes after it.
  */
 export function startPrototypeServer(
@@ -163,7 +164,12 @@ export function startPrototypeServer(
     );
     tsc.onExit((code) => report(`TypeScript's watch stopped (exit code ${code}).`));
   };
-  void serve();
+  // The sandbox may fail to start a command at all (no temp folder for it, say): the Job hears why.
+  serve().catch((cause: unknown) =>
+    report(
+      `The prototype's dev server could not start:\n${cause instanceof Error ? cause.message : String(cause)}`,
+    ),
+  );
 
   return {
     stop() {
