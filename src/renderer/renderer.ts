@@ -4,6 +4,7 @@
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
 import type {
+  BuildRow,
   ConfirmView,
   JobView,
   QuestionView,
@@ -63,6 +64,7 @@ const tabs = [
   { tab: byId("tab-decisions"), panel: byId("decisions") },
   { tab: byId("tab-activity"), panel: byId("activity") },
   { tab: byId("tab-spec"), panel: byId("spec") },
+  { tab: byId("tab-build"), panel: byId("build") },
 ];
 
 /** The folder on the adopt screen, for its "Open the Project" button. */
@@ -209,6 +211,19 @@ function render(viewModel: ViewModel): void {
     case "project":
       projectName.textContent = screen.project.name;
       noSessions.hidden = screen.sessions.length > 0;
+      // Building now: read-only, the same rows as each Session's Build tab.
+      byId("building-now").hidden = screen.building.length === 0;
+      byId("building-list").replaceChildren(
+        ...screen.building.flatMap(({ title, rows }) => {
+          const head = document.createElement("h3");
+          head.className = "building-session";
+          head.textContent = title;
+          const list = document.createElement("ol");
+          list.className = "build-rows";
+          list.replaceChildren(...rows.map(buildItem));
+          return [head, list];
+        }),
+      );
       return sessionList.replaceChildren(...screen.sessions.map(sessionRow));
     case "new-project":
       return renderNewProject(screen, arrived);
@@ -417,6 +432,42 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
     }),
   );
   byId("send-offs").replaceChildren(...confirms.map(confirmItem));
+
+  // The Build tab is read-only: GitHub says where each Ticket stands.
+  const { build } = screen.work;
+  byId("build-empty").hidden = build.length > 0;
+  byId("build-list").replaceChildren(...build.map(buildItem));
+}
+
+/** One released Ticket as the Build tab shows it: its issue, where it stands, its pull request. */
+function buildItem(row: BuildRow): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = "build-row";
+  item.dataset.state = row.state;
+  const ticket = githubLink(row.url, `#${row.number} ${row.title}`);
+  ticket.classList.add("build-ticket");
+  const state = document.createElement("span");
+  state.className = "build-state";
+  state.textContent = row.state;
+  item.append(ticket, state);
+  if (row.pullUrl) item.append(githubLink(row.pullUrl, "pull request"));
+  return item;
+}
+
+/** A link the main process opens in the owner's browser; plain text when there is nowhere to go. */
+function githubLink(url: string | null, text: string): HTMLElement {
+  if (url === null) {
+    const plain = document.createElement("span");
+    plain.textContent = text;
+    return plain;
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  // A new window, which the main process turns into the owner's browser.
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = text;
+  return link;
 }
 
 /** Something a Job wants to send to GitHub: filed only when the owner clicks, never by voice. */

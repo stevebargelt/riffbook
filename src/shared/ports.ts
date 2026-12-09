@@ -36,3 +36,9 @@ export const PROTOTYPE_READY = "prototype-ready";
 
 /** Main process to agent host: `{ type: PROTOTYPE_ERROR, id, message }`, for the prototype's Job. */
 export const PROTOTYPE_ERROR = "prototype-error";
+
+// Following the build: the agent host checks GitHub and the main process, which owns the Mac's
+// notifications, shows what it finds.
+
+/** Agent host to main process: `{ type: BUILD_NOTICE, title, body }`, one macOS notification. */
+export const BUILD_NOTICE = "build-notice";

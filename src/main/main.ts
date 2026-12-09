@@ -1,13 +1,16 @@
 // The main process: owns windows and dialogs, and joins each renderer to the agent host with
 // a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
 // app data lives (Electron's userData folder, which also holds the owner's keys), shows the
-// "Adopt repo…" folder dialog for it, and runs the prototypes' dev servers it asks for, each sandboxed.
+// "Adopt repo…" folder dialog for it, runs the prototypes' dev servers it asks for, each sandboxed,
+// shows the build's notices as macOS notifications, and opens the Build tab's GitHub links in the browser.
 
 import {
   app,
   BrowserWindow,
   dialog,
   MessageChannelMain,
+  Notification,
+  shell,
   utilityProcess,
   type UtilityProcess,
 } from "electron";
@@ -16,6 +19,7 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import {
   APP_DATA_ENV,
+  BUILD_NOTICE,
   CHOOSE_FOLDER,
   ENGINE_PORT,
   FOLDER_CHOSEN,
@@ -27,9 +31,12 @@ import {
 } from "../shared/ports";
 import { startPrototypeServer } from "./prototype-server";
 import { sandboxWorld } from "./sandbox";
-import { sessionWindowOptions } from "./window-options";
+import { opensInBrowser, sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
+
+/** A message from the agent host, any of whose fields may be missing. */
+type FromHost = { [field in "type" | "id" | "folder" | "PATH" | "title" | "body"]?: unknown } | null;
 
 /** The prototypes' dev servers the main process runs, by the agent host's id for each. */
 const prototypeServers = new Map<unknown, { stop(): void }>();
@@ -70,7 +77,12 @@ function startAgentHost(): UtilityProcess {
     serviceName: "Riffbook agent host",
     env: { ...process.env, [APP_DATA_ENV]: app.getPath("userData") },
   });
-  host.on("message", (message: { type?: unknown; id?: unknown; folder?: unknown; PATH?: unknown } | null) => {
+  host.on("message", (message: FromHost) => {
+    if (message?.type === BUILD_NOTICE && typeof message.title === "string") {
+      const body = typeof message.body === "string" ? message.body : "";
+      if (Notification.isSupported()) new Notification({ title: message.title, body }).show();
+      return;
+    }
     if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
       startPrototype(host, message.id, message.folder, typeof message.PATH === "string" ? message.PATH : "");
       return;
@@ -105,6 +117,11 @@ function startAgentHost(): UtilityProcess {
 
 function openSessionWindow(): void {
   const window = new BrowserWindow(sessionWindowOptions(path.join(__dirname, "preload.js")));
+  // No page opens a window of Riffbook's: a GitHub link opens in the owner's browser, anything else nowhere.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (opensInBrowser(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
 
   // A fresh channel on every load, so a reloaded renderer is linked again.
   window.webContents.on("did-finish-load", () => {

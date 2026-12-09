@@ -118,7 +118,12 @@ function fileKeys(
 }
 
 /** App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`. */
-export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
+export function realWorld(): {
+  adapters: SessionAdapters;
+  speechPlayer: SpeechPlayer;
+  /** The console, for what the owner never sees. */
+  log: (message: string) => void;
+} {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
@@ -208,7 +213,7 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
       },
     },
   };
-  return { adapters, speechPlayer: voice };
+  return { adapters, speechPlayer: voice, log: (message) => console.error(message) };
 }
 
 /** Riffbook's prototype template, which the build copies beside the agent host's bundle. */

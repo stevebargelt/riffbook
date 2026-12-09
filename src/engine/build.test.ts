@@ -122,10 +122,15 @@ describe("a Session", () => {
     const filing = engine.confirm(session(engine).work.confirms[0]!.id);
     engine.showProjectHome();
     expect(fakes.appData.sessions(PLANTS)[0]!.state).toBe("Talking");
+    let shown: Screen | undefined;
+    engine.onViewModel((viewModel) => (shown = viewModel.screen));
 
     await filing;
 
     expect(fakes.appData.sessions(PLANTS)[0]!.state).toBe("Building");
+    // The Project home showing says so at once, and lists it under Building now.
+    expect(shown?.kind === "project" && shown.sessions[0]!.state).toBe("Building");
+    expect(shown?.kind === "project" && shown.building.length).toBe(1);
   });
 
   it("kept before releases were, follows none of its Tickets and stays as it was", async () => {
@@ -353,6 +358,55 @@ describe("the Build rows", () => {
     fakes.projects.listed = [PLANTS];
     const engine = createSessionEngine(fakes.adapters, DISCOVERY);
     expect(await engine.checkBuild()).toMatchObject({ building: false });
+  });
+});
+
+describe("Building now, on the Project home", () => {
+  it("lists each Building Session with its Build rows, and drops it once it is Done", async () => {
+    const { engine, issue, id, home, mergeBoth } = await withTickets();
+    engine.showProjectHome();
+    issue(2).labels = ["needs-owner"];
+    await engine.checkBuild();
+
+    expect(home().building).toEqual([
+      {
+        id,
+        title: "A tiny app that reminds me to water my plants",
+        rows: [
+          {
+            number: 2,
+            title: WATER.title,
+            state: "needs you",
+            url: "https://github.com/owner/plants/issues/2",
+            pullUrl: null,
+          },
+          {
+            number: 3,
+            title: FEED.title,
+            state: "waiting",
+            url: "https://github.com/owner/plants/issues/3",
+            pullUrl: null,
+          },
+        ],
+      },
+    ]);
+
+    issue(2).labels = [];
+    mergeBoth();
+    await engine.checkBuild();
+    expect(home().building).toEqual([]);
+  });
+
+  it("lists no Session that is not Building", async () => {
+    const { engine, id, home } = await withTickets();
+    engine.showProjectHome();
+    // A second Session, talked in and left with nothing released: Talking.
+    engine.newSession();
+    engine.typedTurn("Something else");
+    engine.showProjectHome();
+
+    expect(home().sessions.map((s) => s.state)).toEqual(["Talking", "Building"]);
+    expect(home().building.map((b) => b.id)).toEqual([id]);
   });
 });
 

@@ -22,6 +22,7 @@ import type {
 import type { Playbook } from "./playbook";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 import type {
+  BuildRow,
   ConfirmView,
   JobView,
   MicState,
@@ -359,15 +360,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       case "new-project":
       case "adopt":
         return place;
-      case "project":
+      case "project": {
+        const records = appData
+          .sessions(place.project.path)
+          .sort((a, b) => b.startedAt - a.startedAt || Number(b.id) - Number(a.id));
         return {
           kind: "project",
           project: place.project,
-          sessions: appData
-            .sessions(place.project.path)
-            .sort((a, b) => b.startedAt - a.startedAt || Number(b.id) - Number(a.id))
-            .map(summary),
+          sessions: records.map(summary),
+          building: records
+            .filter((record) => record.state === "Building")
+            .map((record) => ({ id: record.id, title: summary(record).title, rows: buildRows(record) })),
         };
+      }
       case "session": {
         const { record, sitting } = place;
         return {
@@ -395,13 +400,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             spec: record.spec ?? null,
             tickets: (record.tickets ?? []).map(({ number, title }) => ({ number, title })),
             confirms: sitting.confirms,
-            build: released(record).map(({ number, title, build }) => ({
-              number,
-              title,
-              state: build?.state ?? "waiting",
-              url: build?.url ?? null,
-              pullUrl: build?.pullUrl ?? null,
-            })),
+            build: buildRows(record),
           },
           web: {
             prototypes: sitting.jobs.flatMap((r) =>
@@ -1598,6 +1597,17 @@ function ownerChecklist(remote: string): string[] {
 function transcriptLine(entry: TranscriptEntry): string {
   const who = entry.speaker === "owner" ? "Owner" : "Interviewer";
   return `${who}: ${entry.text}${entry.cut ? " [cut off by the owner]" : ""}`;
+}
+
+/** A Session's Build rows: one per released Ticket, oldest first, as GitHub last said. */
+function buildRows(record: SessionRecord): BuildRow[] {
+  return released(record).map(({ number, title, build }) => ({
+    number,
+    title,
+    state: build?.state ?? "waiting",
+    url: build?.url ?? null,
+    pullUrl: build?.pullUrl ?? null,
+  }));
 }
 
 /** The Tickets of a Session released to the agent runner, oldest first. */
