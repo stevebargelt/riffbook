@@ -5,7 +5,8 @@ import type { IssueTracker } from "../engine/adapters";
 import type { RunGh } from "./new-project";
 
 /**
- * Issues with `gh issue create`, `gh issue edit` and `gh issue comment`; a native sub-issue with
+ * Issues with `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close` and
+ * `gh issue view` (with `gh pr view` for each pull request that closes it); a native sub-issue with
  * GitHub's sub-issues REST API (`gh api`), which takes the child's id, not its number. `{owner}`
  * and `{repo}` in a `gh api` path are filled in by `gh` from the folder's repo.
  */
@@ -46,5 +47,66 @@ export function ghIssueTracker(gh: RunGh): IssueTracker {
     async addLabels(repo, number, labels) {
       await gh(["issue", "edit", String(number), "--add-label", labels.join(",")], repo);
     },
+    async readIssue(repo, number) {
+      const out = await gh(
+        [
+          "issue",
+          "view",
+          String(number),
+          "--json",
+          "url,state,stateReason,labels,closedByPullRequestsReferences",
+        ],
+        repo,
+      );
+      const issue = parse(out) as GhIssue | undefined;
+      if (typeof issue?.url !== "string" || typeof issue.state !== "string")
+        throw new Error(
+          `gh did not say where issue #${number} stands (it said ${JSON.stringify(out.trim())})`,
+        );
+      // Each pull request by its URL, which `gh` reads whichever repo it is in.
+      const pulls = await Promise.all(
+        (issue.closedByPullRequestsReferences ?? []).map(async (ref) => {
+          const pr = parse(await gh(["pr", "view", ref.url, "--json", "number,url,isDraft,state"], repo)) as
+            GhPull | undefined;
+          if (typeof pr?.url !== "string") throw new Error(`gh did not say where ${ref.url} stands`);
+          const state = pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed";
+          return { number: pr.number, url: pr.url, draft: pr.isDraft === true, state } as const;
+        }),
+      );
+      return {
+        url: issue.url,
+        // GitHub closes an issue as completed, or else as not planned or a duplicate: not built.
+        closedAs:
+          issue.state !== "CLOSED" ? null : issue.stateReason === "COMPLETED" ? "completed" : "not-planned",
+        labels: (issue.labels ?? []).map((label) => label.name),
+        pulls,
+      };
+    },
+    async closeIssue(repo, number) {
+      await gh(["issue", "close", String(number), "--reason", "completed"], repo);
+    },
   };
+}
+
+/** What `gh issue view --json` and `gh pr view --json` print, as far as Riffbook reads it. */
+interface GhIssue {
+  url: string;
+  state: string;
+  stateReason?: string;
+  labels?: Array<{ name: string }>;
+  closedByPullRequestsReferences?: Array<{ url: string }>;
+}
+interface GhPull {
+  number: number;
+  url: string;
+  isDraft?: boolean;
+  state: string;
+}
+
+function parse(out: string): unknown {
+  try {
+    return JSON.parse(out);
+  } catch {
+    return undefined;
+  }
 }

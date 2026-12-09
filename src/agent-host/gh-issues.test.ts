@@ -86,6 +86,108 @@ describe("ghIssueTracker", () => {
     ]);
   });
 
+  it("reads an issue, its labels and the pull requests that close it, each read by its URL", async () => {
+    // As `gh` answered for a real closed issue, ids trimmed.
+    const issue = {
+      closedByPullRequestsReferences: [
+        {
+          id: "PR_1",
+          number: 54,
+          repository: { name: "plants" },
+          url: "https://github.com/owner/plants/pull/54",
+        },
+        {
+          id: "PR_2",
+          number: 55,
+          repository: { name: "plants" },
+          url: "https://github.com/owner/plants/pull/55",
+        },
+      ],
+      labels: [{ id: "LA_1", name: "ready-for-agent" }, { name: "needs-owner" }],
+      state: "OPEN",
+      stateReason: "",
+      url: "https://github.com/owner/plants/issues/8",
+    };
+    const { gh, calls } = standInGh([
+      JSON.stringify(issue),
+      JSON.stringify({
+        isDraft: true,
+        number: 54,
+        state: "OPEN",
+        url: "https://github.com/owner/plants/pull/54",
+      }),
+      JSON.stringify({
+        isDraft: false,
+        number: 55,
+        state: "MERGED",
+        url: "https://github.com/owner/plants/pull/55",
+      }),
+    ]);
+
+    expect(await ghIssueTracker(gh).readIssue(REPO, 8)).toEqual({
+      url: "https://github.com/owner/plants/issues/8",
+      closedAs: null,
+      labels: ["ready-for-agent", "needs-owner"],
+      pulls: [
+        { number: 54, url: "https://github.com/owner/plants/pull/54", draft: true, state: "open" },
+        { number: 55, url: "https://github.com/owner/plants/pull/55", draft: false, state: "merged" },
+      ],
+    });
+    expect(calls).toEqual([
+      {
+        cwd: REPO,
+        args: ["issue", "view", "8", "--json", "url,state,stateReason,labels,closedByPullRequestsReferences"],
+      },
+      {
+        cwd: REPO,
+        args: ["pr", "view", "https://github.com/owner/plants/pull/54", "--json", "number,url,isDraft,state"],
+      },
+      {
+        cwd: REPO,
+        args: ["pr", "view", "https://github.com/owner/plants/pull/55", "--json", "number,url,isDraft,state"],
+      },
+    ]);
+  });
+
+  it("reads why a closed issue was closed, and a closed pull request", async () => {
+    const answer = (stateReason: string, prState = "CLOSED") => [
+      JSON.stringify({
+        closedByPullRequestsReferences: [{ number: 9, url: "https://github.com/owner/plants/pull/9" }],
+        labels: [],
+        state: "CLOSED",
+        stateReason,
+        url: "https://github.com/owner/plants/issues/8",
+      }),
+      JSON.stringify({
+        isDraft: false,
+        number: 9,
+        state: prState,
+        url: "https://github.com/owner/plants/pull/9",
+      }),
+    ];
+    const read = async (stateReason: string) =>
+      ghIssueTracker(standInGh(answer(stateReason)).gh).readIssue(REPO, 8);
+
+    expect(await read("COMPLETED")).toMatchObject({
+      closedAs: "completed",
+      pulls: [{ state: "closed" }],
+    });
+    expect(await read("NOT_PLANNED")).toMatchObject({ closedAs: "not-planned" });
+    // An issue closed as a duplicate was not built either.
+    expect(await read("DUPLICATE")).toMatchObject({ closedAs: "not-planned" });
+  });
+
+  it("refuses an answer that is not an issue", async () => {
+    const { gh } = standInGh(["Not Found\n"]);
+    await expect(ghIssueTracker(gh).readIssue(REPO, 8)).rejects.toThrow(/did not say where issue #8 stands/);
+  });
+
+  it("closes an issue as completed", async () => {
+    const { gh, calls } = standInGh([]);
+    await ghIssueTracker(gh).closeIssue(REPO, 1);
+    expect(calls).toEqual([{ cwd: REPO, args: ["issue", "close", "1", "--reason", "completed"] }]);
+  });
+
   it("passes on why gh failed", async () => {
     const { gh } = standInGh([new Error("HTTP 404: Not Found")]);
     await expect(ghIssueTracker(gh).addSubIssue(REPO, 7, 8)).rejects.toThrow("HTTP 404: Not Found");
