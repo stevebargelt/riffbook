@@ -2,6 +2,7 @@ import type {
   AskedQuestion,
   ConductorCalls,
   Decision,
+  FiledSpec,
   Job,
   JobCalls,
   JobFailure,
@@ -18,6 +19,7 @@ import { azureSpeechKey, azureSpeechKeyStatus, deepgramKey, deepgramKeyStatus } 
 import type { Playbook } from "./playbook";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 import type {
+  ConfirmView,
   JobView,
   MicState,
   QuestionView,
@@ -47,6 +49,8 @@ const NOT_LOGGED_IN =
 const INTERVIEWER_PURPOSE = "interview the owner";
 const CONDUCTOR_PURPOSE = "choose the Interviewer and start and stop Jobs";
 const MID_TURN = "The owner is still talking: route only at turn end.";
+/** The label that releases a Ticket to the agent runner. */
+export const READY_FOR_AGENT = "ready-for-agent";
 const NO_LINE = "A new Interviewer needs its one line announcing it.";
 
 /**
@@ -120,6 +124,14 @@ export interface SessionEngine {
   setAzureSpeechKey(key: string, region: string): void;
   /** The owner entered their Deepgram key. A blank one is ignored. */
   setDeepgramKey(key: string): void;
+  /**
+   * The owner clicked an on-screen confirm in the open Session: creates the Spec issue, or files a
+   * Ticket as a sub-issue of the Spec and releases it (`ready-for-agent`). The only way anything a
+   * Job proposes leaves the Mac; a spoken or typed "yes" never does it. Any other id is ignored.
+   */
+  confirm(id: string): Promise<void>;
+  /** The owner turned down an on-screen confirm: nothing is filed. */
+  decline(id: string): void;
   /** A copy of what the panes should show now. */
   viewModel(): ViewModel;
   /** Calls `listener` with the new view model after each change, until unsubscribed. */
@@ -166,6 +178,16 @@ interface Sitting {
   cueing: boolean;
   /** Stop halted the owner's last turn: until their next turn, a late line is shown, not spoken. */
   halted: boolean;
+  /** What Jobs want filed, waiting on the owner's on-screen confirm; dropped when they leave. */
+  confirms: ConfirmView[];
+}
+
+/** A Session's Spec work, kept apart from its sitting so that leaving does not lose it. */
+interface SpecWork {
+  /** The Spec issue is being created or rewritten now. */
+  busy: boolean;
+  /** The latest Spec a Job wrote that is not on GitHub yet. */
+  draft: { title: string; body: string } | null;
 }
 
 interface Question extends AskedQuestion {
@@ -209,6 +231,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const listeners = new Set<(viewModel: ViewModel) => void>();
   let questionSeq = 0;
   let jobSeq = 0;
+  let confirmSeq = 0;
+  /** Each Session's Spec work, by `sessionKey`. */
+  const specWork = new Map<string, SpecWork>();
   /** The owner is mid-turn (between StartOfTurn and EndOfTurn): no routing. */
   let midTurn = false;
 
@@ -235,6 +260,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     thinking: false,
     cueing: false,
     halted: false,
+    confirms: [],
   });
 
   let settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS, keyterms: [] };
@@ -334,6 +360,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             decisions: record.decisions ?? [],
             interviewer:
               sitting.jobs.length === 0 ? null : { skill: sitting.interviewerSkill, pinned: sitting.pinned },
+            spec: record.spec ?? null,
+            tickets: record.tickets ?? [],
+            confirms: sitting.confirms,
           },
           web: {
             prototypes: sitting.jobs.flatMap((r) =>
@@ -588,6 +617,25 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (sitting.owed && !midTurn && liveWords() === "") sayFinished(record, sitting);
         changed();
       },
+      writeSpec({ title, body }) {
+        if (!live()) return { ok: false, error: "This Job has stopped." };
+        return writeSpec(record, sitting, title, body);
+      },
+      fileTicket({ title, body }) {
+        if (!live()) return { ok: false, error: "This Job has stopped." };
+        if (!filedSpec(record))
+          return {
+            ok: false,
+            error:
+              "There is no Spec yet: write it with the spec tool, and file Tickets once the owner has confirmed it.",
+          };
+        const ticket = { title: oneLine(title), body: body.trim() };
+        if (ticket.title === "" || ticket.body === "")
+          return { ok: false, error: "A Ticket needs a title and a body." };
+        sitting.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "ticket", ...ticket });
+        changed();
+        return { ok: true };
+      },
       failed(failure) {
         if (!live()) return;
         const wasInterviewer = job === sitting.interviewer;
@@ -694,6 +742,150 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   };
 
   const transcript = (record: SessionRecord) => record.transcript.map(transcriptLine).join("\n");
+
+  const sessionKey = (record: SessionRecord) => `${record.projectPath}\n${record.id}`;
+  const workFor = (record: SessionRecord): SpecWork => {
+    const key = sessionKey(record);
+    let work = specWork.get(key);
+    if (!work) specWork.set(key, (work = { busy: false, draft: null }));
+    return work;
+  };
+
+  /**
+   * The Session's record as it stands now. A call to GitHub can end after the owner left the
+   * Session, or reopened it as a fresh record: what it learned goes on the one in use.
+   */
+  const current = (record: SessionRecord): SessionRecord => {
+    if (place.kind === "session" && sessionKey(place.record) === sessionKey(record)) return place.record;
+    return appData.sessions(record.projectPath).find((r) => r.id === record.id) ?? record;
+  };
+  const filedSpec = (record: SessionRecord): FiledSpec | undefined => current(record).spec;
+  const openSitting = (record: SessionRecord) =>
+    place.kind === "session" && sessionKey(place.record) === sessionKey(record) ? place.sitting : undefined;
+
+  /** Something went wrong with GitHub: the Interview pane says so, if the Session is open. */
+  const report = (record: SessionRecord, why: string) => {
+    const sitting = openSitting(record);
+    if (sitting) sitting.notice = why;
+    changed();
+  };
+
+  /** A Job wrote the Spec: put its creation on screen, or rewrite the filed one. */
+  const writeSpec = (record: SessionRecord, sitting: Sitting, title: string, body: string): RouteResult => {
+    const spec = { title: oneLine(title), body: body.trim() };
+    if (spec.title === "" || spec.body === "")
+      return { ok: false, error: "A Spec needs a title and a body." };
+    const work = workFor(record);
+    if (filedSpec(record) || work.busy) {
+      work.draft = spec;
+      void pushSpec(record);
+      return { ok: true };
+    }
+    const waiting = sitting.confirms.find((c) => c.kind === "spec");
+    if (waiting) Object.assign(waiting, spec);
+    else sitting.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "spec", ...spec });
+    changed();
+    return { ok: true };
+  };
+
+  /** Rewrites the filed Spec with the latest draft, one call at a time, each with its update comment. */
+  const pushSpec = async (record: SessionRecord) => {
+    const work = workFor(record);
+    const filed = filedSpec(record);
+    const draft = work.draft;
+    if (work.busy || !filed || !draft) return;
+    work.draft = null;
+    if (draft.title === filed.title && draft.body === filed.body) return;
+    work.busy = true;
+    try {
+      await adapters.issues.editIssue(record.projectPath, filed.number, draft);
+    } catch (error) {
+      report(record, `Could not update the Spec (#${filed.number}): ${errorText(error)}`);
+      work.busy = false;
+      await pushSpec(record);
+      return;
+    }
+    try {
+      const now = current(record);
+      now.spec = { number: filed.number, ...draft };
+      appData.saveSession(now);
+      changed();
+      await adapters.issues.comment(
+        record.projectPath,
+        filed.number,
+        `Updated from Session ${day(clock.now())}.`,
+      );
+    } catch (error) {
+      report(record, `Updated the Spec (#${filed.number}), but could not comment on it: ${errorText(error)}`);
+    } finally {
+      work.busy = false;
+    }
+    await pushSpec(record);
+  };
+
+  const createSpec = async (record: SessionRecord, spec: { title: string; body: string }) => {
+    const work = workFor(record);
+    if (filedSpec(record) || work.busy) return;
+    work.busy = true;
+    try {
+      const { number } = await adapters.issues.createIssue(record.projectPath, { ...spec, labels: [] });
+      const now = current(record);
+      now.spec = { number, ...spec };
+      appData.saveSession(now);
+      changed();
+    } catch (error) {
+      // Nothing was made: the confirm comes back, for the owner to try again, showing the latest
+      // Spec a Job wrote, so that an older draft never lands on the Spec once it is created.
+      const latest = work.draft ?? spec;
+      work.draft = null;
+      const sitting = openSitting(record);
+      if (sitting && !sitting.confirms.some((c) => c.kind === "spec"))
+        sitting.confirms.unshift({ id: `confirm-${++confirmSeq}`, kind: "spec", ...latest });
+      report(record, `Could not create the Spec: ${errorText(error)}`);
+    } finally {
+      work.busy = false;
+    }
+    await pushSpec(record);
+  };
+
+  /** Files a Ticket under the Spec, then releases it; announced at the next gap. */
+  const fileTicket = async (record: SessionRecord, ticket: { title: string; body: string }) => {
+    const spec = filedSpec(record);
+    if (!spec) return;
+    const { projectPath } = record;
+    let number: number;
+    try {
+      ({ number } = await adapters.issues.createIssue(projectPath, { ...ticket, labels: [] }));
+    } catch (error) {
+      // Nothing was made: the confirm comes back, for the owner to try again.
+      openSitting(record)?.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "ticket", ...ticket });
+      report(record, `Could not file the Ticket "${ticket.title}": ${errorText(error)}`);
+      return;
+    }
+    // Made on GitHub: kept in the record whether or not it can be released, so that the Spec tab
+    // never loses track of it. A Ticket already made is never offered twice.
+    const keep = () => {
+      const now = current(record);
+      (now.tickets ??= []).push({ number, title: ticket.title });
+      appData.saveSession(now);
+      return now;
+    };
+    try {
+      await adapters.issues.addSubIssue(projectPath, spec.number, number);
+      await adapters.issues.addLabels(projectPath, number, [READY_FOR_AGENT]);
+    } catch (error) {
+      keep();
+      report(record, `Could not file the Ticket #${number} (${ticket.title}): ${errorText(error)}`);
+      return;
+    }
+    const now = keep();
+    const sitting = openSitting(record);
+    if (sitting) {
+      sitting.unsaid.push(`Filed Ticket ${number}: ${ticket.title}.`);
+      if (sitting.owed && !midTurn && liveWords() === "") sayFinished(now, sitting);
+    }
+    changed();
+  };
 
   const routing = (): string | null => (midTurn ? MID_TURN : null);
 
@@ -1212,6 +1404,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       keys.save({ DEEPGRAM_API_KEY: trimmed });
       changed();
     },
+    async confirm(id) {
+      const open = talking();
+      const confirm = open?.sitting.confirms.find((c) => c.id === id);
+      if (!open || !confirm) return;
+      open.sitting.confirms = open.sitting.confirms.filter((c) => c !== confirm);
+      changed();
+      const { title, body } = confirm;
+      if (confirm.kind === "spec") await createSpec(open.record, { title, body });
+      else await fileTicket(open.record, { title, body });
+    },
+    decline(id) {
+      const open = talking();
+      if (!open || !open.sitting.confirms.some((c) => c.id === id)) return;
+      open.sitting.confirms = open.sitting.confirms.filter((c) => c.id !== id);
+      changed();
+    },
     viewModel,
     onViewModel(listener) {
       listeners.add(listener);
@@ -1305,6 +1513,15 @@ function heardPart(text: string, chars: number): string {
 /** The words said before "go ahead", without the punctuation that led into it. */
 function beforeGoAhead(words: string, goAhead: RegExpMatchArray): string {
   return words.slice(0, goAhead.index).replace(/[\s,;:-]+$/, "");
+}
+
+/** A day as `YYYY-MM-DD` (UTC), for the Spec's update comments. */
+function day(at: number): string {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function join(before: string, after: string): string {

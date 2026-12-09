@@ -46,6 +46,8 @@ const TOOLS = [
   "mcp__riff__thinking",
   "mcp__riff__reply",
   "mcp__riff__course",
+  "mcp__riff__spec",
+  "mcp__riff__ticket",
 ];
 const CONDUCTOR_TOOLS = [
   "mcp__riff__start_job",
@@ -239,6 +241,28 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
       async (args) => {
         calls.changedCourse(args.why);
         return said("noted");
+      },
+    ),
+    tool(
+      "spec",
+      "Write the Session's Spec, the GitHub issue saying what should be built, as soon as there is something spec-like: its title and its WHOLE body in Markdown, each time. The first call asks the owner to confirm creating it on screen; after that each call rewrites it in place. One Spec per Session: never write a second one. A spoken yes never files anything.",
+      { title: z.string(), body: z.string() },
+      async (args) => {
+        const result = calls.writeSpec(args);
+        return result.ok
+          ? said("written; the owner confirms creating the Spec on screen if it is not filed yet")
+          : { ...said(result.error), isError: true };
+      },
+    ),
+    tool(
+      "ticket",
+      "File ONE settled Ticket under the Spec (a clear question, acceptance criteria, no open decision): its title and body in Markdown. It goes on screen for the owner to confirm; then it is filed as a sub-issue of the Spec, released to the agent runner and announced aloud. Refused until the Spec is filed. A spoken yes never files it.",
+      { title: z.string(), body: z.string() },
+      async (args) => {
+        const result = calls.fileTicket(args);
+        return result.ok
+          ? said("waiting on the owner's on-screen confirm")
+          : { ...said(result.error), isError: true };
       },
     ),
   ];
