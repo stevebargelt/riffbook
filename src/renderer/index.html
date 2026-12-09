@@ -23,7 +23,10 @@
     </main>
     <main class="screen new-project" id="new-project-screen" hidden>
       <h1>New project</h1>
-      <p class="hint">A public GitHub repo, cloned to ~/code, with its pointer line in ~/AGENTS.md.</p>
+      <p class="hint">
+        A public GitHub repo, cloned to ~/code, with its pointer line in the Apps list of
+        ~/code/home/AGENTS.md.
+      </p>
       <form class="name-form" id="new-project-form">
         <input
           id="new-project-name"
@@ -31,6 +34,12 @@
           spellcheck="false"
           placeholder="Repo name"
           aria-label="Repo name"
+        />
+        <input
+          id="new-project-what"
+          autocomplete="off"
+          placeholder="What it is (a few words)"
+          aria-label="What it is"
         />
         <button type="submit" id="new-project-next">Next</button>
       </form>
@@ -41,12 +50,13 @@
           <li>
             create the <strong>public</strong> GitHub repo <code id="confirm-name"></code> on your account
           </li>
+          <li>describe it as <q id="confirm-what"></q></li>
           <li>clone it to <code id="confirm-path"></code></li>
-          <li>add its pointer line to <code>~/AGENTS.md</code></li>
+          <li>add its pointer line to the Apps list in <code>~/code/home/AGENTS.md</code></li>
         </ul>
         <div class="actions">
           <button type="button" id="new-project-create">Create public repo</button>
-          <button type="button" id="new-project-back">Change name</button>
+          <button type="button" id="new-project-back">Change</button>
         </div>
       </section>
     </main>

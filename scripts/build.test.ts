@@ -516,9 +516,14 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     expect(last.viewModel.screen.interview.entries.map((e) => e.text)).toEqual(["kept across restarts"]);
   });
 
-  it('the agent host makes "New project…" with the owner\'s gh, in ~/code, and opens it', async () => {
+  it("the agent host makes \"New project…\" with the owner's gh, in ~/code, points to it from ~/code/home's Apps list, and opens it", async () => {
     const home = tempDir("riffbook-home-");
-    writeFileSync(path.join(home, "AGENTS.md"), "# Home\n");
+    const homeRepo = path.join(home, "code", "home");
+    mkdirSync(homeRepo, { recursive: true });
+    writeFileSync(
+      path.join(homeRepo, "AGENTS.md"),
+      "# Home\n\n## Apps\n\n- notes: `~/code/notes`\n\n## Rules\n",
+    );
     const bin = tempDir("riffbook-bin-");
     // Stands in for gh: logs its arguments and folder, clones (makes `<name>/.git`) and prints the URL.
     writeFileSync(
@@ -548,17 +553,20 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     host.parentSends({ type: RENDERER_PORT }, [port]);
 
     port.receive({ type: "new-project" });
-    port.receive({ type: "name-new-project", name: "plants" });
+    port.receive({ type: "name-new-project", name: "plants", whatItIs: "A plant log" });
     port.receive({ type: "create-new-project" });
     await opened;
 
     const code = path.join(home, "code");
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
-      `repo create plants --public --clone in ${code}, GH_PROMPT_DISABLED=1\n`,
+      `repo create plants --public --clone --description A plant log in ${code}, GH_PROMPT_DISABLED=1\n`,
     );
-    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
-      "# Home\n- plants: `~/code/plants`, https://github.com/owner/plants\n",
+    expect(readFileSync(path.join(homeRepo, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n\n## Apps\n\n- notes: `~/code/notes`\n" +
+        "- plants (A plant log): `~/code/plants`. Clone from https://github.com/owner/plants if missing. Public.\n" +
+        "\n## Rules\n",
     );
+    expect(existsSync(path.join(home, "AGENTS.md"))).toBe(false);
     expect((port.sent.at(-1) as { viewModel: ViewModel }).viewModel.screen).toEqual({
       kind: "project",
       project: { name: "plants", path: path.join(code, "plants") },

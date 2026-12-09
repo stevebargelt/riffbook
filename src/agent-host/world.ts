@@ -76,6 +76,8 @@ export function realAdapters(): SessionAdapters {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
+  // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
+  const homeRepo = path.join(codeDir, "home");
   return {
     clock: systemClock,
     projects: {
@@ -83,7 +85,7 @@ export function realAdapters(): SessionAdapters {
       inspect: inspectFolder,
       chooseFolder: folderDialog(),
       newProjectPath: (name) => path.join(codeDir, name),
-      create: newProjectCreator({ codeDir, homeDir: home(), gh }),
+      create: newProjectCreator({ codeDir, homeDir: home(), homeRepo, gh }),
     },
     appData: fileAppData(appDataDir),
     turnEvents: { subscribe: () => () => {} },
