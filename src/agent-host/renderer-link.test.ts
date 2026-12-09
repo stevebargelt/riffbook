@@ -171,21 +171,25 @@ describe("agent host ↔ renderer link", () => {
 
     rendererSide.postMessage({ type: "show-projects" });
     rendererSide.postMessage({ type: "new-project" });
-    rendererSide.postMessage({ type: "name-new-project", name: 42 });
+    rendererSide.postMessage({ type: "name-new-project", name: 42, whatItIs: "A plant log" });
     rendererSide.postMessage({ type: "name-new-project", name: "plants" });
+    rendererSide.postMessage({ type: "name-new-project", name: "plants", whatItIs: "A plant log" });
     rendererSide.postMessage({ type: "create-new-project" });
     const messages = await nextMessages(6);
 
     expect(messages.slice(1).map((m) => m.viewModel.screen)).toEqual([
       expect.objectContaining({ kind: "projects" }),
       expect.objectContaining({ kind: "new-project", confirm: null }),
-      expect.objectContaining({ kind: "new-project", confirm: { path: "/Users/owner/code/plants" } }),
+      expect.objectContaining({
+        kind: "new-project",
+        confirm: { path: "/Users/owner/code/plants", whatItIs: "A plant log" },
+      }),
       expect.objectContaining({ kind: "new-project", creating: true }),
       expect.objectContaining({
         kind: "project",
         project: { name: "plants", path: "/Users/owner/code/plants" },
       }),
     ]);
-    expect(fakes.projects.created).toEqual(["plants"]);
+    expect(fakes.projects.created).toEqual([{ name: "plants", whatItIs: "A plant log" }]);
   });
 });

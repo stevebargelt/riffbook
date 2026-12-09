@@ -1,10 +1,10 @@
 // "Adopt repo…" for real: a local clone of a GitHub repo becomes a Project by getting its pointer
-// line in home's `AGENTS.md` and the agent runner, installed by the Kit's `install-agent-action`.
+// line in the `## Apps` list of the home repo's `AGENTS.md` and the agent runner, installed by the Kit's `install-agent-action`.
 
 import { readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import type { Installed, ProjectRef } from "../engine/adapters";
-import { addPointerLine, homeAgents, pointerLine, shownPath } from "./home-agents";
+import { homeApps, shownPath } from "./home-apps";
 
 /**
  * Runs the program `file` with `args` in `cwd`, with `env` added to the environment; resolves to
@@ -45,13 +45,13 @@ export async function githubRemote(folder: string, run: RunTool): Promise<string
 }
 
 /**
- * Where the Kit's clone is: the one home's `AGENTS.md` names ("The Kit's clone on this machine:
- * `<path>`", as the Kit's create-home writes it), else `~/code/stevieb-kit`.
+ * Where the Kit's clone is: the one home's `AGENTS.md` (`agentsFile`) names ("The Kit's clone on
+ * this machine: `<path>`", as the Kit's create-home writes it), else `~/code/stevieb-kit`.
  */
-export function kitClone(homeDir: string): string {
+export function kitClone(homeDir: string, agentsFile: string): string {
   let text = "";
   try {
-    text = readFileSync(homeAgents(homeDir), "utf8");
+    text = readFileSync(agentsFile, "utf8");
   } catch {
     // No AGENTS.md: the default.
   }
@@ -61,30 +61,31 @@ export function kitClone(homeDir: string): string {
 }
 
 /**
- * Adopts the clone `project` of the GitHub repo `remote`: adds its pointer line to `homeDir`'s
- * `AGENTS.md` (once), then runs the Kit's `install-agent-action <folder name>` with
+ * Adopts the clone `project` of the GitHub repo `remote`: adds its pointer line as the last item of
+ * the `## Apps` list in `homeRepo`'s `AGENTS.md` (once; see `homeApps`), then runs the Kit's `install-agent-action <folder name>` with
  * `AGENT_CLONE_ROOT` set to the clone's parent folder and `AGENT_HELPERS` to `homeDir/bin`.
- * Refuses, writing nothing, when the installer is not in the Kit's clone. Resolves to what the
+ * Refuses, writing nothing, when the installer is not in the Kit's clone or home's `AGENTS.md` is
+ * missing or has no Apps list. Paths in messages are shown from `homeDir` (`~`). Resolves to what the
  * installer printed and the pull request it names.
  */
-export function repoAdopter(options: { homeDir: string; run: RunTool }) {
-  const { homeDir, run } = options;
+export function repoAdopter(options: { homeDir: string; homeRepo: string; run: RunTool }) {
+  const { homeDir, homeRepo, run } = options;
   const shown = (file: string) => shownPath(homeDir, file);
+  const agents = path.join(homeRepo, "AGENTS.md");
 
   return async (project: ProjectRef, remote: string): Promise<Installed> => {
-    const installer = path.join(kitClone(homeDir), INSTALLER);
+    const installer = path.join(kitClone(homeDir, agents), INSTALLER);
     if (!statSync(installer, { throwIfNoEntry: false })?.isFile()) {
       throw new Error(
-        `the Kit's install-agent-action is not at ${shown(installer)}. Clone the Kit there, or name its clone in ${shown(homeAgents(homeDir))}; nothing was changed`,
+        `the Kit's install-agent-action is not at ${shown(installer)}. Clone the Kit there, or name its clone in ${shown(agents)}; nothing was changed`,
       );
     }
     try {
-      addPointerLine(homeDir, pointerLine(homeDir, project.name, project.path, remote));
+      const apps = homeApps(agents, shown(agents));
+      apps.add(apps.lineFor({ name: project.name, folder: shown(project.path), url: remote }));
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        `could not add its pointer line to ${shown(homeAgents(homeDir))} (${why}); nothing was installed`,
-      );
+      throw new Error(`could not add its pointer line to ${shown(agents)} (${why}); nothing was installed`);
     }
     const app = path.basename(project.path);
     const env = {
@@ -98,7 +99,7 @@ export function repoAdopter(options: { homeDir: string; run: RunTool }) {
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       throw new Error(
-        `added its pointer line to ${shown(homeAgents(homeDir))}, but install-agent-action failed (${why}). ` +
+        `added its pointer line to ${shown(agents)}, but install-agent-action failed (${why}). ` +
           `To finish, run \`AGENT_CLONE_ROOT=${shown(env.AGENT_CLONE_ROOT)} AGENT_HELPERS=${shown(env.AGENT_HELPERS)} ${shown(installer)} ${app}\` in a terminal, or try again`,
       );
     }

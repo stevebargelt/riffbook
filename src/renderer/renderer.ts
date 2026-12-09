@@ -26,6 +26,7 @@ const sendButton = form.querySelector("button") as HTMLButtonElement;
 const notice = byId<HTMLParagraphElement>("notice");
 const newProjectForm = byId<HTMLFormElement>("new-project-form");
 const newProjectName = byId<HTMLInputElement>("new-project-name");
+const newProjectWhat = byId<HTMLInputElement>("new-project-what");
 const createButton = byId<HTMLButtonElement>("new-project-create");
 const changeNameButton = byId<HTMLButtonElement>("new-project-back");
 const tabs = [
@@ -130,18 +131,25 @@ function sessionLabel(session: SessionSummary): string {
   return `Session ${new Date(session.startedAt).toLocaleString()}`;
 }
 
-/** The name, then the on-screen confirm of what one click creates. Nothing is created by voice. */
+/**
+ * The name and what it is, then the on-screen confirm of what one click creates. Nothing is
+ * created by voice.
+ */
 function renderNewProject(screen: Extract<Screen, { kind: "new-project" }>, arrived: boolean): void {
   const named = screen.confirm !== null;
   // While the owner is typing, their text stays; otherwise the box shows the engine's name.
-  if (arrived || named || screen.creating) newProjectName.value = screen.name;
-  newProjectName.disabled = named || screen.creating;
+  if (arrived || named || screen.creating) {
+    newProjectName.value = screen.name;
+    newProjectWhat.value = screen.whatItIs;
+  }
+  newProjectName.disabled = newProjectWhat.disabled = named || screen.creating;
   byId("new-project-next").hidden = named;
   const error = byId("new-project-error");
   error.hidden = screen.error === null;
   error.textContent = screen.error ?? "";
   byId("new-project-confirm").hidden = !named;
   byId("confirm-name").textContent = screen.name;
+  byId("confirm-what").textContent = screen.confirm?.whatItIs ?? "";
   byId("confirm-path").textContent = screen.confirm?.path ?? "";
   createButton.disabled = changeNameButton.disabled = screen.creating;
   createButton.textContent = screen.creating ? "Creating…" : "Create public repo";
@@ -287,7 +295,7 @@ byId<HTMLButtonElement>("adopt-open").addEventListener("click", () =>
 byId<HTMLButtonElement>("new-project").addEventListener("click", () => send({ type: "new-project" }));
 newProjectForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  send({ type: "name-new-project", name: newProjectName.value });
+  send({ type: "name-new-project", name: newProjectName.value, whatItIs: newProjectWhat.value });
 });
 createButton.addEventListener("click", () => send({ type: "create-new-project" }));
 changeNameButton.addEventListener("click", () => send({ type: "new-project" }));

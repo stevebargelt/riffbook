@@ -27,6 +27,14 @@ afterAll(() => {
   for (const dir of [outdir, ...temporary]) rmSync(dir, { recursive: true, force: true });
 });
 
+/** Writes `text` as home's `AGENTS.md`, in the home repo at `<home>/code/home`, and returns its path. */
+function writeHomeAgents(home: string, text: string): string {
+  const file = path.join(home, "code", "home", "AGENTS.md");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return file;
+}
+
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   temporary.push(dir);
@@ -498,7 +506,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     const home = tempDir("riffbook-home-");
     const repo = path.join(home, "code", "recipes");
     mkdirSync(path.join(repo, ".git"), { recursive: true });
-    writeFileSync(path.join(home, "AGENTS.md"), "- recipes: `~/code/recipes`\n");
+    writeHomeAgents(home, "## Apps\n\n- recipes: `~/code/recipes`\n");
     const first = runAgentHost({ appData, env: { HOME: home } });
     const port = first.rendererPort();
     first.parentSends({ type: RENDERER_PORT }, [port]);
@@ -518,9 +526,14 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     expect(last.viewModel.screen.interview.entries.map((e) => e.text)).toEqual(["kept across restarts"]);
   });
 
-  it('the agent host makes "New project…" with the owner\'s gh, in ~/code, and opens it', async () => {
+  it("the agent host makes \"New project…\" with the owner's gh, in ~/code, points to it from ~/code/home's Apps list, and opens it", async () => {
     const home = tempDir("riffbook-home-");
-    writeFileSync(path.join(home, "AGENTS.md"), "# Home\n");
+    const homeRepo = path.join(home, "code", "home");
+    mkdirSync(homeRepo, { recursive: true });
+    writeFileSync(
+      path.join(homeRepo, "AGENTS.md"),
+      "# Home\n\n## Apps\n\n- notes: `~/code/notes`\n\n## Rules\n",
+    );
     const bin = tempDir("riffbook-bin-");
     // Stands in for gh: logs its arguments and folder, clones (makes `<name>/.git`) and prints the URL.
     writeFileSync(
@@ -550,17 +563,20 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     host.parentSends({ type: RENDERER_PORT }, [port]);
 
     port.receive({ type: "new-project" });
-    port.receive({ type: "name-new-project", name: "plants" });
+    port.receive({ type: "name-new-project", name: "plants", whatItIs: "A plant log" });
     port.receive({ type: "create-new-project" });
     await opened;
 
     const code = path.join(home, "code");
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
-      `repo create plants --public --clone in ${code}, GH_PROMPT_DISABLED=1\n`,
+      `repo create plants --public --clone --description A plant log in ${code}, GH_PROMPT_DISABLED=1\n`,
     );
-    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
-      "# Home\n- plants: `~/code/plants`, https://github.com/owner/plants\n",
+    expect(readFileSync(path.join(homeRepo, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n\n## Apps\n\n- notes: `~/code/notes`\n" +
+        "- plants (A plant log): `~/code/plants`. Clone from https://github.com/owner/plants if missing. Public.\n" +
+        "\n## Rules\n",
     );
+    expect(existsSync(path.join(home, "AGENTS.md"))).toBe(false);
     expect((port.sent.at(-1) as { viewModel: ViewModel }).viewModel.screen).toEqual({
       kind: "project",
       project: { name: "plants", path: path.join(code, "plants") },
@@ -568,13 +584,13 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     });
   });
 
-  it("the agent host lists the apps in home's AGENTS.md on the picker, and no other repo under ~/code", () => {
+  it("the agent host lists the apps in ~/code/home's AGENTS.md on the picker, and no other repo under ~/code", () => {
     const home = tempDir("riffbook-home-");
     for (const name of ["recipes", "scratch"])
       mkdirSync(path.join(home, "code", name, ".git"), { recursive: true });
-    writeFileSync(
-      path.join(home, "AGENTS.md"),
-      "# Home\n\n- recipes: `~/code/recipes`, https://github.com/owner/recipes\n",
+    writeHomeAgents(
+      home,
+      "# Home\n\n## Apps\n\n- recipes (A recipe box): `~/code/recipes`. Clone from git@github.com:owner/recipes.git if missing. Public.\n",
     );
     const host = runAgentHost({ env: { HOME: home } });
     const port = host.rendererPort();
@@ -589,7 +605,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
 
   it("the agent host adopts a picked clone: its origin read by git, then on confirm its pointer line and the Kit's installer", async () => {
     const home = tempDir("riffbook-home-");
-    writeFileSync(path.join(home, "AGENTS.md"), "# Home\n");
+    const agents = writeHomeAgents(home, "# Home\n\n## Apps\n\n## Rules\n");
     const clone = path.join(home, "work", "side");
     mkdirSync(clone, { recursive: true });
     execFileSync("git", ["init", "-q", clone]);
@@ -634,14 +650,15 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
       kind: "adopt",
       remote: "https://github.com/owner/side",
     });
-    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe("# Home\n");
+    expect(readFileSync(agents, "utf8")).toBe("# Home\n\n## Apps\n\n## Rules\n");
     const adopted = reached((screen) => screen.kind === "adopt" && screen.adopted !== null);
     port.receive({ type: "confirm-adopt" });
     await adopted;
 
-    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
-      "# Home\n- side: `~/work/side`, https://github.com/owner/side\n",
+    expect(readFileSync(agents, "utf8")).toBe(
+      "# Home\n\n## Apps\n\n- side: `~/work/side`. Clone from https://github.com/owner/side if missing.\n\n## Rules\n",
     );
+    expect(existsSync(path.join(home, "AGENTS.md"))).toBe(false);
     expect(readFileSync(path.join(home, "installer.log"), "utf8")).toBe(
       `side in ${home}, AGENT_CLONE_ROOT=${path.join(home, "work")} AGENT_HELPERS=${path.join(home, "bin")}\n`,
     );
@@ -772,7 +789,7 @@ function ownerHome(
   writeFileSync(path.join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
   // One app in home's AGENTS.md, for the Session the Interviewer runs in.
   mkdirSync(path.join(home, "code", "plants", ".git"), { recursive: true });
-  writeFileSync(path.join(home, "AGENTS.md"), "- plants: `~/code/plants`\n");
+  writeHomeAgents(home, "## Apps\n\n- plants: `~/code/plants`\n");
   homes.push(home);
   return home;
 }

@@ -211,7 +211,7 @@ describe('Session engine: "Adopt repo…"', () => {
   it("shows why adopting failed, so it can be tried again", async () => {
     const { engine, fakes } = withClone();
     fakes.projects.adoptFailure =
-      "added its pointer line to ~/AGENTS.md, but install-agent-action failed: HTTP 401";
+      "added its pointer line to ~/code/home/AGENTS.md, but install-agent-action failed: HTTP 401";
     await engine.adoptRepo();
 
     await engine.confirmAdopt();
@@ -219,7 +219,7 @@ describe('Session engine: "Adopt repo…"', () => {
       adopting: false,
       adopted: null,
       error:
-        "Could not adopt side-project: added its pointer line to ~/AGENTS.md, but install-agent-action failed: HTTP 401",
+        "Could not adopt side-project: added its pointer line to ~/code/home/AGENTS.md, but install-agent-action failed: HTTP 401",
     });
     fakes.projects.adoptFailure = undefined;
     await engine.confirmAdopt();
@@ -264,29 +264,31 @@ describe('Session engine: "New project…"', () => {
   const PLANTS = "/Users/owner/code/plants";
 
   /** From the picker: "New project…", named `name`, at its on-screen confirm. */
-  function named(engine: SessionEngine, name = "plants") {
+  function named(engine: SessionEngine, name = "plants", whatItIs = "A plant log") {
     engine.newProject();
-    engine.nameNewProject(name);
+    engine.nameNewProject(name, whatItIs);
     return screen(engine, "new-project");
   }
 
-  it("asks for a name, then shows on screen what one click will create, creating nothing yet", () => {
+  it("asks for a name and what it is, then shows on screen what one click will create, creating nothing yet", () => {
     const { engine, fakes } = setUp();
 
     engine.newProject();
     expect(screen(engine, "new-project")).toEqual({
       kind: "new-project",
       name: "",
+      whatItIs: "",
       confirm: null,
       creating: false,
       error: null,
     });
-    engine.nameNewProject("  plants ");
+    engine.nameNewProject("  plants ", " A plant\nlog ");
 
     expect(screen(engine, "new-project")).toEqual({
       kind: "new-project",
       name: "plants",
-      confirm: { path: PLANTS },
+      whatItIs: "A plant log",
+      confirm: { path: PLANTS, whatItIs: "A plant log" },
       creating: false,
       error: null,
     });
@@ -299,7 +301,7 @@ describe('Session engine: "New project…"', () => {
 
     await engine.createNewProject();
 
-    expect(fakes.projects.created).toEqual(["plants"]);
+    expect(fakes.projects.created).toEqual([{ name: "plants", whatItIs: "A plant log" }]);
     expect(screen(engine, "project")).toEqual({
       kind: "project",
       project: { name: "plants", path: PLANTS },
@@ -316,7 +318,7 @@ describe('Session engine: "New project…"', () => {
     await engine.createNewProject();
     engine.newProject();
     await engine.createNewProject();
-    engine.nameNewProject("plants");
+    engine.nameNewProject("plants", "A plant log");
     engine.showProjects();
     await engine.createNewProject();
 
@@ -333,7 +335,7 @@ describe('Session engine: "New project…"', () => {
     const second = engine.createNewProject();
     await Promise.all([first, second]);
 
-    expect(fakes.projects.created).toEqual(["plants"]);
+    expect(fakes.projects.created.map((p) => p.name)).toEqual(["plants"]);
   });
 
   it("refuses a name GitHub or ~/code would not take, or one already under ~/code, and says why", () => {
@@ -350,15 +352,30 @@ describe('Session engine: "New project…"', () => {
     expect(taken.error).toBe("~/code/recipes already exists.");
   });
 
+  it("needs a few words of what it is before the confirm, and says so", () => {
+    const { engine } = setUp();
+
+    for (const whatItIs of ["", "  ", "\n"]) {
+      const shown = named(engine, "plants", whatItIs);
+      expect(shown.confirm).toBeNull();
+      expect(shown.error).toBe("Say in a few words what it is.");
+      engine.showProjects();
+    }
+  });
+
   it("goes back to the name from the confirm, keeping it, so a typo can be fixed", () => {
     const { engine } = setUp();
     named(engine, "plnats");
 
     engine.newProject();
 
-    expect(screen(engine, "new-project")).toMatchObject({ name: "plnats", confirm: null });
-    engine.nameNewProject("plants");
-    expect(screen(engine, "new-project").confirm).toEqual({ path: PLANTS });
+    expect(screen(engine, "new-project")).toMatchObject({
+      name: "plnats",
+      whatItIs: "A plant log",
+      confirm: null,
+    });
+    engine.nameNewProject("plants", "A plant log");
+    expect(screen(engine, "new-project").confirm).toEqual({ path: PLANTS, whatItIs: "A plant log" });
   });
 
   it("shows why creating failed on the confirm screen, so it can be tried again", async () => {
@@ -370,7 +387,7 @@ describe('Session engine: "New project…"', () => {
 
     expect(screen(engine, "new-project")).toMatchObject({
       creating: false,
-      confirm: { path: PLANTS },
+      confirm: { path: PLANTS, whatItIs: "A plant log" },
       error: "Could not create plants: gh: not logged in to github.com",
     });
     fakes.projects.createFailure = undefined;
@@ -401,7 +418,7 @@ describe('Session engine: "New project…"', () => {
     engine.pickProject(RECIPES);
 
     engine.newProject();
-    engine.nameNewProject("plants");
+    engine.nameNewProject("plants", "A plant log");
 
     expect(screen(engine, "project").project.path).toBe(RECIPES);
   });

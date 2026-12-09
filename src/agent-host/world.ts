@@ -13,7 +13,7 @@ import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
 import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
-import { homeApps } from "./home-agents";
+import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
 import { sdkJobs } from "./sdk-jobs";
@@ -78,17 +78,19 @@ export function realAdapters(): SessionAdapters {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
+  // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
+  const homeRepo = path.join(codeDir, "home");
   return {
     clock: systemClock,
     projects: {
-      apps: () => homeApps(home()),
+      apps: () => listApps(path.join(homeRepo, "AGENTS.md"), home()),
       inspect: inspectFolder,
       chooseFolder: folderDialog(),
       githubRemote: (folder) => githubRemote(folder, run(30_000)),
       // The installer fetches, pushes and opens a pull request: it can take minutes.
-      adopt: repoAdopter({ homeDir: home(), run: run(600_000) }),
+      adopt: repoAdopter({ homeDir: home(), homeRepo, run: run(600_000) }),
       newProjectPath: (name) => path.join(codeDir, name),
-      create: newProjectCreator({ codeDir, homeDir: home(), gh }),
+      create: newProjectCreator({ codeDir, homeDir: home(), homeRepo, gh }),
     },
     appData: fileAppData(appDataDir),
     turnEvents: { subscribe: () => () => {} },

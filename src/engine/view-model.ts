@@ -49,13 +49,16 @@ export type Screen =
   /** A Project's home: its Sessions, newest first. */
   | { kind: "project"; project: ProjectRef; sessions: SessionSummary[] }
   /**
-   * "New project…": the owner names the repo, then confirms on screen. `confirm` is set once the
-   * name is good, with where it will be cloned; `creating` while the repo is being made.
+   * "New project…": the owner names the repo and says what it is, then confirms on screen.
+   * `confirm` is set once both are good, with where it will be cloned and what it is; `creating`
+   * while the repo is being made.
    */
   | {
       kind: "new-project";
       name: string;
-      confirm: { path: string } | null;
+      /** What it is, in a few words on one line: its GitHub description and in its pointer line. */
+      whatItIs: string;
+      confirm: { path: string; whatItIs: string } | null;
       creating: boolean;
       /** Why the name was refused or creating failed; null when neither. */
       error: string | null;

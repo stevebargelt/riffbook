@@ -9,7 +9,7 @@ export type RendererMessage =
   | { type: "adopt-repo" }
   | { type: "confirm-adopt" }
   | { type: "new-project" }
-  | { type: "name-new-project"; name: string }
+  | { type: "name-new-project"; name: string; whatItIs: string }
   | { type: "create-new-project" }
   | { type: "show-project" }
   | { type: "new-session" }
@@ -55,7 +55,7 @@ function act(engine: SessionEngine, message: RendererMessage): void {
     case "new-project":
       return engine.newProject();
     case "name-new-project":
-      return engine.nameNewProject(message.name);
+      return engine.nameNewProject(message.name, message.whatItIs);
     case "create-new-project":
       return void engine.createNewProject();
     case "show-project":
@@ -71,7 +71,7 @@ function act(engine: SessionEngine, message: RendererMessage): void {
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, name } = message;
+  const { text, path, id, name, whatItIs } = message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
@@ -80,7 +80,9 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
     case "open-session":
       return typeof id === "string" ? { type: "open-session", id } : undefined;
     case "name-new-project":
-      return typeof name === "string" ? { type: "name-new-project", name } : undefined;
+      return typeof name === "string" && typeof whatItIs === "string"
+        ? { type: "name-new-project", name, whatItIs }
+        : undefined;
     case "show-projects":
     case "adopt-repo":
     case "confirm-adopt":
