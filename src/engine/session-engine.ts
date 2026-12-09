@@ -592,7 +592,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (skill === sitting.interviewerSkill && sitting.interviewer)
           return { ok: false, error: `${skill} is already the Interviewer.` };
         if (line.trim() === "") return { ok: false, error: NO_LINE };
-        if (sitting.pinned && !byOwner) {
+        // Restarting the pinned Interviewer after it stopped is not a switch away from it.
+        if (sitting.pinned && !byOwner && skill !== sitting.interviewerSkill) {
           const pinned = `The owner pinned ${sitting.interviewerSkill}; it is not switched until they release it.`;
           if (sitting.suggested)
             return { ok: false, error: `${pinned} You have already suggested a switch.` };
@@ -723,14 +724,18 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     sitting.owed = true;
     sayFinished(record, sitting);
     askNext(record, sitting);
-    if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
+    // The Jobs never saw the Conductor's suggestion, so a "yes" to it must not accept one of theirs.
+    const forJobs = answered
+      ? `${turn}\n\n(This answers Riffbook's question "${answered.spoken}", not one of yours.)`
+      : turn;
+    if (sitting.interviewer) sitting.interviewer.job.sendTurn(forJobs);
     else {
       const skill = sitting.interviewerSkill;
       startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE).job.sendTurn(
-        firstTurn(skill, earlier, turn),
+        firstTurn(skill, earlier, forJobs),
       );
     }
-    for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(turn);
+    for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(forJobs);
     (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(
       `${standing(sitting)}\n\nThe owner's turn: ${turn}`,
     );

@@ -262,15 +262,33 @@ describe("pins and the owner's overrides", () => {
 
     engine.typedTurn("No, stay");
     expect(fakes.jobs.conductor().turns.at(-1)).toContain(`Your suggestion to the owner: ${suggestion}`);
+    // The Interviewer never saw the suggestion: it is told this turn answers it, not one of its own.
+    expect(fakes.jobs.started[0]!.turns.at(-1)).toBe(
+      `No, stay\n\n(This answers Riffbook's question "${suggestion}", not one of yours.)`,
+    );
     expect(session(engine).work.questions.asked.map((q) => q.spoken)).not.toContain(suggestion);
     engine.typedTurn("Next");
     expect(fakes.jobs.conductor().turns.at(-1)).not.toContain("Your suggestion");
+    expect(fakes.jobs.started[0]!.turns.at(-1)).toBe("Next");
 
     // Had the owner said yes, their word switches.
     expect(conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: true })).toEqual({
       ok: true,
     });
     expect(interviewers().map((job) => job.spec.skill)).toEqual([WAYFINDER]);
+  });
+
+  it("restarts a pinned Interviewer that stopped without suggesting a switch to itself", () => {
+    const { engine, fakes, conductor, interviewers } = setUp();
+    conductor().pin({ skill: null, line: "" });
+    fakes.jobs.started[0]!.calls.failed({ kind: "error", message: "boom" });
+
+    expect(conductor().switchInterviewer({ skill: GRILLING, line: "Back to it.", byOwner: false })).toEqual({
+      ok: true,
+    });
+    expect(interviewers()).toEqual([fakes.jobs.started.at(-1)]);
+    expect(interviewers().map((job) => job.spec.skill)).toEqual([GRILLING]);
+    expect(session(engine).work.questions.queued).toEqual([]);
   });
 
   it("suggests once per pin: a new pin may suggest again, and releasing the pin withdraws an unasked suggestion", () => {
@@ -639,7 +657,6 @@ describe("status and finished Jobs", () => {
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
     expect(agentLines()).toEqual([]);
 
-    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "Just me" });
     engine.typedTurn("Just me");
     expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
   });
