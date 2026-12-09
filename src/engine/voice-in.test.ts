@@ -243,7 +243,12 @@ describe("Session engine: typed and spoken turns share one path", () => {
     fakes.clock.advance(1_500);
 
     expect(fakes.jobs.started.map((job) => job.spec)).toEqual([
-      { skill: "mattpocock-skills:grilling", purpose: "interview the owner", interviewer: true },
+      {
+        skill: "mattpocock-skills:grilling",
+        purpose: "interview the owner",
+        interviewer: true,
+        skills: DISCOVERY.skills,
+      },
     ]);
     expect(fakes.jobs.started[0]!.turns).toEqual(["/mattpocock-skills:grilling A tiny plant app"]);
     expect(fakes.jobs.conductor().turns.at(-1)).toMatch(/The owner's turn: A tiny plant app$/);

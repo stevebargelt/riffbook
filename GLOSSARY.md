@@ -17,7 +17,7 @@ _Avoid_: workspace
 
 **Voiced skill**: a **Skill** the **Playbook** lets be **Interviewer**, run unchanged but made to write for the ear: its questions go to the **question queue** to be asked aloud, their long form to the **Work pane**.
 
-**Question queue**: the questions waiting to be asked aloud in a **Session**, each short, tagged blocking, useful or nice-to-know, and owned by the **Job** that wrote it. Only that Job answers, rewrites or drops it.
+**Question queue**: the questions waiting to be asked aloud in a **Session**, each short, tagged blocking, useful or nice-to-know, and owned by the **Job** that wrote it. Only that Job answers, rewrites or drops it. The one exception is the **Conductor**'s suggestion to switch away from a pinned **Interviewer**: Riffbook withdraws it, or drops it once the owner's next turn has answered it.
 
 **Recommended answer**: the answer a question proposes, said last so that "yes" accepts it. A spoken yes settles a decision; it never approves an action that leaves the Mac.
 

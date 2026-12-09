@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PATH_MARKER } from "../src/agent-host/job-setup";
+import discovery from "../src/playbooks/discovery.json";
 import { sessionWindowOptions } from "../src/main/window-options";
 import type { ViewModel } from "../src/engine/view-model";
 import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../src/shared/ports";
@@ -273,6 +274,7 @@ describe("handing the renderer's port from process to process", () => {
       { type: "local", path: "/plugins/mattpocock-skills/2.1.0" },
       { type: "local", path: "/plugins/pstack/1.0.0" },
     ]);
+    expect(options.skills).toEqual(discovery.skills);
     expect(Object.keys(query.tools)).toEqual(["ask", "drop", "course", "thinking", "reply"]);
 
     const asked = await query.tools.ask!({
@@ -372,6 +374,7 @@ describe("handing the renderer's port from process to process", () => {
     const { options } = conductor;
     expect(options.systemPrompt).toEqual(expect.stringContaining("You are the Conductor"));
     expect(options.plugins).toEqual([]);
+    expect(options.skills).toEqual([]);
     expect(options.settingSources).toEqual([]);
     expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
     expect(options.allowedTools).toEqual([
@@ -380,6 +383,7 @@ describe("handing the renderer's port from process to process", () => {
       "mcp__riff__switch_interviewer",
       "mcp__riff__pin",
       "mcp__riff__unpin",
+      "mcp__riff__status",
     ]);
     expect(Object.keys(conductor.tools)).toEqual([
       "start_job",
@@ -387,6 +391,7 @@ describe("handing the renderer's port from process to process", () => {
       "switch_interviewer",
       "pin",
       "unpin",
+      "status",
     ]);
     expect(await conductor.nextInput()).toMatchObject({
       message: { content: expect.stringContaining("The Discovery Playbook.") },
@@ -408,6 +413,10 @@ describe("handing the renderer's port from process to process", () => {
       by_owner: false,
     });
     expect(twin).toMatchObject({ isError: true });
+    // A background Job: the Playbook's Skills, and a done tool in place of reply.
+    expect(sdk.queries[2]!.options.skills).toEqual(discovery.skills);
+    expect(Object.keys(sdk.queries[2]!.tools)).toEqual(["ask", "drop", "course", "done"]);
+    expect(sdk.queries[2]!.options.allowedTools).toEqual(expect.arrayContaining(["mcp__riff__done"]));
 
     expect(await conductor.tools.pin!({ skill: null, line: "" })).toEqual({
       content: [{ type: "text", text: "done" }],
@@ -454,6 +463,26 @@ describe("handing the renderer's port from process to process", () => {
       [null, "running"],
       ["mattpocock-skills:research", "stopped"],
       ["stevieb-kit:wayfinder", "running"],
+    ]);
+
+    // A background Job's done tool is announced at the next gap; the status tool answers "How's it going?".
+    await conductor.tools.start_job!({
+      skill: "mattpocock-skills:research",
+      purpose: "research: pots",
+      by_owner: false,
+    });
+    expect(await sdk.queries[4]!.tools.done!({ spoken: "Terracotta dries fastest." })).toEqual({
+      content: [{ type: "text", text: "announced at the next gap" }],
+    });
+    typeTurn("How's it going?");
+    expect(await conductor.tools.status!({})).toEqual({ content: [{ type: "text", text: "done" }] });
+    await settle();
+    const lines = lastViewModel()
+      .interview.entries.filter((e) => e.speaker === "agent")
+      .map((e) => e.text);
+    expect(lines.slice(-2)).toEqual([
+      'research finished "research: pots": Terracotta dries fastest.',
+      'wayfinder is interviewing you. Nothing is running in the background. Finished: research for "research: pots".',
     ]);
   });
 

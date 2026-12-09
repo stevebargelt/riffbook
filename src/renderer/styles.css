@@ -375,6 +375,7 @@ body {
   font-weight: 600;
 }
 
+.job.finished .job-head,
 .job.stopped .job-head,
 .job.failed .job-head {
   color: var(--muted);

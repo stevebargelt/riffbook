@@ -662,6 +662,7 @@ describe("Session engine: the Interviewer", () => {
       skill: "mattpocock-skills:grilling",
       purpose: "interview the owner",
       interviewer: true,
+      skills: DISCOVERY.skills,
     });
     expect(job!.turns).toEqual(["/mattpocock-skills:grilling A tiny app that reminds me to water my plants"]);
   });

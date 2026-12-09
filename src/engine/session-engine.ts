@@ -139,6 +139,12 @@ interface Sitting {
   announcement: { line: string; for: number } | null;
   /** The owner's last turn has not had its one line yet. */
   owed: boolean;
+  /** Finished background Jobs' lines, said once at the next gap. */
+  unsaid: string[];
+  /** The id of the Conductor's queued suggestion to switch away from the pinned Interviewer. */
+  suggestion: string | null;
+  /** The Conductor has made its one suggestion during this pin. */
+  suggested: boolean;
   /** The agent line being spoken now, if any. */
   playing: TranscriptEntry | null;
   /** Lines waiting for the one playing to end; each joins the transcript as it starts. */
@@ -204,6 +210,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     pinned: false,
     announcement: null,
     owed: false,
+    unsaid: [],
+    suggestion: null,
+    suggested: false,
     playing: null,
     lineup: [],
     thinking: false,
@@ -426,6 +435,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     sitting.announcement = null;
   };
 
+  /** At a gap, each finished background Job not yet announced is announced, once. */
+  const sayFinished = (record: SessionRecord, sitting: Sitting) => {
+    for (const line of sitting.unsaid.splice(0)) utter(record, sitting, line);
+  };
+
   /** At the gap after the owner's turn, the top question is shown, once per turn. */
   const askNext = (record: SessionRecord, sitting: Sitting) => {
     const top = waiting(sitting)[0];
@@ -440,11 +454,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const running = (sitting: Sitting) => sitting.jobs.filter((r) => r.status === "running");
 
   /** Ends a Job: closes it and drops its questions. */
-  const end = (sitting: Sitting, job: JobRecord, status: "stopped" | "failed", event: string) => {
+  const end = (
+    sitting: Sitting,
+    job: JobRecord,
+    status: "finished" | "stopped" | "failed",
+    event: string,
+  ) => {
     if (job.status !== "running") return;
     job.status = status;
     job.events.push(event);
     job.job.close();
+    const unheard = sitting.questions.some(
+      (q) => q.id === sitting.suggestion && q.owner === job.id && !q.asked,
+    );
     sitting.questions = sitting.questions.filter((q) => q.owner !== job.id);
     if (job === sitting.interviewer) {
       sitting.interviewer = null;
@@ -456,6 +478,17 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
     if (job === sitting.conductor) sitting.conductor = null;
     if (sitting.announcement?.for === job.id) sitting.announcement = null;
+    if (!sitting.questions.some((q) => q.id === sitting.suggestion)) {
+      // A suggestion the owner never heard does not use up the pin's one suggestion.
+      if (unheard) sitting.suggested = false;
+      sitting.suggestion = null;
+    }
+  };
+
+  /** Withdraws the Conductor's suggestion to switch, asked or not: the pin it was about is gone. */
+  const withdrawSuggestion = (sitting: Sitting) => {
+    sitting.questions = sitting.questions.filter((q) => q.id !== sitting.suggestion);
+    sitting.suggestion = null;
   };
 
   const failureText = (failure: JobFailure) =>
@@ -522,6 +555,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         job.events.push(`Changed course: ${why}`);
         changed();
       },
+      finished(spoken) {
+        if (!live() || role !== "background") return;
+        end(sitting, job, "finished", `Finished: ${spoken}`);
+        sitting.unsaid.push(`${shortName(skill)} finished "${purpose}": ${spoken}`);
+        // The gap after the owner's turn is still open, and they have not started talking again:
+        // announce it there.
+        if (sitting.owed && !midTurn && liveWords() === "") sayFinished(record, sitting);
+        changed();
+      },
       failed(failure) {
         if (!live()) return;
         const wasInterviewer = job === sitting.interviewer;
@@ -534,7 +576,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         changed();
       },
     };
-    const started = jobs.start({ skill, purpose, interviewer: role === "interviewer" }, calls);
+    const started = jobs.start(
+      { skill, purpose, interviewer: role === "interviewer", skills: [...playbook.skills] },
+      calls,
+    );
     Object.assign(job, {
       id,
       role,
@@ -562,7 +607,31 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       background.length === 0
         ? "Background Jobs: none"
         : `Background Jobs: ${background.map((r) => `${r.skill} for "${r.purpose}"`).join("; ")}`,
+      ...(sitting.suggestion
+        ? [
+            `Your suggestion to the owner: ${sitting.questions.find((q) => q.id === sitting.suggestion)!.spoken}`,
+          ]
+        : []),
     ].join("\n");
+  };
+
+  /** "How's it going?": where the Interviewer and every background Job of this sitting stand. */
+  const statusLine = (sitting: Sitting) => {
+    const background = sitting.jobs.filter((r) => r.role === "background");
+    const list = (status: JobRecord["status"]) =>
+      background
+        .filter((r) => r.status === status)
+        .map((r) => `${shortName(r.skill!)} for "${r.purpose}"`)
+        .join("; ");
+    const running = list("running");
+    const finished = list("finished");
+    return [
+      sitting.interviewer
+        ? `${shortName(sitting.interviewerSkill)} is interviewing you${sitting.pinned ? ", pinned" : ""}.`
+        : "No Interviewer is running.",
+      running ? `Running: ${running}.` : "Nothing is running in the background.",
+      ...(finished ? [`Finished: ${finished}.`] : []),
+    ].join(" ");
   };
 
   const transcript = (record: SessionRecord) => record.transcript.map(transcriptLine).join("\n");
@@ -574,6 +643,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    * to the owner at once, even if the old Interviewer already asked after the last turn.
    */
   const switchTo = (record: SessionRecord, sitting: Sitting, skill: string, line: string) => {
+    withdrawSuggestion(sitting);
     const before = sitting.interviewer;
     if (before) end(sitting, before, "stopped", `Stopped: the Interviewer is now ${shortName(skill)}`);
     sitting.interviewerSkill = skill;
@@ -630,11 +700,33 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (skill === sitting.interviewerSkill && sitting.interviewer)
           return { ok: false, error: `${skill} is already the Interviewer.` };
         if (line.trim() === "") return { ok: false, error: NO_LINE };
-        if (sitting.pinned && !byOwner)
+        // Restarting the pinned Interviewer after it stopped is not a switch away from it.
+        if (sitting.pinned && !byOwner && skill !== sitting.interviewerSkill) {
+          const pinned = `The owner pinned ${sitting.interviewerSkill}; it is not switched until they release it.`;
+          if (sitting.suggested)
+            return { ok: false, error: `${pinned} You have already suggested a switch.` };
+          sitting.suggested = true;
+          const from = shortName(sitting.interviewerSkill);
+          const to = shortName(skill);
+          const suggestion: Question = {
+            spoken: `You pinned ${from}; switch to ${to} for this? I'd switch.`,
+            tag: "nice-to-know",
+            recommended: `Switch to ${to}`,
+            longForm: `The Conductor would switch the Interviewer from ${from} to ${to}, announcing it with: "${line.trim()}". Say yes to switch, or stay in ${from}.`,
+            id: `q${++questionSeq}`,
+            owner: self.id,
+            seq: questionSeq,
+            asked: false,
+          };
+          sitting.questions.push(suggestion);
+          sitting.suggestion = suggestion.id;
+          // Not asked now: the Interviewer's questions for this gap, blocking ones among them, come first.
+          changed();
           return {
             ok: false,
-            error: `The owner pinned ${sitting.interviewerSkill}; it is not switched until they release it.`,
+            error: `${pinned} Your switch is queued for the owner as a nice-to-know question; if they say yes, switch with by_owner true.`,
           };
+        }
         if (byOwner) {
           decide(
             record,
@@ -658,6 +750,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           switchTo(record, sitting, skill, line);
         }
         sitting.pinned = true;
+        sitting.suggested = false;
         decide(record, `Pin the Interviewer: ${shortName(sitting.interviewerSkill)}`);
         return done();
       },
@@ -667,7 +760,17 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (refused) return { ok: false, error: refused };
         if (!sitting.pinned) return { ok: false, error: "The Interviewer is not pinned." };
         sitting.pinned = false;
+        withdrawSuggestion(sitting);
         decide(record, `Release the pin on ${shortName(sitting.interviewerSkill)}`);
+        return done();
+      },
+      status() {
+        if (!live()) return gone;
+        const refused = routing();
+        if (refused) return { ok: false, error: refused };
+        // A Job that finished since the last gap is announced first, with what it found.
+        sayFinished(record, sitting);
+        utter(record, sitting, statusLine(sitting));
         return done();
       },
       text(delta) {
@@ -722,22 +825,33 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     midTurn = false;
     const { record, sitting } = open;
     const earlier = [...record.transcript];
+    // A suggestion already asked is answered by this turn: the Conductor sees it once more, with it.
+    const answered = sitting.questions.find((q) => q.id === sitting.suggestion && q.asked);
     say(record, "owner", turn);
     sitting.notice = null;
     sitting.owed = true;
     sitting.halted = false;
+    sayFinished(record, sitting);
     askNext(record, sitting);
-    if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
+    // The Jobs never saw the Conductor's suggestion, so a "yes" to it must not accept one of theirs.
+    const forJobs = answered
+      ? `${turn}\n\n(This answers Riffbook's question "${answered.spoken}", not one of yours.)`
+      : turn;
+    if (sitting.interviewer) sitting.interviewer.job.sendTurn(forJobs);
     else {
       const skill = sitting.interviewerSkill;
       startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE).job.sendTurn(
-        firstTurn(skill, earlier, turn),
+        firstTurn(skill, earlier, forJobs),
       );
     }
-    for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(turn);
+    for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(forJobs);
     (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(
       `${standing(sitting)}\n\nThe owner's turn: ${turn}`,
     );
+    if (answered) {
+      sitting.questions = sitting.questions.filter((q) => q !== answered);
+      if (sitting.suggestion === answered.id) sitting.suggestion = null;
+    }
   };
 
   const stopHold = () => {
