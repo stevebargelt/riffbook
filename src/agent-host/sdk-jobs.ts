@@ -33,6 +33,8 @@ export interface JobWorld {
   claudeExecutable: string | undefined;
   /** The folder Jobs run in. */
   cwd: string;
+  /** The folder of every Session's prototype worktree: the one place a prototype Job may write. */
+  prototypesDir: string;
 }
 
 const TOOLS = [
@@ -82,6 +84,13 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
   const plugin = spec.skill.split(":")[0]!;
   if (missingJobPlugins(installedPlugins).includes(plugin))
     throw new Error(`the ${plugin} plugin is not installed in Claude Code, so it cannot run ${spec.skill}`);
+  // A permission rule's `//` prefix makes its path absolute.
+  const writes = spec.writesPrototype
+    ? {
+        tools: [`Edit(/${world.prototypesDir}/**)`, `Write(/${world.prototypesDir}/**)`],
+        dirs: [world.prototypesDir],
+      }
+    : { tools: [], dirs: undefined };
   return runQuery(world, calls, {
     plugins: jobPlugins(installedPlugins),
     systemPrompt: spec.interviewer
@@ -95,8 +104,10 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
       "Read",
       "Glob",
       "Grep",
+      ...writes.tools,
     ],
     skills: spec.skills,
+    ...(writes.dirs && { additionalDirectories: writes.dirs }),
   });
 }
 
@@ -116,7 +127,10 @@ type QueryOptions = NonNullable<Parameters<typeof query>[0]["options"]>;
 function runQuery(
   world: JobWorld,
   calls: Pick<JobCalls, "text" | "failed">,
-  options: Pick<QueryOptions, "plugins" | "systemPrompt" | "mcpServers" | "allowedTools" | "skills">,
+  options: Pick<
+    QueryOptions,
+    "plugins" | "systemPrompt" | "mcpServers" | "allowedTools" | "skills" | "additionalDirectories"
+  >,
 ): Job {
   const input = new TurnQueue();
   let closed = false;

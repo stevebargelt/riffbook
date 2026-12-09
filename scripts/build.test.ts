@@ -526,6 +526,28 @@ describe("handing the renderer's port from process to process", () => {
         `worktree add -b riffbook/${sessionId} ${worktree} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `push --set-upstream origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
+
+    // The prototype Job may write in ~/code/worktrees and nowhere else, and is told its worktree.
+    const builder = sdk.queries[2]!;
+    const worktrees = path.join(home, "code", "worktrees");
+    expect(builder.options.allowedTools).toEqual(
+      expect.arrayContaining([`Edit(/${worktrees}/**)`, `Write(/${worktrees}/**)`]),
+    );
+    expect(builder.options.additionalDirectories).toEqual([worktrees]);
+    expect(await builder.nextInput()).toMatchObject({
+      message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
+    });
+    expect(await builder.nextInput()).toMatchObject({
+      message: {
+        content: expect.stringContaining(
+          `Write the prototype in ${worktree}, on branch riffbook/${sessionId}`,
+        ),
+      },
+    });
+    // The Interviewer only reads.
+    const interviewerTools = sdk.queries[0]!.options.allowedTools as string[];
+    expect(interviewerTools.filter((t) => /^(Edit|Write|Bash)/.test(t))).toEqual([]);
+    expect(sdk.queries[0]!.options).not.toHaveProperty("additionalDirectories");
   });
 
   it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {

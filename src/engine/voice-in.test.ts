@@ -248,6 +248,7 @@ describe("Session engine: typed and spoken turns share one path", () => {
         purpose: "interview the owner",
         interviewer: true,
         skills: DISCOVERY.skills,
+        writesPrototype: false,
       },
     ]);
     expect(fakes.jobs.started[0]!.turns).toEqual(["/mattpocock-skills:grilling A tiny plant app"]);

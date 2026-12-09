@@ -123,6 +123,11 @@ export interface JobSpec {
   interviewer: boolean;
   /** The Skills the Job may use: the Playbook's allowed list, its own Skill among them. */
   skills: string[];
+  /**
+   * A Job on a Skill of the Playbook's Prototype Step may write files in the prototypes' folder
+   * (`~/code/worktrees`), and nowhere else. Every other Job only reads.
+   */
+  writesPrototype: boolean;
 }
 
 /** One running Job (a long-lived Agent SDK query in streaming-input mode). */
@@ -196,6 +201,8 @@ export interface PrototypeRequest {
 
 /** What a running prototype tells the Session. */
 export interface PrototypeCalls {
+  /** The prototype's code is in `path`, a worktree on `branch`: its Job writes the prototype there. */
+  folder(path: string, branch: string): void;
   /** Its dev server answers at `url`: the Web view can show it. */
   ready(url: string): void;
   /** A build or runtime error, as text, for the Job building the prototype to fix. */

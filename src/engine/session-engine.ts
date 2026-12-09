@@ -592,7 +592,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       },
     };
     const started = jobs.start(
-      { skill, purpose, interviewer: role === "interviewer", skills: [...playbook.skills] },
+      {
+        skill,
+        purpose,
+        interviewer: role === "interviewer",
+        skills: [...playbook.skills],
+        writesPrototype: prototypeSkills.has(skill),
+      },
       calls,
     );
     Object.assign(job, {
@@ -611,6 +617,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const running = prototypes.start(
         { purpose, projectPath: record.projectPath, sessionId: record.id },
         {
+          folder(at, branch) {
+            if (!live()) return;
+            started.sendTurn(
+              `Write the prototype in ${at}, on branch ${branch}: only that folder is yours to write in. ` +
+                "Riffbook runs its dev server and shows it in the Web view.",
+            );
+          },
           ready(at) {
             if (!live()) return;
             url = at;
