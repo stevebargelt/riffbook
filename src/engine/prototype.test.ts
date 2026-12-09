@@ -273,4 +273,25 @@ describe("the prototype's branch", () => {
     await settle();
     expect(fakes.issues.issues[0]!.comments).toEqual([LINK]);
   });
+
+  it("is linked when the Session is opened again, after it could not be", async () => {
+    const { engine, fakes, conductor } = setUp();
+    await fileSpec(engine, fakes);
+    fakes.issues.failing = "gh: HTTP 502";
+    pushed(fakes, conductor, "riffbook/s1");
+    await settle();
+    expect(fakes.issues.issues[0]!.comments).toEqual([]);
+    const id = session(engine).session.id;
+    engine.showProjectHome();
+
+    fakes.issues.failing = null;
+    engine.openSession(id);
+    await settle();
+
+    expect(fakes.issues.issues[0]!.comments).toEqual([LINK]);
+    expect(fakes.appData.sessions(PLANTS).find((r) => r.id === id)?.prototype).toEqual({
+      branch: "riffbook/s1",
+      linked: true,
+    });
+  });
 });

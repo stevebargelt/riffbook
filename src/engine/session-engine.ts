@@ -913,7 +913,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /**
    * Comments a link to the prototype's branch on the Spec, once both are there: never twice, and
-   * tried again the next time either comes when it fails.
+   * tried again, when it fails, the next time either comes or the Session is opened.
    */
   const linkPrototype = async (record: SessionRecord) => {
     const key = sessionKey(record);
@@ -1499,6 +1499,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         appData.saveSession(record);
       }
       go({ kind: "session", project: place.project, record, sitting: newSitting() });
+      // A prototype's branch whose link from the Spec failed in an earlier sitting is tried again.
+      void linkPrototype(record);
     },
     typedTurn(text) {
       if (!talking() || text.trim() === "") return;
