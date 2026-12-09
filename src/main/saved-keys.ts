@@ -26,7 +26,7 @@ export const UNREADABLE_KEYS_FILE = "keys.enc.unreadable";
 /**
  * The saved keys in `appData`. `read` gives them, first moving any plain-JSON file an earlier
  * Riffbook left into the encrypted one and removing it (a `keys.json` it cannot read is left as
- * it is). `save` writes them over those saved before, encrypted (an encrypted file it cannot
+ * it is, and one it cannot move in is left to move at the next start). `save` writes them over those saved before, encrypted (an encrypted file it cannot
  * decrypt is first moved to `keys.enc.unreadable`, or `keys.enc.unreadable-2` and on when that is
  * taken, not written over) and gives back all the keys now saved; with no encryption to be had
  * (`canSave` is false) it saves nothing and throws why.
@@ -71,7 +71,12 @@ export function savedKeys(
       const merged = { ...old, ...saved };
       // Left in place, still plain, only when it cannot be encrypted: the keys are not lost.
       if (!encryption.isEncryptionAvailable()) return merged;
-      write(merged);
+      try {
+        write(merged);
+      } catch {
+        // Left in place when the encrypted file cannot be written: tried again at the next start.
+        return merged;
+      }
       rmSync(oldFile, { force: true });
       return merged;
     },

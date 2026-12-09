@@ -77,6 +77,33 @@ describe("keys saved in Voice settings", () => {
     expect(existsSync(path.join(appData, "keys.enc"))).toBe(false);
   });
 
+  it("still reads every key, and keeps the plain-JSON file, when moving it in cannot be written", () => {
+    const appData = appDataDir();
+    savedKeys(appData, standInSafeStorage()).save({ DEEPGRAM_API_KEY: "dg-saved" });
+    const old = path.join(appData, "keys.json");
+    writeFileSync(old, JSON.stringify({ azureSpeech: "az-old", azureRegion: "eastus" }));
+    // The Keychain refuses to encrypt this time, as `safeStorage.encryptString` can.
+    const refusing: Encryption = {
+      ...standInSafeStorage(),
+      encryptString: () => {
+        throw new Error("Error while encrypting the text provided");
+      },
+    };
+
+    expect(savedKeys(appData, refusing).read()).toEqual({
+      DEEPGRAM_API_KEY: "dg-saved",
+      AZURE_SPEECH_KEY: "az-old",
+      AZURE_SPEECH_REGION: "eastus",
+    });
+    expect(existsSync(old)).toBe(true);
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({
+      DEEPGRAM_API_KEY: "dg-saved",
+      AZURE_SPEECH_KEY: "az-old",
+      AZURE_SPEECH_REGION: "eastus",
+    });
+    expect(existsSync(old)).toBe(false);
+  });
+
   it("leaves a plain-JSON key file it cannot read where it is, so no key in it is lost", () => {
     const appData = appDataDir();
     const old = path.join(appData, "keys.json");

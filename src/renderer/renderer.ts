@@ -617,9 +617,12 @@ window.addEventListener("blur", () => holding(false));
 
 // ---- settings and the key ----
 
-/** A key's form: where the key comes from, and read-only when a higher place sets it. */
+/**
+ * A key's form: where the key comes from, and read-only when a higher place sets it. A missing
+ * key's note is a whole sentence that names the key, so it stands as the label on its own.
+ */
 function showKey(form: HTMLFormElement, label: HTMLLabelElement, name: string, key: KeyStatus): void {
-  label.textContent = `${name} (${key.note})`;
+  label.textContent = key.source === undefined ? key.note : `${name} (${key.note})`;
   for (const field of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button"))
     field.disabled = !key.editable;
 }

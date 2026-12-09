@@ -39,7 +39,7 @@ Jobs run on your own `claude` login (any `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TO
   AZURE_SPEECH_REGION=eastus
   ```
 
-  The same variables set in the environment Riffbook starts in win over the file. The file is read when Riffbook starts. The packaged app opened from the Finder or the Dock gets macOS's environment, not your shell's, so variables exported in your shell profile reach `pnpm start` (and `open` run from that shell) but not it: there, use the file.
+  The same variables set in the environment Riffbook starts in win over the file. The file is read when Riffbook starts. The packaged app opened from the Finder or the Dock gets macOS's environment, not your shell's, so variables exported in your shell profile reach `pnpm start` but not the packaged app: there, use the file.
 
 - **In the app:** open **Voice settings** at the foot of the Interview pane, paste the key and click **Save**. It is encrypted with Electron's `safeStorage` (its key in the macOS Keychain) in `keys.enc` in Riffbook's app data folder (on macOS `~/Library/Application Support/riffbook`), readable only by you, never in the repo. A plain `keys.json` left there by an earlier Riffbook is moved into `keys.enc` and removed the first time Riffbook starts (one it cannot read is left as it is). A `keys.enc` it cannot decrypt (after a Keychain change, say) is moved to `keys.enc.unreadable` (`keys.enc.unreadable-2` and on when that is taken) before new keys are saved; nothing is written over. Where `safeStorage` cannot encrypt, no key can be entered here, and the label says so.
 
