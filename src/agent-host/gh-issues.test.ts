@@ -202,6 +202,20 @@ describe("ghIssueTracker", () => {
     expect(calls).toEqual([{ cwd: REPO, args: ["issue", "close", "1", "--reason", "completed"] }]);
   });
 
+  it("reads a branch's address on GitHub from gh browse, opening no browser", async () => {
+    const { gh, calls } = standInGh(["https://github.com/owner/plants/tree/riffbook/s1\n"]);
+    const url = await ghIssueTracker(gh).branchUrl(REPO, "riffbook/s1");
+    expect(url).toBe("https://github.com/owner/plants/tree/riffbook/s1");
+    expect(calls).toEqual([{ cwd: REPO, args: ["browse", "--no-browser", "--branch", "riffbook/s1"] }]);
+  });
+
+  it("refuses a gh browse answer that is not an address", async () => {
+    const { gh } = standInGh(["Opening github.com/owner/plants in your browser.\n"]);
+    await expect(ghIssueTracker(gh).branchUrl(REPO, "riffbook/s1")).rejects.toThrow(
+      /did not say where branch riffbook\/s1 is/,
+    );
+  });
+
   it("passes on why gh failed", async () => {
     const { gh } = standInGh([new Error("HTTP 404: Not Found")]);
     await expect(ghIssueTracker(gh).addSubIssue(REPO, 7, 8)).rejects.toThrow("HTTP 404: Not Found");

@@ -6,7 +6,8 @@ import type { RunGh } from "./new-project";
 
 /**
  * Issues with `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close` and
- * `gh issue view` (with `gh pr view` for each pull request that closes it); a native sub-issue with
+ * `gh issue view` (with `gh pr view` for each pull request that closes it), and a branch's address with
+ * `gh browse --no-browser --branch`; a native sub-issue with
  * GitHub's sub-issues REST API (`gh api`), which takes the child's id, not its number. `{owner}`
  * and `{repo}` in a `gh api` path are filled in by `gh` from the folder's repo.
  */
@@ -86,6 +87,12 @@ export function ghIssueTracker(gh: RunGh): IssueTracker {
     },
     async closeIssue(repo, number) {
       await gh(["issue", "close", String(number), "--reason", "completed"], repo);
+    },
+    async branchUrl(repo, branch) {
+      const url = (await gh(["browse", "--no-browser", "--branch", branch], repo)).trim();
+      if (!/^https:\/\/\S+$/.test(url))
+        throw new Error(`gh did not say where branch ${branch} is (it said ${JSON.stringify(url)})`);
+      return url;
     },
   };
 }

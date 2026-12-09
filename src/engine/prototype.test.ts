@@ -12,6 +12,11 @@ const DISCOVERY = parsePlaybook(discovery);
 const PROTOTYPE = "mattpocock-skills:prototype";
 const RESEARCH = "mattpocock-skills:research";
 const PLANTS = "/Users/owner/code/plants";
+const SPEC = { title: "Plant reminders", body: "## Problem\n\nPlants die." };
+const WORKTREE = "/Users/owner/code/worktrees/plants/riffbook-s1";
+
+/** Lets GitHub calls the engine started on its own finish. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function session(engine: SessionEngine): Extract<Screen, { kind: "session" }> {
   const { screen } = engine.viewModel();
@@ -171,5 +176,101 @@ describe("a prototype Job's prototype", () => {
 
     expect(session(engine).web.prototypes).toEqual([]);
     expect(builder.turns).toHaveLength(turns);
+  });
+});
+
+describe("the prototype's branch", () => {
+  /** A prototype Job whose worktree is pushed on `branch`. */
+  const pushed = (
+    fakes: ReturnType<typeof setUp>["fakes"],
+    conductor: ReturnType<typeof setUp>["conductor"],
+    branch: string,
+  ) => {
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    fakes.prototypes.running().at(-1)!.calls.folder(WORKTREE, branch);
+  };
+  /** The interviewer writes the Spec and the owner confirms it. */
+  const fileSpec = async (engine: SessionEngine, fakes: ReturnType<typeof setUp>["fakes"]) => {
+    fakes.jobs
+      .running()
+      .find((job) => job.spec.interviewer)!
+      .calls.writeSpec(SPEC);
+    await engine.confirm(session(engine).work.confirms.find((c) => c.kind === "spec")!.id);
+    await settle();
+  };
+  const LINK =
+    "Prototype: [`riffbook/s1`](https://github.com/owner/plants/tree/riffbook/s1), its branch, pushed with no pull request. It is never merged.";
+
+  it("is linked from the Spec once the Spec is filed, when it was pushed first", async () => {
+    const { engine, fakes, conductor } = setUp();
+    pushed(fakes, conductor, "riffbook/s1");
+    await settle();
+    expect(fakes.issues.issues).toEqual([]);
+
+    await fileSpec(engine, fakes);
+
+    expect(fakes.issues.issues[0]!.comments).toEqual([LINK]);
+  });
+
+  it("is linked from a Spec already filed as soon as it is pushed", async () => {
+    const { engine, fakes, conductor } = setUp();
+    await fileSpec(engine, fakes);
+
+    pushed(fakes, conductor, "riffbook/s1");
+    await settle();
+
+    expect(fakes.issues.issues[0]!.comments).toEqual([LINK]);
+  });
+
+  it("is linked once, however often its prototype starts again", async () => {
+    const { engine, fakes, conductor } = setUp();
+    await fileSpec(engine, fakes);
+    pushed(fakes, conductor, "riffbook/s1");
+    await settle();
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+
+    pushed(fakes, conductor, "riffbook/s1");
+    pushed(fakes, conductor, "riffbook/s1");
+    await settle();
+
+    expect(fakes.issues.issues[0]!.comments).toEqual([LINK]);
+  });
+
+  it("is linked in a later sitting, from the Session as kept in app data", async () => {
+    const { engine, fakes, conductor } = setUp();
+    pushed(fakes, conductor, "riffbook/s1");
+    const id = session(engine).session.id;
+    engine.showProjectHome();
+    expect(fakes.appData.sessions(PLANTS).find((r) => r.id === id)?.prototype).toEqual({
+      branch: "riffbook/s1",
+    });
+
+    engine.openSession(id);
+    engine.typedTurn("Let's write it up");
+    await fileSpec(engine, fakes);
+
+    expect(fakes.issues.issues[0]!.comments).toEqual([LINK]);
+    expect(fakes.appData.sessions(PLANTS).find((r) => r.id === id)?.prototype).toEqual({
+      branch: "riffbook/s1",
+      linked: true,
+    });
+  });
+
+  it("says so when it cannot be linked, and links it the next time its prototype starts", async () => {
+    const { engine, fakes, conductor } = setUp();
+    await fileSpec(engine, fakes);
+    fakes.issues.failing = "gh: HTTP 502";
+
+    pushed(fakes, conductor, "riffbook/s1");
+    await settle();
+
+    expect(session(engine).interview.notice).toBe(
+      "Could not link the prototype's branch riffbook/s1 from the Spec (#1): gh: HTTP 502",
+    );
+    fakes.issues.failing = null;
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    pushed(fakes, conductor, "riffbook/s1");
+    await settle();
+    expect(fakes.issues.issues[0]!.comments).toEqual([LINK]);
   });
 });

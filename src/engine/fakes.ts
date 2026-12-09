@@ -379,6 +379,13 @@ export class FakeIssueTracker implements IssueTracker {
     this.closed.push(number);
   }
 
+  /** Like `gh browse --no-browser --branch`, in the repo named for the folder's last segment. */
+  async branchUrl(repo: string, branch: string): Promise<string> {
+    this.check();
+    const name = repo.split("/").filter(Boolean).at(-1);
+    return `https://github.com/owner/${name}/tree/${branch}`;
+  }
+
   private check(): void {
     if (this.failing !== null) throw new Error(this.failing);
   }
