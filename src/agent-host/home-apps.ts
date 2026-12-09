@@ -1,0 +1,111 @@
+// The `## Apps` list in the home repo's `AGENTS.md`: where every Project's pointer line lives.
+// "New project…" adds to it; "Adopt repo…" (#46) will too.
+
+import { readFileSync, writeFileSync } from "node:fs";
+
+/** A repo, as its pointer line in home's `## Apps` list tells it. */
+export interface App {
+  name: string;
+  /** What it is, in a few words on one line. */
+  whatItIs: string;
+  /** Its clone, as written in the line: `~/code/<name>`. */
+  folder: string;
+  /** Its GitHub URL, as `gh` prints it: `https://github.com/<owner>/<name>`. */
+  url: string;
+  visibility: "Public" | "Private";
+}
+
+export interface HomeApps {
+  /**
+   * The pointer line for `app`, in the form home's Apps list asks for:
+   * `` - <name> (<what it is>): `~/code/<name>`. Clone from <remote> if missing. Public. ``
+   * The remote takes the form of the list's other lines (`git@github.com:<owner>/<name>.git`,
+   * say), or is `app.url` when they show none.
+   */
+  lineFor(app: App): string;
+  /**
+   * Adds `line` as the last item of the Apps list (before whatever follows the list), unless the
+   * list already has a line for that repo. Reads the file again first; throws when it is gone or
+   * has no Apps list any more, or cannot be written.
+   */
+  add(line: string): void;
+}
+
+/**
+ * Home's Apps list in `file` (`shown` is how messages name it). Throws, naming it, when the file
+ * is missing or has no `## Apps` heading: neither is made or restructured here.
+ */
+export function homeApps(file: string, shown: string): HomeApps {
+  const text = read(file, shown);
+  const list = appsList(text, shown);
+  const example = list.items.map((item) => item.match(/Clone from (\S+) if missing/)?.[1]).find(Boolean);
+
+  return {
+    lineFor(app) {
+      return (
+        `- ${app.name} (${app.whatItIs}): \`${app.folder}\`. ` +
+        `Clone from ${remote(app.url, example)} if missing. ${app.visibility}.`
+      );
+    },
+    add(line) {
+      const now = read(file, shown);
+      const { lines, end, items } = appsList(now, shown);
+      const name = (item: string) => item.match(/^[-*] (\S+?):? /)?.[1];
+      if (items.some((item) => name(item) === name(line))) return;
+      const eol = now.includes("\r\n") ? "\r" : "";
+      const before = lines.slice(0, end);
+      // A list that runs to the end of a file with no final newline: end its last line first.
+      const atEnd = end === lines.length;
+      if (atEnd) before[end - 1] += eol;
+      // An empty list starts a blank line under its heading.
+      const insert = items.length === 0 ? [eol, line + eol] : [line + eol];
+      writeFileSync(file, [...before, ...insert, ...(atEnd ? [""] : lines.slice(end))].join("\n"));
+    },
+  };
+}
+
+function read(file: string, shown: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`${shown} is missing`);
+    throw error;
+  }
+}
+
+/**
+ * The file's lines (split on `\n`, so each keeps any `\r`), its Apps list's items (each with its
+ * continuation lines, joined), and `end`: the index just after the last item, or after the
+ * heading when the list is empty.
+ */
+function appsList(text: string, shown: string) {
+  const lines = text.split("\n");
+  const plain = (i: number) => lines[i]!.replace(/\r$/, "");
+  const heading = lines.findIndex((_, i) => /^##\s+Apps\s*$/.test(plain(i)));
+  if (heading === -1) throw new Error(`${shown} has no \`## Apps\` list`);
+  const items: string[] = [];
+  let end = heading + 1;
+  for (let i = heading + 1; i < lines.length; i++) {
+    const line = plain(i);
+    if (/^[-*] /.test(line)) {
+      items.push(line);
+      end = i + 1;
+    } else if (/^\s+\S/.test(line) && items.length > 0 && end === i) {
+      items[items.length - 1] += ` ${line.trim()}`;
+      end = i + 1;
+    } else if (line.trim() !== "") {
+      break;
+    }
+  }
+  return { lines, end, items };
+}
+
+/**
+ * `url`'s repo, written in the form of `example` (another line's remote) when that names a
+ * GitHub repo; else `url` itself.
+ */
+function remote(url: string, example: string | undefined): string {
+  const repo = url.match(/github\.com\/([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1];
+  const form = example?.match(/^(.*github\.com[:/])[^/\s`]+\/[^/\s`]+?((?:\.git)?`?)$/);
+  return repo && form ? `${form[1]}${repo}${form[2]}` : url;
+}

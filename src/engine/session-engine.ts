@@ -13,7 +13,7 @@ import type {
   TranscriptEntry,
 } from "./adapters";
 import type { Playbook } from "./playbook";
-import { BAD_REPO_NAME, isRepoName } from "./repo-name";
+import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 import type { JobView, QuestionView, Screen, SessionSummary, ViewModel } from "./view-model";
 
 const TITLE_LENGTH = 60;
@@ -49,16 +49,19 @@ export interface SessionEngine {
    */
   addFolder(): Promise<void>;
   /**
-   * "New project…" on the picker: asks for the new repo's name. From its confirm, goes back to
-   * the name, keeping it. Ignored on any other screen.
+   * "New project…" on the picker: asks for the new repo's name and what it is. From its confirm,
+   * goes back to them, keeping them. Ignored on any other screen.
    */
   newProject(): void;
-  /** Names the new Project; a good name that is free under `~/code` brings up the on-screen confirm. */
-  nameNewProject(name: string): void;
+  /**
+   * Names the new Project and says what it is; a good name that is free under `~/code`, with a
+   * few words of what it is, brings up the on-screen confirm.
+   */
+  nameNewProject(name: string, whatItIs: string): void;
   /**
    * The on-screen confirm, clicked: creates the public GitHub repo, its clone in `~/code` and its
-   * pointer line in home's `AGENTS.md`, then opens the new Project's home. Only from the confirm;
-   * never by voice.
+   * pointer line in the home repo's `AGENTS.md`, then opens the new Project's home. Only from the
+   * confirm; never by voice.
    */
   createNewProject(): Promise<void>;
   /** Back to the open Session's Project home (the breadcrumb's Project). */
@@ -558,30 +561,34 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     },
     newProject() {
       if (place.kind === "projects") {
-        go({ kind: "new-project", name: "", confirm: null, creating: false, error: null });
+        go({ kind: "new-project", name: "", whatItIs: "", confirm: null, creating: false, error: null });
       } else if (place.kind === "new-project" && !place.creating) {
         go({ ...place, confirm: null, error: null });
       }
     },
-    nameNewProject(text) {
+    nameNewProject(text, whatItIsText) {
       if (place.kind !== "new-project" || place.creating) return;
       const name = text.trim();
+      const whatItIs = oneLine(whatItIsText);
       const path = projects.newProjectPath(name);
       const error = !isRepoName(name)
         ? BAD_REPO_NAME
         : projects.inspect(path) || projects.scan().some((p) => p.path === path)
           ? `~/code/${name} already exists.`
-          : null;
-      go({ kind: "new-project", name, confirm: error ? null : { path }, creating: false, error });
+          : whatItIs === ""
+            ? NO_WHAT_IT_IS
+            : null;
+      const confirm = error ? null : { path, whatItIs };
+      go({ kind: "new-project", name, whatItIs, confirm, creating: false, error });
     },
     async createNewProject() {
       if (place.kind !== "new-project" || !place.confirm || place.creating) return;
-      const { name } = place;
+      const { name, whatItIs } = place;
       const creating: NewProject = { ...place, creating: true, error: null };
       go(creating);
       let project: ProjectRef;
       try {
-        project = await projects.create(name);
+        project = await projects.create(name, whatItIs);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
         go({ ...creating, creating: false, error: `Could not create ${name}: ${why}` });

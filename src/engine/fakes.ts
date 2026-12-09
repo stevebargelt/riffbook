@@ -20,7 +20,7 @@ import type {
   TurnEvent,
   TurnEvents,
 } from "./adapters";
-import { BAD_REPO_NAME, isRepoName } from "./repo-name";
+import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 
 /** A clock that moves only when the test calls `advance`, firing due timers in order. */
 export class FakeClock implements Clock {
@@ -214,8 +214,8 @@ export class FakeProjectSource implements ProjectSource {
     return this.choices.shift();
   }
 
-  /** The names `create` made repos for, in order. */
-  readonly created: string[] = [];
+  /** The repos `create` made, in order. */
+  readonly created: Array<{ name: string; whatItIs: string }> = [];
   /** When set, `create` fails with this message, as the real one does when `gh` fails. */
   createFailure: string | undefined;
 
@@ -224,17 +224,20 @@ export class FakeProjectSource implements ProjectSource {
   }
 
   /**
-   * Like the real one (`newProjectCreator`), refuses a name `isRepoName` refuses and a path
-   * already taken, with the same messages; else the clone is a repo the scan finds.
+   * Like the real one (`newProjectCreator`), refuses a name `isRepoName` refuses, an empty
+   * `oneLine(whatItIs)` and a path already taken, with the same messages; else the clone is a
+   * repo the scan finds.
    */
-  async create(name: string): Promise<ProjectRef> {
+  async create(name: string, whatItIsText: string): Promise<ProjectRef> {
     if (!isRepoName(name)) throw new Error(`${JSON.stringify(name)}: ${BAD_REPO_NAME}`);
+    const whatItIs = oneLine(whatItIsText);
+    if (whatItIs === "") throw new Error(NO_WHAT_IT_IS);
     const folder = this.newProjectPath(name);
     if (this.repos.includes(folder) || this.folders.includes(folder)) {
       throw new Error(`~/code/${name} already exists`);
     }
     if (this.createFailure !== undefined) throw new Error(this.createFailure);
-    this.created.push(name);
+    this.created.push({ name, whatItIs });
     this.repos.push(folder);
     return asProject(folder);
   }

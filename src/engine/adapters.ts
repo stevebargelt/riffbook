@@ -156,11 +156,13 @@ export interface ProjectSource {
   /** Where "New project…" clones a repo named `name`: `~/code/<name>`. */
   newProjectPath(name: string): string;
   /**
-   * "New project…", all at once: creates the public GitHub repo `name`, clones it to
-   * `newProjectPath(name)` and adds its pointer line to home's `AGENTS.md`. Resolves to the new
-   * Project; rejects with an Error saying why when `~/code/<name>` exists or a step fails.
+   * "New project…", all at once: creates the public GitHub repo `name`, described as
+   * `whatItIs`, clones it to `newProjectPath(name)` and adds its pointer line to the `## Apps`
+   * list in the home repo's `AGENTS.md`. Resolves to the new Project; rejects with an Error
+   * saying why when `~/code/<name>` exists, home's `AGENTS.md` has no `## Apps` list, or a step
+   * fails.
    */
-  create(name: string): Promise<ProjectRef>;
+  create(name: string, whatItIs: string): Promise<ProjectRef>;
 }
 
 export type SessionState = "Talking" | "Building" | "Done";
