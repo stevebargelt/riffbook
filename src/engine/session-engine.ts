@@ -597,7 +597,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         purpose,
         interviewer: role === "interviewer",
         skills: [...playbook.skills],
-        writesPrototype: prototypeSkills.has(skill),
+        writesPrototypeOf: prototypeSkills.has(skill)
+          ? { projectPath: record.projectPath, sessionId: record.id }
+          : null,
       },
       calls,
     );
@@ -617,11 +619,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const running = prototypes.start(
         { purpose, projectPath: record.projectPath, sessionId: record.id },
         {
-          folder(at, branch) {
+          folder(folderPath, branch) {
             if (!live()) return;
             started.sendTurn(
-              `Write the prototype in ${at}, on branch ${branch}: only that folder is yours to write in. ` +
-                "Riffbook runs its dev server and shows it in the Web view.",
+              `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
+                "You cannot run commands there, so only write its files.",
             );
           },
           ready(at) {

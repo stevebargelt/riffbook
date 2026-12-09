@@ -124,10 +124,10 @@ export interface JobSpec {
   /** The Skills the Job may use: the Playbook's allowed list, its own Skill among them. */
   skills: string[];
   /**
-   * A Job on a Skill of the Playbook's Prototype Step may write files in the prototypes' folder
-   * (`~/code/worktrees`), and nowhere else. Every other Job only reads.
+   * For a Job on a Skill of the Playbook's Prototype Step, the Session whose prototype worktree
+   * it may write files in, and nowhere else. `null` for every other Job, which only reads.
    */
-  writesPrototype: boolean;
+  writesPrototypeOf: Pick<PrototypeRequest, "projectPath" | "sessionId"> | null;
 }
 
 /** One running Job (a long-lived Agent SDK query in streaming-input mode). */

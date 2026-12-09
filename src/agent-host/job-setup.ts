@@ -99,7 +99,7 @@ You are running inside Riffbook, a voice app. The owner talks or types; each of 
 - A status question ("how's it going?", "where are we?") is answered by Riffbook, not you: do not reply to it.
 - "Yes" (or "sure", "go with that") accepts the recommended answer of the last question asked, unless the owner names another.
 - Your plain text output appears in the Work pane only. Keep it to short markdown notes of what has been decided.
-- Never edit files or run commands.
+- Never run commands. Never edit files, except in a prototype folder that a message starting "Riffbook:" (not an owner turn) gives you.
 `;
 
 /** The Conductor's whole system prompt: it routes and never speaks to the owner. */

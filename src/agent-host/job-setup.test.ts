@@ -142,6 +142,9 @@ describe("the voice contract", () => {
     expect(VOICE_CONTRACT).toContain("mcp__riff__drop");
     expect(VOICE_CONTRACT).toContain("call mcp__riff__thinking FIRST");
     expect(VOICE_CONTRACT).toContain("then call mcp__riff__reply");
+    expect(VOICE_CONTRACT).toContain(
+      'Never edit files, except in a prototype folder that a message starting "Riffbook:"',
+    );
   });
 });
 

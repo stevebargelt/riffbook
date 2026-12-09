@@ -143,7 +143,7 @@ describe("the Conductor", () => {
       purpose: "interview the owner",
       interviewer: true,
       skills: DISCOVERY.skills,
-      writesPrototype: false,
+      writesPrototypeOf: null,
     });
     expect(wayfinder.turns[0]).toContain(`/${WAYFINDER} The conversation so far:`);
     expect(wayfinder.turns[0]).toContain("Owner: A tiny app that reminds me to water my plants");
@@ -523,7 +523,7 @@ describe("background Jobs", () => {
       purpose: "research: soil sensors",
       interviewer: false,
       skills: DISCOVERY.skills,
-      writesPrototype: false,
+      writesPrototypeOf: null,
     });
     expect(research.turns[0]).toContain(`/${RESEARCH} research: soil sensors`);
     expect(research.turns.at(-1)).toBe("Outdoor pots too");

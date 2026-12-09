@@ -21,6 +21,7 @@ import type {
   RouteResult,
 } from "../engine/adapters";
 import { CONDUCTOR_PROMPT, jobEnv, jobPlugins, missingJobPlugins, VOICE_CONTRACT } from "./job-setup";
+import { prototypeWorktreeOf } from "./prototype-worktree";
 
 /** What the adapter reads from the world, given to it by world.ts. */
 export interface JobWorld {
@@ -84,12 +85,12 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
   const plugin = spec.skill.split(":")[0]!;
   if (missingJobPlugins(installedPlugins).includes(plugin))
     throw new Error(`the ${plugin} plugin is not installed in Claude Code, so it cannot run ${spec.skill}`);
-  // A permission rule's `//` prefix makes its path absolute.
-  const writes = spec.writesPrototype
-    ? {
-        tools: [`Edit(/${world.prototypesDir}/**)`, `Write(/${world.prototypesDir}/**)`],
-        dirs: [world.prototypesDir],
-      }
+  // A prototype Job may write only in its Session's worktree. A permission rule's `//` prefix
+  // makes its path absolute.
+  const folder =
+    spec.writesPrototypeOf && prototypeWorktreeOf(world.prototypesDir, spec.writesPrototypeOf).path;
+  const writes = folder
+    ? { tools: [`Edit(/${folder}/**)`, `Write(/${folder}/**)`], dirs: [world.prototypesDir] }
     : { tools: [], dirs: undefined };
   return runQuery(world, calls, {
     plugins: jobPlugins(installedPlugins),

@@ -527,20 +527,21 @@ describe("handing the renderer's port from process to process", () => {
         `push --set-upstream origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
 
-    // The prototype Job may write in ~/code/worktrees and nowhere else, and is told its worktree.
+    // The prototype Job may write in its Session's worktree and nowhere else, and is told where it is.
     const builder = sdk.queries[2]!;
-    const worktrees = path.join(home, "code", "worktrees");
-    expect(builder.options.allowedTools).toEqual(
-      expect.arrayContaining([`Edit(/${worktrees}/**)`, `Write(/${worktrees}/**)`]),
-    );
-    expect(builder.options.additionalDirectories).toEqual([worktrees]);
+    const builderTools = builder.options.allowedTools as string[];
+    expect(builderTools.filter((t) => /^(Edit|Write|Bash)/.test(t))).toEqual([
+      `Edit(/${worktree}/**)`,
+      `Write(/${worktree}/**)`,
+    ]);
+    expect(builder.options.additionalDirectories).toEqual([path.join(home, "code", "worktrees")]);
     expect(await builder.nextInput()).toMatchObject({
       message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
     });
     expect(await builder.nextInput()).toMatchObject({
       message: {
         content: expect.stringContaining(
-          `Write the prototype in ${worktree}, on branch riffbook/${sessionId}`,
+          `Riffbook: write the prototype in ${worktree}, on branch riffbook/${sessionId}`,
         ),
       },
     });

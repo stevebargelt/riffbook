@@ -45,13 +45,23 @@ describe("a prototype Job's prototype", () => {
     ]);
   });
 
-  it("lets a prototype Job, and no other, write its prototype", () => {
-    const { conductor, jobFor } = setUp();
+  it("lets a prototype Job, and no other, write its prototype, in its own Session's worktree", () => {
+    const { conductor, jobFor, sessionId } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
-    expect(jobFor(PROTOTYPE).spec.writesPrototype).toBe(true);
-    expect(jobFor(RESEARCH).spec.writesPrototype).toBe(false);
+    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf).toEqual({ projectPath: PLANTS, sessionId });
+    expect(jobFor(RESEARCH).spec.writesPrototypeOf).toBeNull();
+  });
+
+  it("lets a prototype Interviewer write its prototype too", () => {
+    const { conductor, jobFor, sessionId } = setUp();
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
+
+    expect(jobFor(PROTOTYPE).spec).toMatchObject({
+      interviewer: true,
+      writesPrototypeOf: { projectPath: PLANTS, sessionId },
+    });
   });
 
   it("tells the prototype's Job the folder and branch to write it in, once they are made", () => {
@@ -65,8 +75,8 @@ describe("a prototype Job's prototype", () => {
       .calls.folder("/Users/owner/code/worktrees/plants/riffbook-s1", "riffbook/s1");
 
     expect(builder.turns.slice(before)).toEqual([
-      "Write the prototype in /Users/owner/code/worktrees/plants/riffbook-s1, on branch riffbook/s1: " +
-        "only that folder is yours to write in. Riffbook runs its dev server and shows it in the Web view.",
+      "Riffbook: write the prototype in /Users/owner/code/worktrees/plants/riffbook-s1, on branch riffbook/s1: " +
+        "only that folder is yours to write in. You cannot run commands there, so only write its files.",
     ]);
   });
 
