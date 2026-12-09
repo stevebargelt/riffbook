@@ -753,6 +753,21 @@ describe('"Adopt repo…" on disk', () => {
     );
   });
 
+  it("adopts a repo whose description has parentheses, and the picker then lists it", async () => {
+    const { home, homeRepo, agentsFile, project } = adoptHome();
+    const { run, runs } = standInRun({
+      about: '{"description":"A side (beta) project","visibility":"PRIVATE"}',
+    });
+
+    await repoAdopter({ homeDir: home, homeRepo, run })(project, REMOTE);
+
+    expect(readFileSync(agentsFile, "utf8")).toContain(
+      "- side (A side (beta) project): `~/work/side`. Clone from git@github.com:owner/side.git if missing. Private.\n",
+    );
+    expect(runs.map((r) => r.file)).toEqual(["gh", expect.stringContaining("install-agent-action")]);
+    expect(listApps(agentsFile, home)).toContainEqual({ name: "side", path: project.path });
+  });
+
   it("writes and runs nothing more when gh cannot read the repo", async () => {
     const { home, homeRepo, agentsFile, project } = adoptHome();
     const { run, runs } = standInRun({ ghFail: "HTTP 404: Not Found" });

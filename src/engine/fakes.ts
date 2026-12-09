@@ -349,7 +349,7 @@ export class FakeProjectSource implements ProjectSource {
     this.adopted.push({ project: { ...project }, remote });
     if (!this.listed.includes(project.path)) this.listed.push(project.path);
     if (this.adoptFailure !== undefined) throw new Error(this.adoptFailure);
-    const prUrl = this.installerOutput.match(/https:\/\/github\.com\/\S+\/pull\/\d+/)?.[0];
+    const prUrl = this.installerOutput.match(/https:\/\/github\.com\/\S+?\/pull\/\d+/)?.[0];
     return { prUrl, output: this.installerOutput };
   }
 

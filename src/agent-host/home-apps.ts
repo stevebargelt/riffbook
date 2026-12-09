@@ -14,10 +14,10 @@ export function shownPath(homeDir: string, file: string): string {
 
 /**
  * A list pointer line (`` - <name> (<what it is>): `<folder>` … ``, as "New project…" and "Adopt
- * repo…" write it, the `(<what it is>)` optional) or a table row (``| <name> | `<folder>` |``, as
- * the Kit's create-home writes).
+ * repo…" write it, the `(<what it is>)` optional and free to hold parentheses of its own) or a
+ * table row (``| <name> | `<folder>` |``, as the Kit's create-home writes).
  */
-const POINTER = /^\s*[-*]\s+([^:`|(]+?)(?:\s+\([^)]*\))?:\s+`([^`]+)`/;
+const POINTER = /^\s*[-*]\s+([^:`|(]+?)(?:\s+\(.*?\))?:\s+`([^`]+)`/;
 const TABLE_ROW = /^\s*\|\s*([^|`]+?)\s*\|\s*`([^`]+)`\s*\|/;
 
 /**
@@ -54,8 +54,7 @@ export interface App {
   folder: string;
   /** Its GitHub URL, as `gh` prints it: `https://github.com/<owner>/<name>`. */
   url: string;
-  /** Left out of the line when not known (an adopted repo). */
-  visibility?: "Public" | "Private";
+  visibility: "Public" | "Private";
 }
 
 export interface HomeApps {
@@ -64,7 +63,7 @@ export interface HomeApps {
    * `` - <name> (<what it is>): `~/code/<name>`. Clone from <remote> if missing. Public. ``
    * The remote takes the form of the list's other lines (`git@github.com:<owner>/<name>.git`,
    * say), or is `app.url` when they show none. With no `whatItIs`, the line has no
-   * `(<what it is>)`; with no `visibility`, it ends after `if missing.`.
+   * `(<what it is>)`.
    */
   lineFor(app: App): string;
   /**
@@ -88,7 +87,7 @@ export function homeApps(file: string, shown: string): HomeApps {
     lineFor(app) {
       return (
         `- ${app.name}${app.whatItIs ? ` (${app.whatItIs})` : ""}: \`${app.folder}\`. ` +
-        `Clone from ${remote(app.url, examples)} if missing.${app.visibility ? ` ${app.visibility}.` : ""}`
+        `Clone from ${remote(app.url, examples)} if missing. ${app.visibility}.`
       );
     },
     add(line) {
