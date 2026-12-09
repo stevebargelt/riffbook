@@ -104,6 +104,25 @@ describe("keys saved in Voice settings", () => {
     expect(existsSync(old)).toBe(false);
   });
 
+  it("keeps the keys of a plain-JSON file not yet moved in when another key is saved, and then removes it", () => {
+    const appData = appDataDir();
+    const old = path.join(appData, "keys.json");
+    writeFileSync(old, JSON.stringify({ azureSpeech: "az-old", azureRegion: "eastus" }));
+
+    // Moving it in at start failed, so it is still here when the owner saves a Deepgram key.
+    expect(savedKeys(appData, standInSafeStorage()).save({ DEEPGRAM_API_KEY: "dg-new" })).toEqual({
+      DEEPGRAM_API_KEY: "dg-new",
+      AZURE_SPEECH_KEY: "az-old",
+      AZURE_SPEECH_REGION: "eastus",
+    });
+    expect(existsSync(old)).toBe(false);
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({
+      DEEPGRAM_API_KEY: "dg-new",
+      AZURE_SPEECH_KEY: "az-old",
+      AZURE_SPEECH_REGION: "eastus",
+    });
+  });
+
   it("leaves a plain-JSON key file it cannot read where it is, so no key in it is lost", () => {
     const appData = appDataDir();
     const old = path.join(appData, "keys.json");

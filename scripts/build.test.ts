@@ -323,8 +323,10 @@ describe("handing the renderer's port from process to process", () => {
         expect.arrayContaining([
           `Read(/${path.join(home, ".config", "riffbook")}/**)`,
           `Edit(/${path.join(home, ".config", "riffbook")}/**)`,
+          `Write(/${path.join(home, ".config", "riffbook")}/**)`,
           `Read(/${appData}/**)`,
           `Edit(/${appData}/**)`,
+          `Write(/${appData}/**)`,
         ]),
       );
     }

@@ -28,7 +28,7 @@ export const UNREADABLE_KEYS_FILE = "keys.enc.unreadable";
  * Riffbook left into the encrypted one and removing it (a `keys.json` it cannot read is left as
  * it is, and one it cannot move in is left to move at the next start). `save` writes them over those saved before, encrypted (an encrypted file it cannot
  * decrypt is first moved to `keys.enc.unreadable`, or `keys.enc.unreadable-2` and on when that is
- * taken, not written over) and gives back all the keys now saved; with no encryption to be had
+ * taken, not written over), takes in and removes a `keys.json` still left, and gives back all the keys now saved; with no encryption to be had
  * (`canSave` is false) it saves nothing and throws why.
  */
 export function savedKeys(
@@ -82,8 +82,11 @@ export function savedKeys(
     },
     canSave: () => encryption.isEncryptionAvailable(),
     save(change) {
-      const values = { ...readEncrypted(), ...voiceKeys(change) };
+      // A `keys.json` still here (moving it in failed at start) holds keys saved nowhere else.
+      const old = existsSync(oldFile) ? readOldKeys(oldFile) : undefined;
+      const values = { ...old, ...readEncrypted(), ...voiceKeys(change) };
       write(values);
+      if (old !== undefined) rmSync(oldFile, { force: true });
       return values;
     },
   };
