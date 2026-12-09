@@ -1,7 +1,8 @@
 // A Session's prototype code: a git worktree of its Project, on its own branch, pushed with no PR
-// and never merged.
+// and never merged. The prototype itself is in the worktree's `prototype` folder, started from
+// Riffbook's prototype template.
 
-import { statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import type { PrototypeRequest } from "../engine/adapters";
 
@@ -10,23 +11,34 @@ export type RunGit = (args: string[], cwd: string) => Promise<string>;
 
 /** Where a Session's prototype code lives, and the branch it is on. */
 export interface PrototypeWorktree {
+  /** The worktree. */
   path: string;
+  /** The prototype's folder in it, `<path>/prototype`: the one place its Job writes. */
+  prototype: string;
   branch: string;
 }
+
+/** The commit that starts a prototype from Riffbook's template. */
+export const TEMPLATE_COMMIT = "chore: start the prototype from Riffbook's template";
+
+/** The prototype's folder in the worktree. */
+const PROTOTYPE_FOLDER = "prototype";
 
 /**
  * The Session's prototype worktree, `<worktreesDir>/<app>/riffbook-<session>` on branch
  * `riffbook/<session>`, where `<app>` is the Project's folder name. Made from the Project's
  * checked-out commit the first time (or from the branch, if it is already there), reused after
- * that, and pushed to the Project's `origin` with its upstream set. Rejects with git's reason
+ * that, and pushed to the Project's `origin` with its upstream set. While it has no `prototype`
+ * folder, the files of `templateDir` are copied there; while its branch has none, it is committed. Rejects with git's reason
  * when a step fails.
  */
 export async function prototypeWorktree(
-  options: { worktreesDir: string; git: RunGit },
+  options: { worktreesDir: string; templateDir: string; git: RunGit },
   request: PrototypeRequest,
 ): Promise<PrototypeWorktree> {
-  const { worktreesDir, git } = options;
-  const { path: folder, branch } = prototypeWorktreeOf(worktreesDir, request);
+  const { worktreesDir, templateDir, git } = options;
+  const worktree = prototypeWorktreeOf(worktreesDir, request);
+  const { path: folder, branch } = worktree;
   if (!exists(folder)) {
     const hasBranch = await git(
       ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
@@ -40,19 +52,47 @@ export async function prototypeWorktree(
       request.projectPath,
     );
   }
+  if (!exists(worktree.prototype)) copyTemplate(templateDir, worktree.prototype);
+  // Committed while the branch has no `prototype` yet: also after a copy whose commit failed.
+  const committed = await git(["ls-tree", "--name-only", "HEAD", "--", PROTOTYPE_FOLDER], folder);
+  if (committed.trim() === "") {
+    await git(["add", "--", PROTOTYPE_FOLDER], folder);
+    // Riffbook's own commit, so the Project's commit hooks (a linter, say) do not judge it.
+    await git(["commit", "--no-verify", "-m", TEMPLATE_COMMIT], folder);
+  }
   await git(["push", "--set-upstream", "origin", branch], folder);
-  return { path: folder, branch };
+  return worktree;
 }
 
-/** Where the Session's prototype worktree is (or will be), `<worktreesDir>/<app>/riffbook-<session>`, and its branch. */
+/**
+ * Where the Session's prototype worktree is (or will be), `<worktreesDir>/<app>/riffbook-<session>`,
+ * the prototype's folder in it, and its branch.
+ */
 export function prototypeWorktreeOf(
   worktreesDir: string,
   of: Pick<PrototypeRequest, "projectPath" | "sessionId">,
 ): PrototypeWorktree {
+  const folder = path.join(worktreesDir, path.basename(of.projectPath), `riffbook-${of.sessionId}`);
   return {
-    path: path.join(worktreesDir, path.basename(of.projectPath), `riffbook-${of.sessionId}`),
+    path: folder,
+    prototype: path.join(folder, PROTOTYPE_FOLDER),
     branch: `riffbook/${of.sessionId}`,
   };
+}
+
+/**
+ * Copies the template's files into `to`. Its `gitignore` becomes `.gitignore`: the template ships
+ * it without the dot so that packaging keeps it. Read file by file, as a template inside the
+ * packaged app's `app.asar` can only be.
+ */
+function copyTemplate(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name === "gitignore" ? ".gitignore" : entry.name);
+    if (entry.isDirectory()) copyTemplate(source, target);
+    else writeFileSync(target, readFileSync(source));
+  }
 }
 
 function exists(file: string): boolean {
