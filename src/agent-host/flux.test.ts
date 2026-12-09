@@ -154,6 +154,36 @@ describe("Deepgram Flux adapter", () => {
     expect(sockets.map((s) => s.protocols[1])).toEqual(["dg-key", "dg-key", "new-key"]);
   });
 
+  it("ends the turn under way with the words heard so far when Flux closes the socket mid-turn", () => {
+    const { flux, sockets, events } = setUp();
+    flux.sendAudio(frame());
+    sockets[0]!.opens();
+    sockets[0]!.says({ type: "TurnInfo", event: "StartOfTurn", transcript: "" });
+    sockets[0]!.says({ type: "TurnInfo", event: "Update", transcript: "add a shopping" });
+
+    sockets[0]!.close();
+
+    expect(events.at(-1)).toEqual({ type: "EndOfTurn", transcript: "add a shopping" });
+    sockets[0]!.close();
+    expect(events.filter((e) => e.type === "EndOfTurn")).toHaveLength(1);
+  });
+
+  it("ends the turn under way when new keyterms close the socket mid-turn, and none between turns", () => {
+    const { flux, sockets, events } = setUp();
+    flux.sendAudio(frame());
+    sockets[0]!.opens();
+    sockets[0]!.says({ type: "TurnInfo", event: "StartOfTurn", transcript: "" });
+    sockets[0]!.says({ type: "TurnInfo", event: "Update", transcript: "use SQLite" });
+
+    flux.configure({ eotThreshold: 0.7, keyterms: ["Riffbook"] });
+    expect(events.at(-1)).toEqual({ type: "EndOfTurn", transcript: "use SQLite" });
+
+    flux.sendAudio(frame());
+    sockets[1]!.opens();
+    flux.configure({ eotThreshold: 0.7, keyterms: ["Riffbook", "PWHL"] });
+    expect(events.filter((e) => e.type === "EndOfTurn")).toHaveLength(1);
+  });
+
   it("waits 5 s before trying again after a socket closes without opening, such as on a wrong key", () => {
     const { flux, sockets, state } = setUp();
     flux.sendAudio(frame());

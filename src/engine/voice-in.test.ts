@@ -199,6 +199,30 @@ describe("Session engine: end of a spoken turn", () => {
     expect(entries()).toEqual([]);
   });
 
+  it('"go ahead" in the middle of a sentence is not the command', () => {
+    const { fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "Let's go ahead and add login" });
+    flux.emit({ type: "EndOfTurn", transcript: "Let's go ahead and add login." });
+    fakes.clock.advance(1_499);
+    expect(entries()).toEqual([]);
+    fakes.clock.advance(1);
+
+    expect(entries()).toEqual(["Let's go ahead and add login."]);
+    expect(fakes.turnEvents.forcedEnds).toBe(0);
+  });
+
+  it('"go ahead" heard first in Flux\'s EndOfTurn ends the turn at once, without the words', () => {
+    const { flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "Make it dark mode" });
+    flux.emit({ type: "EndOfTurn", transcript: "Make it dark mode, go ahead." });
+
+    expect(entries()).toEqual(["Make it dark mode"]);
+  });
+
   it("an empty EndOfTurn adds no turn", () => {
     const { fakes, flux, entries, sentTurns } = setUp();
 
@@ -377,6 +401,45 @@ describe("Session engine: the mic", () => {
     engine.audio(frame());
 
     expect(fakes.turnEvents.audio).toHaveLength(1);
+  });
+
+  it("letting go of the talk key mid-turn ends the turn with what was heard, and Flux's turn with it", () => {
+    const { engine, fakes, flux, entries } = setUp();
+    engine.setMic({ mode: "hold-to-talk", holding: true });
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "Add a shopping list" });
+    engine.setMic({ holding: false });
+
+    expect(entries()).toEqual(["Add a shopping list"]);
+    expect(interview(engine.viewModel()).live).toBe("");
+    expect(fakes.turnEvents.forcedEnds).toBe(1);
+    flux.emit({ type: "EndOfTurn", transcript: "Add a shopping list" });
+    fakes.clock.advance(5_000);
+    expect(entries()).toEqual(["Add a shopping list"]);
+  });
+
+  it("muting mid-turn ends the turn with what was heard, and it reaches the Conductor", () => {
+    const { engine, fakes, flux, entries } = setUp();
+    engine.typedTurn("A recipe app");
+    const conductor = fakes.jobs.conductors[0]!;
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "and offline" });
+    engine.setMic({ muted: true });
+
+    expect(entries()).toEqual(["A recipe app", "and offline"]);
+    expect(conductor.turns.at(-1)).toContain("The owner's turn: and offline");
+  });
+
+  it("muting with no words heard yet ends nothing", () => {
+    const { engine, fakes, flux, entries } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    engine.setMic({ muted: true });
+
+    expect(entries()).toEqual([]);
+    expect(fakes.turnEvents.forcedEnds).toBe(0);
   });
 
   it("mute wins over holding the key", () => {

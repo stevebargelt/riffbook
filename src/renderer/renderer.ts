@@ -55,6 +55,8 @@ let shown: Screen["kind"] | undefined;
 let engine: MessagePort | undefined;
 let current: ViewModel | undefined;
 let capturing = false;
+/** Why the mic could not start, shown until it does. */
+let micError: string | undefined;
 
 // Audio frames are copied, not transferred: 2.5 KB each, and a port to a utilityProcess
 // is only sure to carry MessagePorts in its transfer list.
@@ -193,7 +195,7 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   micState.textContent = screen.session.readOnly
     ? "Mic off: this Session is Done"
     : !capturing
-      ? "Mic off"
+      ? (micError ?? "Mic off")
       : !hasDeepgramKey
         ? "No Deepgram key"
         : mic.muted
@@ -298,20 +300,26 @@ for (const { tab, panel } of tabs) {
 
 async function startMic(): Promise<void> {
   if (capturing) return;
+  let stream: MediaStream | undefined;
+  let context: AudioContext | undefined;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
-    const context = new AudioContext({ sampleRate: 16_000 });
+    context = new AudioContext({ sampleRate: 16_000 });
     await context.audioWorklet.addModule("mic-worklet.js");
     const frames = new AudioWorkletNode(context, "mic-frames");
     frames.port.onmessage = (event: MessageEvent<ArrayBuffer>) => send({ type: "audio", frame: event.data });
     context.createMediaStreamSource(stream).connect(frames);
     await context.resume();
     capturing = true;
+    micError = undefined;
   } catch (error) {
-    micState.textContent = `Mic unavailable: ${(error as Error).message}`;
-    return;
+    // A half-started mic is let go, so "Start mic" does not leave one open per try.
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    void context?.close();
+    micError = `Mic unavailable: ${(error as Error).message}`;
+    micState.textContent = micError;
   }
   if (current) render(current);
 }

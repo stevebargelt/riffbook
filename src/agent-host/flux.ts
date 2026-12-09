@@ -82,12 +82,26 @@ export function fluxTurnEvents(deps: {
   let socket: FluxSocket | undefined;
   let queued: ArrayBuffer[] = [];
   let retryAt = 0;
+  /** The words of Flux's turn under way, or undefined between turns. */
+  let turnWords: string | undefined;
+
+  const emit = (event: TurnEvent) => {
+    if (event.type === "EndOfTurn") turnWords = undefined;
+    else turnWords = event.type === "Update" ? event.transcript : (turnWords ?? "");
+    for (const handler of handlers) handler(event);
+  };
+
+  /** A socket that goes away mid-turn never sends that turn's EndOfTurn, so it ends here. */
+  const endTurnUnderWay = () => {
+    if (turnWords !== undefined) emit({ type: "EndOfTurn", transcript: turnWords });
+  };
 
   const close = () => {
     const old = socket;
     socket = undefined;
     queued = [];
     old?.close();
+    endTurnUnderWay();
   };
 
   const open = (key: string) => {
@@ -99,7 +113,7 @@ export function fluxTurnEvents(deps: {
       },
       message: (data) => {
         const turnEvent = toTurnEvent(data);
-        if (turnEvent) for (const handler of handlers) handler(turnEvent);
+        if (turnEvent) emit(turnEvent);
       },
       error: () => deps.log("Deepgram Flux: socket error"),
       close: () => {
@@ -110,6 +124,7 @@ export function fluxTurnEvents(deps: {
             retryAt = deps.now() + RETRY_MS;
             deps.log(`Deepgram Flux: could not connect; trying again in ${RETRY_MS / 1000} s`);
           }
+          endTurnUnderWay();
         }
       },
     });

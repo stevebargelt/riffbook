@@ -32,8 +32,8 @@ export type MicChange = Partial<Omit<MicState, "live">>;
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] };
 
 const MAX_HOLD_MS = 10_000;
-/** "go ahead" as words of their own, and anything said after it in the same breath. */
-const GO_AHEAD = /\bgo ahead\b.*$/is;
+/** "go ahead" as words of their own at the end of what was said, so "go ahead and add login" is not it. */
+const GO_AHEAD = /\bgo ahead\W*$/i;
 
 const TITLE_LENGTH = 60;
 
@@ -674,7 +674,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (goAhead) {
           forced = true;
           turnEvents.forceEndTurn();
-          endSpokenTurn(words.slice(0, goAhead.index).replace(/[\s,;:-]+$/, ""));
+          endSpokenTurn(beforeGoAhead(words, goAhead));
           changed();
           return;
         }
@@ -686,7 +686,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         return;
       }
       case "EndOfTurn": {
-        held = join(held, event.transcript.trim());
+        const words = event.transcript.trim();
+        // "go ahead" heard first in Flux's own end of turn: Flux has ended it, so no hold.
+        const goAhead = words.match(GO_AHEAD);
+        if (goAhead) {
+          endSpokenTurn(beforeGoAhead(words, goAhead));
+          changed();
+          return;
+        }
+        held = join(held, words);
         speaking = "";
         stopHold();
         if (held !== "")
@@ -810,9 +818,20 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       if (micLive()) turnEvents.sendAudio(frame);
     },
     setMic(change) {
+      const wasLive = micLive();
       if (typeof change.muted === "boolean") mic.muted = change.muted;
       if (change.mode === "open" || change.mode === "hold-to-talk") mic.mode = change.mode;
       if (typeof change.holding === "boolean") mic.holding = change.holding;
+      // Muting or letting go of the talk key mid-turn sends Flux no more audio, so it would
+      // never end that turn: it ends now with what was heard, as "go ahead" ends it.
+      if (wasLive && !micLive()) {
+        midTurn = false;
+        if (speaking !== "") {
+          forced = true;
+          turnEvents.forceEndTurn();
+          endSpokenTurn(speaking);
+        }
+      }
       changed();
     },
     changeSettings(change) {
@@ -877,6 +896,11 @@ function title(record: SessionRecord): string {
   const cut = first.slice(0, TITLE_LENGTH);
   const space = cut.lastIndexOf(" ");
   return `${space > 0 ? cut.slice(0, space) : cut}…`;
+}
+
+/** The words said before "go ahead", without the punctuation that led into it. */
+function beforeGoAhead(words: string, goAhead: RegExpMatchArray): string {
+  return words.slice(0, goAhead.index).replace(/[\s,;:-]+$/, "");
 }
 
 function join(before: string, after: string): string {
