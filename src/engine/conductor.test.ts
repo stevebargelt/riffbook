@@ -70,23 +70,15 @@ describe("the Discovery Playbook file", () => {
     ]);
   });
 
-  it("names each Skill by the plugin that ships it: wayfinder ships in mattpocock-skills (#53)", () => {
-    expect(DISCOVERY.skills).toEqual([
-      GRILLING,
-      "mattpocock-skills:grill-with-docs",
-      "mattpocock-skills:wayfinder",
-      PROTOTYPE,
-      RESEARCH,
-      "mattpocock-skills:domain-modeling",
-      "mattpocock-skills:codebase-design",
-    ]);
-    expect(DISCOVERY.route.flatMap((step) => step.skills)).toEqual([
-      GRILLING,
-      "mattpocock-skills:grill-with-docs",
-      "mattpocock-skills:wayfinder",
-      "mattpocock-skills:domain-modeling",
-      PROTOTYPE,
-      "mattpocock-skills:wayfinder",
+  it("names wayfinder by mattpocock-skills, the plugin that ships it, in skills, interviewers and the Spec and Tickets Steps (#53)", () => {
+    const isWayfinder = (skill: string) => skill.endsWith(":wayfinder");
+    expect(DISCOVERY.skills.filter(isWayfinder)).toEqual([WAYFINDER]);
+    expect(DISCOVERY.interviewers.filter(isWayfinder)).toEqual([WAYFINDER]);
+    expect(
+      DISCOVERY.route.flatMap((step) => step.skills.filter(isWayfinder).map((skill) => [step.step, skill])),
+    ).toEqual([
+      ["Spec", WAYFINDER],
+      ["Tickets", WAYFINDER],
     ]);
   });
 
