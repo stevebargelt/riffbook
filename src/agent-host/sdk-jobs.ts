@@ -35,7 +35,13 @@ export interface JobWorld {
   cwd: string;
 }
 
-const TOOLS = ["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply", "mcp__riff__course"];
+const TOOLS = [
+  "mcp__riff__ask",
+  "mcp__riff__drop",
+  "mcp__riff__thinking",
+  "mcp__riff__reply",
+  "mcp__riff__course",
+];
 const CONDUCTOR_TOOLS = [
   "mcp__riff__start_job",
   "mcp__riff__stop_job",
@@ -53,7 +59,7 @@ export function sdkJobs(world: JobWorld): Jobs {
       } catch (error) {
         // Reported after `start` returns, as every other failure is.
         queueMicrotask(() => calls.failed({ kind: "error", message: errorMessage(error) }));
-        return { sendTurn: () => {}, sendLiveWords: () => {}, close: () => {} };
+        return { sendTurn: () => {}, sendLiveWords: () => {}, interrupt: () => {}, close: () => {} };
       }
     },
     startConductor(calls) {
@@ -61,7 +67,7 @@ export function sdkJobs(world: JobWorld): Jobs {
         return startConductorQuery(world, calls);
       } catch (error) {
         queueMicrotask(() => calls.failed({ kind: "error", message: errorMessage(error) }));
-        return { sendTurn: () => {}, sendLiveWords: () => {}, close: () => {} };
+        return { sendTurn: () => {}, sendLiveWords: () => {}, interrupt: () => {}, close: () => {} };
       }
     },
   };
@@ -157,6 +163,9 @@ function runQuery(
     // Every message on the streaming input starts a turn, and the Agent SDK has no message
     // that does not, so live words are not sent to the query yet.
     sendLiveWords() {},
+    interrupt() {
+      if (!closed) void conversation.interrupt().catch(() => {});
+    },
     close() {
       closed = true;
       input.end();
@@ -208,6 +217,15 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
   ];
   if (spec.interviewer) {
     tools.push(
+      tool(
+        "thinking",
+        "Call this at once when the owner's turn is a direct question to you: the owner hears a soft thinking cue until your reply.",
+        {},
+        async () => {
+          calls.thinking();
+          return said("cue playing");
+        },
+      ) as unknown as (typeof tools)[number],
       tool(
         "reply",
         "Answer the owner's direct question now, aloud, in at most two sentences.",

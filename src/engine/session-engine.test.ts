@@ -622,6 +622,13 @@ function question(spoken: string, tag: QuestionTag = "useful"): AskedQuestion {
   return { spoken, tag, recommended: `${spoken} (recommended)`, longForm: `Why: ${spoken}` };
 }
 
+/** A Session run by text: the agent's voice is muted, so each line is shown whole at once. */
+function mutedSession(startAt?: number) {
+  const set = setUpSession(startAt);
+  set.engine.setVoiceMuted(true);
+  return set;
+}
+
 /** Riffbook with a Session open in a Project, as the Interviewer's rules need. */
 function setUpSession(startAt?: number) {
   const set = setUp({ startAt });
@@ -739,7 +746,7 @@ describe("Session engine: the question queue", () => {
 
 describe("Session engine: one question shown per owner turn (voice muted)", () => {
   it("shows the first question asked after a turn in the Interview pane at once, and only that one", () => {
-    const { engine, fakes } = setUpSession(2_000);
+    const { engine, fakes } = mutedSession(2_000);
     engine.typedTurn("hi");
     const { calls } = fakes.jobs.started[0]!;
 
@@ -758,7 +765,7 @@ describe("Session engine: one question shown per owner turn (voice muted)", () =
   });
 
   it("shows the top of the queue at the gap after the owner's next turn", () => {
-    const { engine, fakes } = setUpSession();
+    const { engine, fakes } = mutedSession();
     engine.typedTurn("hi");
     const { calls } = fakes.jobs.started[0]!;
     calls.ask(question("Who is it for?"));
@@ -778,7 +785,7 @@ describe("Session engine: one question shown per owner turn (voice muted)", () =
   });
 
   it("shows nothing between turns, however many questions arrive", () => {
-    const { engine, fakes } = setUpSession();
+    const { engine, fakes } = mutedSession();
     engine.typedTurn("hi");
     const { calls } = fakes.jobs.started[0]!;
     calls.ask(question("one"));
@@ -790,7 +797,7 @@ describe("Session engine: one question shown per owner turn (voice muted)", () =
   });
 
   it("shows a reply at once, and it is the line the turn was owed", () => {
-    const { engine, fakes } = setUpSession();
+    const { engine, fakes } = mutedSession();
     engine.typedTurn("hi");
     const { calls } = fakes.jobs.started[0]!;
     calls.ask(question("Who is it for?"));
@@ -806,7 +813,7 @@ describe("Session engine: one question shown per owner turn (voice muted)", () =
   });
 
   it("does not show a question after a reply has answered the turn", () => {
-    const { engine, fakes } = setUpSession();
+    const { engine, fakes } = mutedSession();
     engine.typedTurn("What's grilling?");
     const { calls } = fakes.jobs.started[0]!;
 
@@ -937,7 +944,9 @@ describe("Session engine: the Interviewer belongs to the open Session", () => {
     const id = startSession(first.engine);
     first.engine.typedTurn("hi");
     first.fakes.jobs.started[0]!.calls.ask(question("Who is it for?"));
+    first.fakes.speech.finish();
     first.fakes.jobs.started[0]!.calls.reply("A reminder app.");
+    first.fakes.speech.finish();
 
     const again = setUp({ appData });
     again.engine.pickProject(RECIPES);
@@ -975,6 +984,7 @@ describe("Session engine: the Interviewer belongs to the open Session", () => {
     const { engine, fakes } = setUpSession();
     engine.typedTurn("hi");
     fakes.jobs.started[0]!.calls.reply("Who is it for?");
+    fakes.speech.finish();
     engine.showProjectHome();
     engine.openSession("1");
 

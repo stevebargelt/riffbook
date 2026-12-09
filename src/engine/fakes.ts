@@ -105,18 +105,58 @@ export class FakeKeys implements Keys {
   setDeepgramKey(key: string): void {
     this.deepgramKey = key;
   }
-}
 
-export class FakeSpeech implements Speech {
-  readonly spoken: string[] = [];
-  stops = 0;
+  azureSpeechKey: { key: string; region: string } | undefined;
 
-  speak(text: string): void {
-    this.spoken.push(text);
+  hasAzureSpeechKey(): boolean {
+    return this.azureSpeechKey !== undefined;
   }
 
-  stop(): void {
+  setAzureSpeechKey(key: string, region: string): void {
+    this.azureSpeechKey = { key, region };
+  }
+}
+
+/**
+ * The agent's voice, played by the test: it records each line it is given and each cue, and the
+ * test says how far playback got (`heard`) and when a line ends (`finish`). As the real one does,
+ * it plays one thing at a time: a new line or `stop` cuts the one playing, whose `done` never comes.
+ */
+export class FakeSpeech implements Speech {
+  readonly spoken: string[] = [];
+  cues = 0;
+  stops = 0;
+  /** What is playing now: a line, the cue, or nothing. */
+  playing: { text: string; done: () => void } | "cue" | null = null;
+  /** Characters of the playing line heard so far; `stop` reports it. */
+  heard = 0;
+
+  speak(text: string, done: () => void): void {
+    this.spoken.push(text);
+    this.playing = { text, done };
+    this.heard = 0;
+  }
+
+  thinkingCue(): void {
+    this.cues++;
+    this.playing = "cue";
+  }
+
+  stop(): number {
     this.stops++;
+    const heard =
+      this.playing !== null && this.playing !== "cue" ? Math.min(this.heard, this.playing.text.length) : 0;
+    this.playing = null;
+    this.heard = 0;
+    return heard;
+  }
+
+  /** The line playing is heard to its end. */
+  finish(): void {
+    const playing = this.playing;
+    if (playing === null || playing === "cue") throw new Error("no line is playing");
+    this.playing = null;
+    playing.done();
   }
 }
 
@@ -152,6 +192,12 @@ export class FakeJob implements Job {
     this.liveWords.push(text);
   }
 
+  interrupts = 0;
+
+  interrupt(): void {
+    if (!this.closed) this.interrupts++;
+  }
+
   close(): void {
     this.closed = true;
   }
@@ -171,6 +217,9 @@ export class FakeConductor implements Job {
 
   /** The engine sends live words to the Interviewer only. */
   sendLiveWords(): void {}
+
+  /** Stop halts the Interviewer's turn, never the Conductor's. */
+  interrupt(): void {}
 
   close(): void {
     this.closed = true;

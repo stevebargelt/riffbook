@@ -39,7 +39,11 @@ function setUp() {
       .interview.entries.filter((e) => e.speaker === "agent")
       .map((e) => e.text);
   const decisions = () => session(engine).work.decisions.map((d) => d.text);
-  return { engine, fakes, conductor, interviewers, agentLines, decisions };
+  /** The owner hears every line said so far, to its end. */
+  const hearAll = () => {
+    while (fakes.speech.playing !== null && fakes.speech.playing !== "cue") fakes.speech.finish();
+  };
+  return { engine, fakes, conductor, interviewers, agentLines, decisions, hearAll };
 }
 
 const question = (spoken: string): AskedQuestion => ({
@@ -137,17 +141,23 @@ describe("the Conductor", () => {
   });
 
   it("announces a new Interviewer in one line, said just before its first question", () => {
-    const { engine, conductor, interviewers, agentLines } = setUp();
+    const { engine, fakes, conductor, interviewers, agentLines } = setUp();
     conductor().switchInterviewer({
       skill: PROTOTYPE,
       line: "Switching to prototype; I'll sketch that.",
       byOwner: false,
     });
     interviewers()[0]!.calls.ask(question("Shall the first screen be a plant list?"));
+    fakes.speech.finish(); // the line is heard, then the question is said
+    expect(fakes.speech.spoken).toEqual([
+      "Switching to prototype; I'll sketch that.",
+      "Shall the first screen be a plant list?",
+    ]);
     expect(agentLines()).toEqual([
       "Switching to prototype; I'll sketch that.",
       "Shall the first screen be a plant list?",
     ]);
+    fakes.speech.finish();
 
     engine.typedTurn("yes");
     interviewers()[0]!.calls.ask(question("A watering button on each?"));
@@ -155,11 +165,13 @@ describe("the Conductor", () => {
   });
 
   it("says a new Interviewer's line and first question at once, even when the old one already asked after the turn", () => {
-    const { conductor, interviewers, agentLines } = setUp();
+    const { fakes, conductor, interviewers, agentLines } = setUp();
     interviewers()[0]!.calls.ask(question("Who waters them now?"));
 
     conductor().switchInterviewer({ skill: PROTOTYPE, line: "Switching to prototype.", byOwner: false });
     interviewers()[0]!.calls.ask(question("Shall the first screen be a plant list?"));
+    fakes.speech.finish();
+    fakes.speech.finish();
 
     expect(agentLines()).toEqual([
       "Who waters them now?",
@@ -230,8 +242,9 @@ describe("pins and the owner's overrides", () => {
   });
 
   it("queues the Conductor's switch away from a pinned Interviewer once, as a nice-to-know question asked at a gap", () => {
-    const { engine, fakes, conductor, interviewers, agentLines } = setUp();
+    const { engine, fakes, conductor, interviewers, agentLines, hearAll } = setUp();
     fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    hearAll();
     conductor().pin({ skill: null, line: "" });
 
     const refused = conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
@@ -255,8 +268,10 @@ describe("pins and the owner's overrides", () => {
     // Nice-to-know waits behind the Interviewer's own questions.
     fakes.jobs.started[0]!.calls.ask(question("Indoor or outdoor?"));
     engine.typedTurn("Just me");
+    hearAll();
     expect(agentLines()).toEqual(["Who waters them now?", "Indoor or outdoor?"]);
     engine.typedTurn("Indoors");
+    hearAll();
     expect(agentLines().at(-1)).toBe(suggestion);
     expect(fakes.jobs.conductor().turns.at(-1)).toContain(`Your suggestion to the owner: ${suggestion}`);
 
@@ -569,9 +584,10 @@ describe("status and finished Jobs", () => {
   });
 
   it("announces a finished background Job once, at the next gap after the owner's turn, then closes it", () => {
-    const { engine, fakes, conductor, agentLines } = setUp();
+    const { engine, fakes, conductor, agentLines, hearAll } = setUp();
     const grilling = fakes.jobs.started[0]!;
     grilling.calls.ask(question("Who waters them now?"));
+    hearAll();
     conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
     const research = fakes.jobs.started[1]!;
 
@@ -585,7 +601,10 @@ describe("status and finished Jobs", () => {
 
     grilling.calls.ask(question("Indoor or outdoor?"));
     engine.typedTurn("Just me");
+    hearAll();
     engine.typedTurn("Indoors");
+    hearAll();
+    expect(fakes.speech.spoken).toEqual(agentLines());
     expect(agentLines()).toEqual([
       "Who waters them now?",
       'research finished "research: soil sensors": Capacitive sensors last longest outdoors.',
@@ -600,13 +619,15 @@ describe("status and finished Jobs", () => {
   });
 
   it("announces a Job that finishes while the gap after the owner's turn is still open at once", () => {
-    const { fakes, conductor, agentLines } = setUp();
+    const { fakes, conductor, agentLines, hearAll } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
     expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
+    expect(fakes.speech.spoken).toEqual(agentLines());
 
-    // The gap stays open for the Interviewer's question.
+    // The gap stays open for the Interviewer's question, said once the finding has been heard.
     fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    hearAll();
     expect(agentLines().at(-1)).toBe("Who waters them now?");
   });
 
@@ -618,16 +639,20 @@ describe("status and finished Jobs", () => {
   });
 
   it('answers "How\'s it going?" with where the Interviewer and every background Job stand, having announced a finished one once', () => {
-    const { engine, fakes, conductor, agentLines } = setUp();
+    const { engine, fakes, conductor, agentLines, hearAll } = setUp();
     conductor().pin({ skill: null, line: "" });
     conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
     conductor().startJob({ skill: PROTOTYPE, purpose: "sketch the reminder screen", byOwner: false });
     fakes.jobs.started.at(-1)!.calls.ask(question("Show the plant's photo?"));
+    hearAll();
     engine.typedTurn("ok");
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
+    hearAll();
 
     engine.typedTurn("How's it going?");
     expect(conductor().status()).toEqual({ ok: true });
+    hearAll();
+    expect(fakes.speech.spoken.at(-1)).toBe(agentLines().at(-1));
     expect(agentLines().at(-1)).toBe(
       'grilling is interviewing you, pinned. Running: prototype for "sketch the reminder screen". Finished: research for "research: soil sensors".',
     );
@@ -636,12 +661,14 @@ describe("status and finished Jobs", () => {
   });
 
   it("announces a Job that finished after the gap closed before the status, so its finding is still said", () => {
-    const { engine, fakes, conductor, agentLines } = setUp();
+    const { engine, fakes, conductor, agentLines, hearAll } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
     fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    hearAll();
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
 
     expect(conductor().status()).toEqual({ ok: true });
+    hearAll();
     expect(agentLines().slice(-2)).toEqual([
       'research finished "research: soil sensors": Capacitive ones.',
       'grilling is interviewing you. Nothing is running in the background. Finished: research for "research: soil sensors".',
@@ -687,12 +714,14 @@ describe("status and finished Jobs", () => {
   });
 
   it("drops an asked suggestion once the pin it was about is released", () => {
-    const { engine, fakes, conductor, agentLines } = setUp();
+    const { engine, fakes, conductor, agentLines, hearAll } = setUp();
     fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    hearAll();
     conductor().pin({ skill: null, line: "" });
     conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
     const suggestion = "You pinned grilling; switch to wayfinder for this? I'd switch.";
     engine.typedTurn("Just me");
+    hearAll();
     expect(agentLines().at(-1)).toBe(suggestion);
 
     conductor().unpin();

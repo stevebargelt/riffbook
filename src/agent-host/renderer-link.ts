@@ -1,4 +1,5 @@
 import type { MicChange, SessionEngine } from "../engine/session-engine";
+import type { SpeechMessage } from "./azure-speech";
 import type { ViewModel, VoiceSettings } from "../engine/view-model";
 
 /** What the renderer may send the agent host: what the owner did. */
@@ -9,6 +10,15 @@ export type RendererMessage =
   | { type: "mic"; change: MicChange }
   | { type: "settings"; change: Partial<VoiceSettings> }
   | { type: "deepgram-key"; key: string }
+  | { type: "azure-key"; key: string; region: string }
+  /** The renderer has played a line of the agent's voice to its end. */
+  | { type: "speech-played"; line: number }
+  /** Esc: the agent stops speaking; work goes on. */
+  | { type: "hush" }
+  /** Shift-Esc or Stop: hush and halt the Interviewer's turn. */
+  | { type: "stop-turn" }
+  /** Mute for the agent's voice, apart from the mic's. */
+  | { type: "voice-mute"; muted: boolean }
   | { type: "show-projects" }
   | { type: "pick-project"; path: string }
   | { type: "add-folder" }
@@ -19,8 +29,15 @@ export type RendererMessage =
   | { type: "new-session" }
   | { type: "open-session"; id: string };
 
-/** What the agent host sends the renderer: only ever the view model. */
-export type HostMessage = { type: "view-model"; viewModel: ViewModel };
+/** What the agent host sends the renderer: the view model, and the agent's voice to play. */
+export type HostMessage = { type: "view-model"; viewModel: ViewModel } | SpeechMessage;
+
+/** The agent's voice: it plays through the renderer linked last, which reports each line played. */
+export interface SpeechPlayer {
+  /** Sends the voice to `play` until the returned function is called. */
+  attach(play: (message: SpeechMessage) => void): () => void;
+  played(line: number): void;
+}
 
 /** One end of the MessagePort to the renderer, whatever kind of port it is. */
 export interface RendererPort {
@@ -32,20 +49,28 @@ export interface RendererPort {
  * Connects the renderer to the Session engine: what the owner does in, view models out.
  * Returns a function that stops sending view models, for when the port closes.
  */
-export function linkRenderer(engine: SessionEngine, port: RendererPort): () => void {
+export function linkRenderer(engine: SessionEngine, speech: SpeechPlayer, port: RendererPort): () => void {
   const sendViewModel = (viewModel: ViewModel) => port.send({ type: "view-model", viewModel });
 
   port.onMessage((data) => {
     const message = asRendererMessage(data);
-    if (message) act(engine, message);
+    if (message) act(engine, speech, message);
   });
   const unlink = engine.onViewModel(sendViewModel);
+  const detach = speech.attach((message) => port.send(message));
   sendViewModel(engine.viewModel());
-  return unlink;
+  return () => {
+    unlink();
+    detach();
+  };
 }
 
-function act(engine: SessionEngine, message: RendererMessage): void {
+function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessage): void {
   switch (message.type) {
+    case "azure-key":
+      return engine.setAzureSpeechKey(message.key, message.region);
+    case "speech-played":
+      return speech.played(message.line);
     case "typed-turn":
       return engine.typedTurn(message.text);
     case "audio":
@@ -56,6 +81,12 @@ function act(engine: SessionEngine, message: RendererMessage): void {
       return engine.changeSettings(message.change);
     case "deepgram-key":
       return engine.setDeepgramKey(message.key);
+    case "hush":
+      return engine.hush();
+    case "stop-turn":
+      return engine.stopTurn();
+    case "voice-mute":
+      return engine.setVoiceMuted(message.muted);
     case "show-projects":
       return engine.showProjects();
     case "pick-project":
@@ -81,7 +112,7 @@ function act(engine: SessionEngine, message: RendererMessage): void {
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, frame, change, key, name, whatItIs } = message;
+  const { text, path, id, frame, change, key, name, whatItIs, muted, region, line } = message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
@@ -94,6 +125,14 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return isRecord(change) ? { type: "settings", change: change as Partial<VoiceSettings> } : undefined;
     case "deepgram-key":
       return typeof key === "string" ? { type: "deepgram-key", key } : undefined;
+    case "azure-key":
+      return typeof key === "string" && typeof region === "string"
+        ? { type: "azure-key", key, region }
+        : undefined;
+    case "speech-played":
+      return typeof line === "number" ? { type: "speech-played", line } : undefined;
+    case "voice-mute":
+      return typeof muted === "boolean" ? { type: "voice-mute", muted } : undefined;
     case "pick-project":
       return typeof path === "string" ? { type: "pick-project", path } : undefined;
     case "open-session":
@@ -102,6 +141,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return typeof name === "string" && typeof whatItIs === "string"
         ? { type: "name-new-project", name, whatItIs }
         : undefined;
+    case "hush":
+    case "stop-turn":
     case "show-projects":
     case "add-folder":
     case "new-project":
