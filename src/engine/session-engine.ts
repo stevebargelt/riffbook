@@ -98,6 +98,17 @@ export interface SessionEngine {
   setMic(change: MicChange): void;
   /** The owner changed voice settings. Each applies at once; a value out of range is ignored. */
   changeSettings(change: Partial<VoiceSettings>): void;
+  /** Esc: the agent stops speaking at once and drops what it had left to say; work goes on. */
+  hush(): void;
+  /** Shift-Esc or Stop: hushes, and halts the Interviewer's turn, so it owes the owner nothing. */
+  stopTurn(): void;
+  /** Mute for the agent's voice, apart from the mic's: its lines are shown, never spoken. */
+  setVoiceMuted(muted: boolean): void;
+  /**
+   * The owner entered their Azure Speech key and its region (letters and digits, such as `eastus`).
+   * A blank key or a region that is not one is ignored.
+   */
+  setAzureSpeechKey(key: string, region: string): void;
   /** The owner entered their Deepgram key. A blank one is ignored. */
   setDeepgramKey(key: string): void;
   /** A copy of what the panes should show now. */
@@ -128,6 +139,16 @@ interface Sitting {
   announcement: { line: string; for: number } | null;
   /** The owner's last turn has not had its one line yet. */
   owed: boolean;
+  /** The agent line being spoken now, if any. */
+  playing: TranscriptEntry | null;
+  /** Lines waiting for the one playing to end; each joins the transcript as it starts. */
+  lineup: string[];
+  /** The Interviewer took the turn as a direct question and its `reply` has not come. */
+  thinking: boolean;
+  /** The thinking cue is playing. */
+  cueing: boolean;
+  /** Stop halted the owner's last turn: until their next turn, a late line is shown, not spoken. */
+  halted: boolean;
 }
 
 interface Question extends AskedQuestion {
@@ -161,7 +182,7 @@ const samePurpose = (a: string, b: string) => purposeWords(a) === purposeWords(b
 const shortName = (skill: string) => skill.split(":").pop()!;
 
 export function createSessionEngine(adapters: SessionAdapters, playbook: Playbook): SessionEngine {
-  const { clock, jobs, projects, appData, turnEvents, keys } = adapters;
+  const { clock, jobs, projects, appData, turnEvents, keys, speech } = adapters;
   const listeners = new Set<(viewModel: ViewModel) => void>();
   let questionSeq = 0;
   let jobSeq = 0;
@@ -183,10 +204,17 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     pinned: false,
     announcement: null,
     owed: false,
+    playing: null,
+    lineup: [],
+    thinking: false,
+    cueing: false,
+    halted: false,
   });
 
   let settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS, keyterms: [] };
   const mic = { muted: false, mode: "open" as MicState["mode"], holding: false };
+  /** The agent's voice is muted: a Session runs by text. */
+  let voiceMuted = false;
 
   // A spoken turn can run across several Flux turns: `held` is the words of those Flux
   // has ended while the hold runs, `speaking` the words of the Flux turn under way.
@@ -222,6 +250,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       settings: { ...settings, keyterms: [...settings.keyterms] },
       mic: { ...mic, live: micLive() },
       hasDeepgramKey: keys.hasDeepgramKey(),
+      hasAzureSpeechKey: keys.hasAzureSpeechKey(),
+      speech: {
+        muted: voiceMuted,
+        speaking: place.kind === "session" && (place.sitting.playing !== null || place.sitting.cueing),
+      },
     },
   });
 
@@ -289,6 +322,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const go = (next: Place) => {
     if (place.kind === "session") {
       const { sitting } = place;
+      hushSpeech(place.record, sitting);
       for (const record of sitting.jobs)
         end(sitting, record, "stopped", "Stopped: the owner left the Session");
       // A turn the owner was still in when they left never ends: it must not hold routing.
@@ -337,20 +371,70 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     appData.saveSession(record);
   };
 
+  /**
+   * The agent says a line: it joins the transcript and is spoken, after any line still playing.
+   * With the voice muted, or after Stop halted the turn, it is only shown.
+   */
+  const utter = (record: SessionRecord, sitting: Sitting, text: string) => {
+    if (voiceMuted || sitting.halted) return say(record, "agent", text);
+    if (sitting.playing) return void sitting.lineup.push(text);
+    play(record, sitting, text);
+  };
+
+  const play = (record: SessionRecord, sitting: Sitting, text: string) => {
+    say(record, "agent", text);
+    const entry = record.transcript[record.transcript.length - 1]!;
+    sitting.playing = entry;
+    sitting.cueing = false;
+    speech.speak(text, () => {
+      if (sitting.playing !== entry) return;
+      sitting.playing = null;
+      const next = sitting.lineup.shift();
+      if (next !== undefined) play(record, sitting, next);
+      else if (sitting.thinking) startCue(sitting);
+      changed();
+    });
+  };
+
+  const startCue = (sitting: Sitting) => {
+    if (voiceMuted || sitting.halted || sitting.playing || sitting.cueing) return;
+    sitting.cueing = true;
+    speech.thinkingCue();
+  };
+
+  /**
+   * Stops the agent's voice at once: the line playing keeps only what was heard and is marked cut,
+   * and the lines waiting after it are shown, not spoken.
+   */
+  const hushSpeech = (record: SessionRecord, sitting: Sitting) => {
+    const entry = sitting.playing;
+    if (!entry && !sitting.cueing) return;
+    const heard = speech.stop();
+    sitting.playing = null;
+    sitting.cueing = false;
+    if (entry) {
+      entry.text = heardPart(entry.text, heard);
+      entry.cut = true;
+      appData.saveSession(record);
+    }
+    for (const line of sitting.lineup.splice(0)) say(record, "agent", line);
+  };
+
   const announceBefore = (record: SessionRecord, sitting: Sitting, jobId: number) => {
     if (sitting.announcement?.for !== jobId) return;
-    say(record, "agent", sitting.announcement.line);
+    utter(record, sitting, sitting.announcement.line);
     sitting.announcement = null;
   };
 
   /** At the gap after the owner's turn, the top question is shown, once per turn. */
   const askNext = (record: SessionRecord, sitting: Sitting) => {
     const top = waiting(sitting)[0];
-    if (!sitting.owed || !top) return;
+    // Never over the owner: a question that comes while they talk waits for their turn's end.
+    if (!sitting.owed || !top || midTurn) return;
     sitting.owed = false;
     top.asked = true;
     announceBefore(record, sitting, top.owner);
-    say(record, "agent", top.spoken);
+    utter(record, sitting, top.spoken);
   };
 
   const running = (sitting: Sitting) => sitting.jobs.filter((r) => r.status === "running");
@@ -362,7 +446,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     job.events.push(event);
     job.job.close();
     sitting.questions = sitting.questions.filter((q) => q.owner !== job.id);
-    if (job === sitting.interviewer) sitting.interviewer = null;
+    if (job === sitting.interviewer) {
+      sitting.interviewer = null;
+      sitting.thinking = false;
+      if (sitting.cueing) {
+        sitting.cueing = false;
+        speech.stop();
+      }
+    }
     if (job === sitting.conductor) sitting.conductor = null;
     if (sitting.announcement?.for === job.id) sitting.announcement = null;
   };
@@ -403,11 +494,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         changed();
         return { ok: true };
       },
+      thinking() {
+        if (!live() || job !== sitting.interviewer) return;
+        sitting.thinking = true;
+        startCue(sitting);
+        changed();
+      },
       reply(spoken) {
         if (!live() || job !== sitting.interviewer) return;
         sitting.owed = false;
+        sitting.thinking = false;
+        if (sitting.cueing) {
+          sitting.cueing = false;
+          speech.stop();
+        }
         announceBefore(record, sitting, id);
-        say(record, "agent", spoken);
+        utter(record, sitting, spoken);
         changed();
       },
       text(delta) {
@@ -463,8 +565,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     ].join("\n");
   };
 
-  const transcript = (record: SessionRecord) =>
-    record.transcript.map((e) => `${e.speaker === "owner" ? "Owner" : "Interviewer"}: ${e.text}`).join("\n");
+  const transcript = (record: SessionRecord) => record.transcript.map(transcriptLine).join("\n");
 
   const routing = (): string | null => (midTurn ? MID_TURN : null);
 
@@ -624,6 +725,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     say(record, "owner", turn);
     sitting.notice = null;
     sitting.owed = true;
+    sitting.halted = false;
     askNext(record, sitting);
     if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
     else {
@@ -652,6 +754,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     finishTurn(text);
   };
 
+  /** The owner talks over the agent: the first word that is not a backchannel stops its voice. */
+  const bargeIn = (record: SessionRecord, sitting: Sitting, words: string) => {
+    if (!sitting.playing || !hasRealWord(words)) return;
+    hushSpeech(record, sitting);
+  };
+
   const onTurnEvent = (event: TurnEvent) => {
     if (forced) {
       if (event.type === "StartOfTurn") forced = false;
@@ -678,6 +786,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           changed();
           return;
         }
+        bargeIn(open.record, open.sitting, words);
         if (words !== "") stopHold();
         speaking = words;
         // Only a running Interviewer hears live words; the first turn starts it.
@@ -687,6 +796,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       }
       case "EndOfTurn": {
         const words = event.transcript.trim();
+        bargeIn(open.record, open.sitting, words);
         // "go ahead" heard first in Flux's own end of turn: Flux has ended it, so no hold.
         const goAhead = words.match(GO_AHEAD);
         if (goAhead) {
@@ -857,6 +967,40 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       if (fluxChanged) tuneFlux();
       changed();
     },
+    hush() {
+      const open = talking();
+      if (!open) return;
+      hushSpeech(open.record, open.sitting);
+      changed();
+    },
+    stopTurn() {
+      const open = talking();
+      if (!open) return;
+      const { record, sitting } = open;
+      hushSpeech(record, sitting);
+      sitting.owed = false;
+      sitting.thinking = false;
+      sitting.halted = true;
+      sitting.interviewer?.job.interrupt();
+      changed();
+    },
+    setVoiceMuted(muted) {
+      if (typeof muted !== "boolean" || muted === voiceMuted) return;
+      voiceMuted = muted;
+      if (place.kind === "session") {
+        if (muted) hushSpeech(place.record, place.sitting);
+        // A direct question still waiting on its reply plays its cue again.
+        else if (place.sitting.thinking) startCue(place.sitting);
+      }
+      changed();
+    },
+    setAzureSpeechKey(key, region) {
+      const trimmed = key.trim();
+      const where = region.trim().toLowerCase();
+      if (trimmed === "" || !/^[a-z0-9]+$/.test(where)) return;
+      keys.setAzureSpeechKey(trimmed, where);
+      changed();
+    },
     setDeepgramKey(key) {
       const trimmed = key.trim();
       if (trimmed === "") return;
@@ -879,10 +1023,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 function firstTurn(skill: string, earlier: TranscriptEntry[], turn: string): string {
   const command = `/${skill}`;
   if (earlier.length === 0) return `${command} ${turn}`;
-  const lines = earlier.map(
-    (entry) => `${entry.speaker === "owner" ? "Owner" : "Interviewer"}: ${entry.text}`,
-  );
+  const lines = earlier.map(transcriptLine);
   return `${command} Continuing this Session. Its transcript so far:\n\n${lines.join("\n")}\n\nThe owner's turn now: ${turn}`;
+}
+
+/** One transcript line as Jobs read it; a line the owner cut off says so. */
+function transcriptLine(entry: TranscriptEntry): string {
+  const who = entry.speaker === "owner" ? "Owner" : "Interviewer";
+  return `${who}: ${entry.text}${entry.cut ? " [cut off by the owner]" : ""}`;
 }
 
 function summary(record: SessionRecord): SessionSummary {
@@ -896,6 +1044,44 @@ function title(record: SessionRecord): string {
   const cut = first.slice(0, TITLE_LENGTH);
   const space = cut.lastIndexOf(" ");
   return `${space > 0 ? cut.slice(0, space) : cut}…`;
+}
+
+/** Sounds that say "go on" rather than "stop": they never barge in. */
+const BACKCHANNELS = new Set([
+  "mm",
+  "mmm",
+  "mm-hm",
+  "mm-hmm",
+  "mhm",
+  "hm",
+  "hmm",
+  "uh-huh",
+  "uh",
+  "um",
+  "ah",
+  "oh",
+  "yeah",
+  "yep",
+  "yup",
+  "okay",
+  "ok",
+]);
+
+/** Whether `words` hold a word that is not a backchannel. */
+function hasRealWord(words: string): boolean {
+  return words
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word) => word.replace(/[^\p{L}\p{N}'-]+/gu, "").replace(/^[-']+|[-']+$/g, ""))
+    .some((word) => word !== "" && !BACKCHANNELS.has(word));
+}
+
+/** The words of `text` heard in its first `chars` characters; a word cut midway is not heard. */
+function heardPart(text: string, chars: number): string {
+  if (chars >= text.length) return text;
+  const cut = text.slice(0, Math.max(0, chars));
+  const whole = /\s/.test(text[cut.length] ?? " ") ? cut : cut.slice(0, cut.search(/\S*$/));
+  return whole.trimEnd();
 }
 
 /** The words said before "go ahead", without the punctuation that led into it. */

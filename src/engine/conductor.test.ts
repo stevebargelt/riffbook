@@ -132,17 +132,23 @@ describe("the Conductor", () => {
   });
 
   it("announces a new Interviewer in one line, said just before its first question", () => {
-    const { engine, conductor, interviewers, agentLines } = setUp();
+    const { engine, fakes, conductor, interviewers, agentLines } = setUp();
     conductor().switchInterviewer({
       skill: PROTOTYPE,
       line: "Switching to prototype; I'll sketch that.",
       byOwner: false,
     });
     interviewers()[0]!.calls.ask(question("Shall the first screen be a plant list?"));
+    fakes.speech.finish(); // the line is heard, then the question is said
+    expect(fakes.speech.spoken).toEqual([
+      "Switching to prototype; I'll sketch that.",
+      "Shall the first screen be a plant list?",
+    ]);
     expect(agentLines()).toEqual([
       "Switching to prototype; I'll sketch that.",
       "Shall the first screen be a plant list?",
     ]);
+    fakes.speech.finish();
 
     engine.typedTurn("yes");
     interviewers()[0]!.calls.ask(question("A watering button on each?"));
@@ -150,11 +156,13 @@ describe("the Conductor", () => {
   });
 
   it("says a new Interviewer's line and first question at once, even when the old one already asked after the turn", () => {
-    const { conductor, interviewers, agentLines } = setUp();
+    const { fakes, conductor, interviewers, agentLines } = setUp();
     interviewers()[0]!.calls.ask(question("Who waters them now?"));
 
     conductor().switchInterviewer({ skill: PROTOTYPE, line: "Switching to prototype.", byOwner: false });
     interviewers()[0]!.calls.ask(question("Shall the first screen be a plant list?"));
+    fakes.speech.finish();
+    fakes.speech.finish();
 
     expect(agentLines()).toEqual([
       "Who waters them now?",
