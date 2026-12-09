@@ -607,6 +607,39 @@ describe("handing the renderer's port from process to process", () => {
     ]);
   });
 
+  it("the agent host asks for no dev server for a prototype Job stopped before its worktree is pushed", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome();
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for git, slow to push, which it logs once done.
+    writeFileSync(
+      path.join(bin, "git"),
+      '#!/bin/sh\ncase "$1" in rev-parse) exit 1;; worktree) mkdir -p "$5";; push) sleep 0.3; echo pushed >> "$HOME/git.log";; esac\n',
+      { mode: 0o755 },
+    );
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const { typeTurn, host } = sessionHost(sdk, { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" });
+    typeTurn("A tiny plant-watering app");
+
+    await sdk.queries[1]!.tools.start_job!({
+      skill: "mattpocock-skills:prototype",
+      purpose: "the watering screen",
+      by_owner: false,
+    });
+    await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
+    await vi.waitFor(() => expect(existsSync(path.join(home, "git.log"))).toBe(true), { timeout: 10_000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_START)).toEqual([]);
+  });
+
   it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {
     const sdk = standInAgentSdk();
     const shell = path.join(ownerHome(), "fake-zsh");
@@ -924,7 +957,8 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
         env: { ELECTRON_RUN_AS_NODE: "1", PATH: "/opt/homebrew/bin:/usr/bin:/bin", HOME: "/Users/owner" },
       });
       expect(run.settings).toMatchObject({
-        filesystem: { allowWrite: [folder], denyWrite: [] },
+        // Riffbook's own keys, in Electron's userData folder, are hidden from it.
+        filesystem: { allowWrite: [folder], denyWrite: [], denyRead: expect.arrayContaining(["/userData"]) },
         network: { allowedDomains: [], allowLocalBinding: true },
       });
     }
@@ -954,6 +988,12 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
 
     host.emit("message", { type: PROTOTYPE_STOP, id: 3 });
     expect([vite!.signals, tsc!.signals]).toEqual([["SIGTERM"], ["SIGTERM"]]);
+
+    // When the agent host exits, its prototypes' dev servers go with it.
+    host.emit("message", { type: PROTOTYPE_START, id: 4, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(child.spawned).toHaveLength(4));
+    host.emit("exit", 1);
+    expect(child.spawned.slice(2).map((run) => run.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
   });
 });
 

@@ -56,7 +56,7 @@ function startPrototype(host: UtilityProcess, id: unknown, folder: string, PATH:
   }
   const server = startPrototypeServer(
     world,
-    { folder, PATH, HOME: process.env.HOME || homedir() },
+    { folder, PATH, HOME: process.env.HOME || homedir(), appData: app.getPath("userData") },
     {
       ready: (url) => host.postMessage({ type: PROTOTYPE_READY, id, url }),
       error: (message) => host.postMessage({ type: PROTOTYPE_ERROR, id, message }),

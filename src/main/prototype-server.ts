@@ -30,8 +30,8 @@ export interface PrototypeServerWorld {
   ): SandboxedProcess;
   /** A free port on 127.0.0.1. */
   freePort(): Promise<number>;
-  /** Whether `file` exists. */
-  exists(file: string): boolean;
+  /** When `file` was last modified, in ms since the epoch, or `undefined` if it does not exist. */
+  modified(file: string): number | undefined;
 }
 
 /** What a running dev server tells the prototype's Job. */
@@ -43,24 +43,33 @@ export interface PrototypeServerCalls {
 /** The package registry the install may reach: the only network a prototype's processes get. */
 export const PACKAGE_REGISTRY = "registry.npmjs.org";
 
-/** The file npm writes last in a finished install: a failed one leaves a `node_modules` without it. */
-const INSTALLED = (folder: string) => path.join(folder, "node_modules", ".package-lock.json");
+/**
+ * Whether the prototype's packages are installed: npm writes `node_modules/.package-lock.json` last
+ * in a finished install (a failed one leaves a `node_modules` without it), and a `package.json` the
+ * Job changed after it wants another.
+ */
+function installed(world: PrototypeServerWorld, folder: string): boolean {
+  const finished = world.modified(path.join(folder, "node_modules", ".package-lock.json"));
+  const wanted = world.modified(path.join(folder, "package.json"));
+  return finished !== undefined && (wanted === undefined || wanted <= finished);
+}
 
 /** What Riffbook's Vite plugin prints before each error's JSON. Kept in step with `riffbook-plugin.js`. */
 const ERROR_LINE = "riffbook:error";
 
 /**
  * Starts the dev server for the prototype in `folder`. `PATH` is the owner's login shell's, where
- * `npm` and `node` are; `HOME` is the owner's home folder, which the sandbox's `~` means.
- * Installs the prototype's packages first, until an install has finished (npm's
- * `node_modules/.package-lock.json`, written last, says so); then runs Vite on a free port and `tsc --noEmit --watch` beside it. `ready` gets Vite's URL the
+ * `npm` and `node` are; `HOME` is the owner's home folder, which the sandbox's `~` means;
+ * `appData` is Riffbook's own, which holds the owner's keys and which the sandbox hides.
+ * Installs the prototype's packages first, unless an install has finished since `package.json`
+ * last changed; then runs Vite on a free port and `tsc --noEmit --watch` beside it. `ready` gets Vite's URL the
  * first time it prints it; `error` gets each build or runtime error the plugin reports, each round
- * of `tsc`'s errors, a failed install, and a dev server that stops on its own. `stop` kills them
+ * of `tsc`'s errors, a failed install, and Vite or `tsc` stopping on its own. `stop` kills them
  * all, and no call comes after it.
  */
 export function startPrototypeServer(
   world: PrototypeServerWorld,
-  options: { folder: string; PATH: string; HOME: string },
+  options: { folder: string; PATH: string; HOME: string; appData: string },
   calls: PrototypeServerCalls,
 ): { stop(): void } {
   const { folder } = options;
@@ -78,7 +87,11 @@ export function startPrototypeServer(
     FORCE_COLOR: "0",
   };
   const run = (command: string, args: string[], network: string[]) => {
-    const child = world.sandboxed(command, args, { cwd: folder, env, rules: sandboxRules(folder, network) });
+    const child = world.sandboxed(command, args, {
+      cwd: folder,
+      env,
+      rules: sandboxRules(folder, network, options.appData),
+    });
     running.add(child);
     child.onExit(() => running.delete(child));
     return child;
@@ -89,7 +102,7 @@ export function startPrototypeServer(
 
   const install = () =>
     new Promise<boolean>((resolve) => {
-      if (world.exists(INSTALLED(folder))) return resolve(true);
+      if (installed(world, folder)) return resolve(true);
       const child = run("npm", ["install", "--no-audit", "--no-fund"], [PACKAGE_REGISTRY]);
       let output = "";
       child.onOutput((text) => (output += text));
@@ -134,6 +147,7 @@ export function startPrototypeServer(
         } else if (line.trim()) errors.push(line);
       }),
     );
+    tsc.onExit((code) => report(`TypeScript's watch stopped (exit code ${code}).`));
   };
   void serve();
 
@@ -148,14 +162,23 @@ export function startPrototypeServer(
 
 /**
  * The sandbox a prototype's processes run in: they read what the owner can, except their keys and
- * credentials; they write only in `folder`; they reach only `network` (and, on macOS, local ports,
+ * credentials, Riffbook's own (in `appData`) among them; they write only in `folder`; they reach only `network` (and, on macOS, local ports,
  * so the dev server can listen).
  */
-export function sandboxRules(folder: string, network: string[]): SandboxRules {
+export function sandboxRules(folder: string, network: string[], appData: string): SandboxRules {
   return {
     network: { allowedDomains: network, deniedDomains: [], allowLocalBinding: true },
     filesystem: {
-      denyRead: ["~/.ssh", "~/.aws", "~/.config/gh", "~/.claude", "~/.npmrc", "~/.netrc"],
+      denyRead: [
+        "~/.ssh",
+        "~/.aws",
+        "~/.config/gh",
+        "~/.claude",
+        "~/.npmrc",
+        "~/.netrc",
+        "~/.git-credentials",
+        appData,
+      ],
       allowWrite: [folder],
       denyWrite: [],
     },

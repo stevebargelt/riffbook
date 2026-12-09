@@ -11,6 +11,7 @@ import {
 
 const FOLDER = "/Users/owner/code/worktrees/plants/riffbook-s1/prototype";
 const PATH = "/opt/homebrew/bin:/usr/bin:/bin";
+const APP_DATA = "/Users/owner/Library/Application Support/riffbook";
 
 interface Started {
   command: string;
@@ -23,7 +24,10 @@ interface Started {
   killed: boolean;
 }
 
-function standInWorld(options: { installed: boolean; port?: number }) {
+/** `installed`: an install finished; `changed`: the Job changed `package.json` after it. */
+type Packages = { installed: boolean; changed?: boolean; port?: number };
+
+function standInWorld(options: Packages) {
   const started: Started[] = [];
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const world: PrototypeServerWorld = {
@@ -52,21 +56,27 @@ function standInWorld(options: { installed: boolean; port?: number }) {
     },
     freePort: () => Promise.resolve(options.port ?? 51234),
     // A finished install leaves npm's `.package-lock.json`; a failed one leaves `node_modules` without it.
-    exists: (file) =>
-      file === `${FOLDER}/node_modules` ||
-      (options.installed && file === `${FOLDER}/node_modules/.package-lock.json`),
+    modified: (file) =>
+      file === `${FOLDER}/package.json`
+        ? options.changed
+          ? 3000
+          : 1000
+        : file === `${FOLDER}/node_modules` ||
+            (options.installed && file === `${FOLDER}/node_modules/.package-lock.json`)
+          ? 2000
+          : undefined,
   };
   const named = (name: string) => started.find((s) => s.command.endsWith(name))!;
   return { world, started, settle, named };
 }
 
-function start(options: { installed: boolean; port?: number }) {
+function start(options: Packages) {
   const stand = standInWorld(options);
   const ready: string[] = [];
   const errors: string[] = [];
   const server = startPrototypeServer(
     stand.world,
-    { folder: FOLDER, PATH, HOME: "/Users/owner" },
+    { folder: FOLDER, PATH, HOME: "/Users/owner", appData: APP_DATA },
     { ready: (url) => ready.push(url), error: (message) => errors.push(message) },
   );
   return { ...stand, ready, errors, server };
@@ -119,7 +129,10 @@ describe("a prototype's dev server", () => {
     for (const s of started) {
       expect(s.rules.filesystem.allowWrite).toEqual([FOLDER]);
       expect(s.rules.filesystem.denyWrite).toEqual([]);
-      expect(s.rules.filesystem.denyRead).toEqual(expect.arrayContaining(["~/.ssh", "~/.claude"]));
+      // The owner's credentials, and Riffbook's own keys.
+      expect(s.rules.filesystem.denyRead).toEqual(
+        expect.arrayContaining(["~/.ssh", "~/.claude", "~/.git-credentials", APP_DATA]),
+      );
       // So Vite can listen on the port, on macOS.
       expect(s.rules.network.allowLocalBinding).toBe(true);
     }
@@ -130,6 +143,14 @@ describe("a prototype's dev server", () => {
     const { started, settle } = start({ installed: true });
     await settle();
     expect(started.map((s) => s.command.split("/").pop())).toEqual(["vite", "tsc"]);
+  });
+
+  it("installs again when the Job changed package.json after the last install", async () => {
+    const { started, settle } = start({ installed: true, changed: true });
+    await settle();
+    expect(started.map((s) => [s.command, ...s.args])).toEqual([
+      ["npm", "install", "--no-audit", "--no-fund"],
+    ]);
   });
 
   it("tells the Job why the install failed, and starts no dev server", async () => {
@@ -197,6 +218,14 @@ describe("a prototype's dev server", () => {
     expect(errors).toEqual([
       "The prototype's dev server stopped (exit code 1):\nfailed to load config from vite.config.ts",
     ]);
+  });
+
+  it("tells the Job when tsc's watch stops on its own", async () => {
+    const { settle, named, errors } = start({ installed: true });
+    await settle();
+    named("tsc").exit(1);
+
+    expect(errors).toEqual(["TypeScript's watch stopped (exit code 1)."]);
   });
 
   it("stop kills Vite and tsc and makes no more calls", async () => {

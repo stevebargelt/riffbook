@@ -57,6 +57,6 @@ export function sandboxWorld(options: { node: string; srt: string }): PrototypeS
           );
         });
       }),
-    exists: (file) => statSync(file, { throwIfNoEntry: false }) !== undefined,
+    modified: (file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs,
   };
 }
