@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { Clock, Keys, KeyValues, PrototypeCalls, SessionAdapters } from "../engine/adapters";
+import type { Clock, Keys, KeyValues, ProjectRef, PrototypeCalls, SessionAdapters } from "../engine/adapters";
 import { azureSpeechKey, deepgramKey, voiceKeys } from "../engine/keys";
 import { azureSpeech, type AzureSpeechWorld } from "./azure-speech";
 import { parseEnvFile } from "./env-file";
@@ -17,6 +17,7 @@ import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./
 import {
   APP_DATA_ENV,
   CHOOSE_FOLDER,
+  DEV_URLS,
   FOLDER_CHOSEN,
   PROTOTYPE_ERROR,
   PROTOTYPE_READY,
@@ -193,10 +194,11 @@ export function realWorld(
   const homeRepo = path.join(codeDir, "home");
   const worktreesDir = path.join(codeDir, "worktrees");
   const devServers = prototypeServers();
+  const tellDevUrls = devUrlTeller();
   const adapters: SessionAdapters = {
     clock: systemClock,
     projects: {
-      apps: () => listApps(path.join(homeRepo, "AGENTS.md"), home()),
+      apps: () => tellDevUrls(listApps(path.join(homeRepo, "AGENTS.md"), home())),
       inspect: inspectFolder,
       chooseFolder: folderDialog(),
       githubRemote: (folder) => githubRemote(folder, run(30_000)),
@@ -307,6 +309,22 @@ function prototypeServers(): {
         },
       };
     },
+  };
+}
+
+/**
+ * Passes `apps` through, first telling the main process the dev URLs they name whenever those
+ * differ from what it was told last (none, at start), so it opens them from the Build tab.
+ */
+function devUrlTeller(): <T extends ProjectRef>(apps: T[]) => T[] {
+  let told = "[]";
+  return (apps) => {
+    const urls = [...new Set(apps.flatMap((app) => app.devUrl ?? []))].sort();
+    if (JSON.stringify(urls) !== told) {
+      told = JSON.stringify(urls);
+      process.parentPort.postMessage({ type: DEV_URLS, urls });
+    }
+    return apps;
   };
 }
 

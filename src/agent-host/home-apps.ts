@@ -19,11 +19,26 @@ export function shownPath(homeDir: string, file: string): string {
  */
 const POINTER = /^\s*[-*]\s+([^:`|(]+?)(?:\s+\(.*?\))?:\s+`([^`]+)`/;
 const TABLE_ROW = /^\s*\|\s*([^|`]+?)\s*\|\s*`([^`]+)`\s*\|/;
+/** `Dev URL: <url>` anywhere in an app's line, the URL optionally in `<…>`, a final `.` or `,` not its own. */
+const DEV_URL = /\bDev URL:\s+<?([^\s<>|`]+?)>?[.,;]?(?=\s|\||$)/i;
+
+/** The dev URL `line` names, normalised; undefined when it names none or one that is not http(s). */
+function devUrlOf(line: string): string | undefined {
+  const named = line.match(DEV_URL)?.[1];
+  if (!named) return undefined;
+  try {
+    const url = new URL(named);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The apps in home's `AGENTS.md` (`file`), in its order: each pointer line in its `## Apps`
  * section (up to the next heading) whose folder (absolute, or under `~/`, read from `homeDir`)
- * exists, named as the line names it. None when there is no such file or section.
+ * exists, named as the line names it, with the dev URL it names (`Dev URL: <url>`), if any.
+ * None when there is no such file or section.
  */
 export function listApps(file: string, homeDir: string): ProjectRef[] {
   let text: string;
@@ -41,7 +56,9 @@ export function listApps(file: string, homeDir: string): ProjectRef[] {
     if (!name || !where) return [];
     const folder = where.startsWith("~/") ? path.join(homeDir, where.slice(2)) : where;
     const project = inspectFolder(folder);
-    return project ? [{ name: name.trim(), path: project.path }] : [];
+    if (!project) return [];
+    const devUrl = devUrlOf(line);
+    return [{ name: name.trim(), path: project.path, ...(devUrl ? { devUrl } : {}) }];
   });
 }
 

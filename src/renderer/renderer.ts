@@ -435,7 +435,10 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   byId("send-offs").replaceChildren(...confirms.map(confirmItem));
 
   // The Build tab is read-only: GitHub says where each Ticket stands.
-  const { build } = screen.work;
+  const { build, devUrl } = screen.work;
+  const dev = byId("build-dev");
+  dev.hidden = devUrl === null;
+  dev.replaceChildren(...(devUrl === null ? [] : ["Dev: ", browserLink(devUrl, devUrl)]));
   byId("build-empty").hidden = build.length > 0;
   byId("build-list").replaceChildren(...build.map(buildItem));
 }
@@ -445,18 +448,18 @@ function buildItem(row: BuildRow): HTMLLIElement {
   const item = document.createElement("li");
   item.className = "build-row";
   item.dataset.state = row.state;
-  const ticket = githubLink(row.url, `#${row.number} ${row.title}`);
+  const ticket = browserLink(row.url, `#${row.number} ${row.title}`);
   ticket.classList.add("build-ticket");
   const state = document.createElement("span");
   state.className = "build-state";
   state.textContent = row.state;
   item.append(ticket, state);
-  if (row.pullUrl) item.append(githubLink(row.pullUrl, "pull request"));
+  if (row.pullUrl) item.append(browserLink(row.pullUrl, "pull request"));
   return item;
 }
 
 /** A link the main process opens in the owner's browser; plain text when there is nowhere to go. */
-function githubLink(url: string | null, text: string): HTMLElement {
+function browserLink(url: string | null, text: string): HTMLElement {
   if (url === null) {
     const plain = document.createElement("span");
     plain.textContent = text;

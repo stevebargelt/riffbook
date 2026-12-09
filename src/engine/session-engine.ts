@@ -403,6 +403,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             tickets: (record.tickets ?? []).map(({ number, title }) => ({ number, title })),
             confirms: sitting.confirms,
             build: buildRows(record),
+            devUrl: place.project.devUrl ?? null,
           },
           web: {
             prototypes: sitting.jobs.flatMap((r) =>

@@ -236,6 +236,39 @@ describe("Projects on disk: home's AGENTS.md", () => {
     expect(appsOf(home)).toEqual([{ name: "pocket", path: path.join(home, "code", "pocket") }]);
   });
 
+  it("reads the dev URL an app's line names, and none that is not a web address", () => {
+    const home = tempDir();
+    for (const name of ["recipes", "ledger", "pocket", "shady"]) {
+      mkdirSync(path.join(home, "code", name), { recursive: true });
+    }
+    writeHomeAgents(
+      home,
+      [
+        "## Apps",
+        "",
+        "- recipes (A recipe box): `~/code/recipes`. Clone from git@github.com:owner/recipes.git if missing. Public. Dev URL: https://recipes-dev.example.com.",
+        "- ledger: `~/code/ledger`. Dev URL: <http://ledger.local:8080/app>",
+        "- shady: `~/code/shady`. Dev URL: javascript:alert(1)",
+        "",
+        "| App | Where | Notes |",
+        "|---|---|---|",
+        "| pocket | `~/code/pocket` | Dev URL: https://pocket-dev.example.com/ |",
+        "",
+      ].join("\n"),
+    );
+
+    expect(appsOf(home)).toEqual([
+      {
+        name: "recipes",
+        path: path.join(home, "code", "recipes"),
+        devUrl: "https://recipes-dev.example.com/",
+      },
+      { name: "ledger", path: path.join(home, "code", "ledger"), devUrl: "http://ledger.local:8080/app" },
+      { name: "shady", path: path.join(home, "code", "shady") },
+      { name: "pocket", path: path.join(home, "code", "pocket"), devUrl: "https://pocket-dev.example.com/" },
+    ]);
+  });
+
   it("lists nothing when home has no AGENTS.md", () => {
     expect(appsOf(tempDir())).toEqual([]);
   });

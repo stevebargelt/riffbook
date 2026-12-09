@@ -287,6 +287,11 @@ export interface PrototypeRunner {
 export interface ProjectRef {
   name: string;
   path: string;
+  /**
+   * Where its deployed build runs, as its line in home's `AGENTS.md` names it (`Dev URL: <url>`),
+   * normalised (`new URL(…).href`); absent when the line names none, and the Build tab links none.
+   */
+  devUrl?: string;
 }
 
 /** What the Kit's `install-agent-action` did for an adopted repo. */

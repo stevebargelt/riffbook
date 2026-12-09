@@ -3,7 +3,8 @@
 // app data lives (Electron's userData folder, which also holds the owner's saved keys, which it
 // alone can decrypt and hands the agent host over its port), shows the
 // "Adopt repo…" folder dialog for it, runs the prototypes' dev servers it asks for, each sandboxed,
-// shows the build's notices as macOS notifications, and opens the Build tab's GitHub links in the browser.
+// shows the build's notices as macOS notifications, and opens the Build tab's links (GitHub's, and
+// the Projects' dev URLs the agent host names) in the browser.
 
 import {
   app,
@@ -24,6 +25,7 @@ import {
   APP_DATA_ENV,
   BUILD_NOTICE,
   CHOOSE_FOLDER,
+  DEV_URLS,
   ENGINE_PORT,
   FOLDER_CHOSEN,
   PROTOTYPE_ERROR,
@@ -42,7 +44,11 @@ import { opensInBrowser, sessionWindowOptions } from "./window-options";
 let agentHost: UtilityProcess | undefined;
 
 /** A message from the agent host, any of whose fields may be missing. */
-type FromHost = { [field in "type" | "id" | "folder" | "PATH" | "title" | "body" | "keys"]?: unknown } | null;
+type FromHost =
+  { [field in "type" | "id" | "folder" | "PATH" | "title" | "body" | "keys" | "urls"]?: unknown } | null;
+
+/** The Projects' dev URLs, as the agent host last named them: the Build tab may open these. */
+let devUrls: ReadonlySet<string> = new Set();
 
 /** The prototypes' dev servers the main process runs, by the agent host's id for each. */
 const prototypeServers = new Map<unknown, { stop(): void }>();
@@ -108,6 +114,10 @@ function startAgentHost(): UtilityProcess {
       if (Notification.isSupported()) new Notification({ title: message.title, body }).show();
       return;
     }
+    if (message?.type === DEV_URLS && Array.isArray(message.urls)) {
+      devUrls = new Set(message.urls.filter((url): url is string => typeof url === "string"));
+      return;
+    }
     if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
       startPrototype(host, message.id, message.folder, typeof message.PATH === "string" ? message.PATH : "");
       return;
@@ -134,6 +144,8 @@ function startAgentHost(): UtilityProcess {
   host.on("exit", (code) => {
     // Its prototypes went with it.
     stopPrototypeServers();
+    // The next agent host names the dev URLs afresh, and names none when there are none.
+    devUrls = new Set();
     if (agentHost === host) agentHost = undefined;
     console.error(`Riffbook agent host exited with code ${code}`);
   });
@@ -142,9 +154,10 @@ function startAgentHost(): UtilityProcess {
 
 function openSessionWindow(): void {
   const window = new BrowserWindow(sessionWindowOptions(path.join(__dirname, "preload.js")));
-  // No page opens a window of Riffbook's: a GitHub link opens in the owner's browser, anything else nowhere.
+  // No page opens a window of Riffbook's: a GitHub link or a Project's dev URL opens in the
+  // owner's browser, anything else nowhere.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (opensInBrowser(url)) void shell.openExternal(url);
+    if (opensInBrowser(url, devUrls)) void shell.openExternal(url);
     return { action: "deny" };
   });
 
