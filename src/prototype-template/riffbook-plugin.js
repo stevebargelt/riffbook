@@ -11,7 +11,8 @@
 //   and a click picks it instead of acting: the nearest element with a `data-rb-loc` tag (or the
 //   one clicked, untagged), sent over the HMR channel to the dev server, which prints it as one
 //   line, `riffbook:pick {"loc":…,"selector":…,"html":…,"bounds":{…}}`, for Riffbook to attach
-//   to the owner's next turn. A pick ends pick mode.
+//   to the owner's next turn. Only Riffbook ends pick mode, once it takes the pick, so the page
+//   never stops picking while Riffbook still shows "Picking…" (say, for a pick it did not take).
 
 import * as path from "node:path";
 
@@ -127,7 +128,6 @@ if (import.meta.hot) {
       html: html.length > ${PICK_HTML_LIMIT} ? html.slice(0, ${PICK_HTML_LIMIT}) + "…" : html,
       bounds: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
     });
-    setPicking(false);
   }, true);
 }
 `;

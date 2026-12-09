@@ -190,7 +190,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
 
 function asPickTarget(value: unknown): value is PickTarget {
   if (!isRecord(value)) return false;
-  if (value.kind === "spec-section") return typeof value.heading === "string";
+  if (value.kind === "spec-section")
+    return Number.isInteger(value.index) && typeof value.heading === "string";
   if (value.kind === "ticket") return typeof value.number === "number";
   return false;
 }

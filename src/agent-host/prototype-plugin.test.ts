@@ -317,14 +317,18 @@ describe("the pick overlay", () => {
     });
   });
 
-  it("ends pick mode with a pick, so the next click acts as the page's own", () => {
+  it("keeps pick mode until Riffbook ends it, so the page never stops picking while Riffbook shows it on", () => {
     const { page, pickMode, click, deliver } = runOverlay();
     pickMode(true);
     click(page.water);
 
+    expect(click(page.water)).toBe(false);
+    expect(page.html.style.cursor).toBe("crosshair");
+    expect(deliver()).toHaveLength(2);
+
+    pickMode(false);
     expect(click(page.water)).toBe(true);
     expect(page.html.style.cursor).toBe("");
-    expect(deliver()).toHaveLength(1);
   });
 
   it("names an untagged element by its selector alone, and trims long HTML", () => {

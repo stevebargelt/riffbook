@@ -395,10 +395,16 @@ describe("agent host ↔ renderer link", () => {
     if (screen.kind === "session") await engine.confirm(screen.work.confirms[0]!.id);
 
     rendererSide.postMessage({ type: "set-picking", on: "yes" });
-    rendererSide.postMessage({ type: "pick", target: { kind: "spec-section", heading: 3 } });
+    rendererSide.postMessage({
+      type: "pick",
+      target: { kind: "spec-section", index: "0", heading: "Problem" },
+    });
     rendererSide.postMessage({ type: "set-picking", on: true });
     await until((p) => p.picking);
-    rendererSide.postMessage({ type: "pick", target: { kind: "spec-section", heading: "Problem" } });
+    rendererSide.postMessage({
+      type: "pick",
+      target: { kind: "spec-section", index: 0, heading: "Problem" },
+    });
     await until((p) => p.chip !== null);
     expect(received.at(-1)!.viewModel.screen).toMatchObject({
       interview: { pointing: { picking: false, chip: { kind: "spec-section", heading: "Problem" } } },

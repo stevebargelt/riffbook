@@ -45,3 +45,7 @@ _Avoid_: orchestrator, router
 _Avoid_: agent pane
 
 **Web view**: the pane that shows the running prototype.
+
+**Pick mode**: while it is on, a click on an element in the **Web view**, a **Spec** section or a **Ticket** picks it, instead of acting, and ends pick mode.
+
+**Chip**: what the owner picked in **pick mode**, shown above the text box and sent with their next turn, spoken or typed, to every **Job** and the **Conductor**. It stays on that turn in the transcript.

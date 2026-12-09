@@ -225,7 +225,7 @@ describe("a prototype's dev server", () => {
     expect(errors).toEqual([]);
   });
 
-  it("drops a pick line that is not a pick, and keeps a picked element's HTML short", async () => {
+  it("drops a pick line that is not a pick, and keeps a picked element's HTML, source and selector short", async () => {
     const { settle, named, picks } = start({ installed: true });
     await settle();
     const bounds = { x: 0, y: 0, width: 1, height: 1 };
@@ -240,9 +240,13 @@ describe("a prototype's dev server", () => {
     vite.print(
       `riffbook:pick ${JSON.stringify({ loc: null, selector: "a", html: "x".repeat(9_000), bounds })}\n`,
     );
+    const long = "y".repeat(9_000);
+    vite.print(`riffbook:pick ${JSON.stringify({ loc: long, selector: long, html: "", bounds })}\n`);
 
-    expect(picks).toHaveLength(1);
+    expect(picks).toHaveLength(2);
     expect(picks[0]!.html).toHaveLength(2_001);
+    expect(picks[1]!.loc).toHaveLength(501);
+    expect(picks[1]!.selector).toHaveLength(501);
   });
 
   it("hands the Job each round of tsc's errors, and nothing for a clean round", async () => {

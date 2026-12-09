@@ -149,10 +149,14 @@ export interface SessionEngine {
    */
   setPicking(on: boolean): void;
   /**
-   * The owner picked a Spec section, by its heading, or a filed Ticket, by its number. Ignored out
-   * of pick mode, and for one that is not there. A prototype's picks come through its runner.
+   * The owner picked a Spec section, by its place in `work.specSections` and its heading, or a
+   * filed Ticket, by its number. Ignored out of pick mode, and for one that is not there (a
+   * section whose heading is no longer the one at that place). A prototype's picks come through
+   * its runner.
    */
-  pick(target: { kind: "spec-section"; heading: string } | { kind: "ticket"; number: number }): void;
+  pick(
+    target: { kind: "spec-section"; index: number; heading: string } | { kind: "ticket"; number: number },
+  ): void;
   /** The owner took the chip off before speaking: their next turn goes without it. */
   dropChip(): void;
   /**
@@ -1688,10 +1692,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (ticket) takePick({ kind: "ticket", number: ticket.number, title: ticket.title });
         return;
       }
+      // By its place, as two sections can share a heading; the heading checks the Spec was not
+      // rewritten under the owner's click.
       const section = record.spec
-        ? specSections(record.spec.title, record.spec.body).find((s) => s.heading === target.heading)
+        ? specSections(record.spec.title, record.spec.body)[target.index]
         : undefined;
-      if (section) takePick({ kind: "spec-section", ...section });
+      if (section?.heading === target.heading) takePick({ kind: "spec-section", ...section });
     },
     dropChip() {
       const open = talking();
@@ -1732,10 +1738,14 @@ function ownerChecklist(remote: string): string[] {
   ];
 }
 
-/** One transcript line as Jobs read it; a line the owner cut off says so. */
+/**
+ * One transcript line as Jobs read it; a line the owner cut off says so, and an owner's turn says
+ * what they pointed at with it, as the Jobs then running were told.
+ */
 function transcriptLine(entry: TranscriptEntry): string {
   const who = entry.speaker === "owner" ? "Owner" : "Interviewer";
-  return `${who}: ${entry.text}${entry.cut ? " [cut off by the owner]" : ""}`;
+  const pointed = entry.pick ? ` (${pointedAt(entry.pick)})` : "";
+  return `${who}: ${entry.text}${entry.cut ? " [cut off by the owner]" : ""}${pointed}`;
 }
 
 /** A Session's Build rows: one per released Ticket, oldest first, as GitHub last said. */

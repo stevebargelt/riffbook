@@ -476,7 +476,7 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   byId("spec-title").textContent = spec ? `#${spec.number} ${spec.title}` : "";
   // In pick mode a click on a section or a Ticket picks it.
   byId("spec-body").replaceChildren(
-    ...screen.work.specSections.map((section) => {
+    ...screen.work.specSections.map((section, index) => {
       const block = document.createElement("section");
       block.className = "spec-section";
       const head = document.createElement("h3");
@@ -486,7 +486,7 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
       block.append(head, text);
       block.addEventListener("click", () => {
         if (current?.screen.kind === "session" && current.screen.interview.pointing.picking)
-          send({ type: "pick", target: { kind: "spec-section", heading: section.heading } });
+          send({ type: "pick", target: { kind: "spec-section", index, heading: section.heading } });
       });
       return block;
     }),

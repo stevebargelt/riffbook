@@ -32,7 +32,7 @@ function session(engine: SessionEngine): Extract<Screen, { kind: "session" }> {
 }
 
 /** A Session open in ~/code/plants, its first turn sent, with its Spec and one Ticket filed. */
-async function setUp() {
+async function setUp(spec = SPEC) {
   const fakes = createFakeAdapters({ startAt: 1_000 });
   fakes.projects.listed = [PLANTS];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
@@ -42,7 +42,7 @@ async function setUp() {
   const interviewer = () => fakes.jobs.running().find((job) => job.spec.interviewer)!;
   const confirm = (kind: "spec" | "ticket") =>
     engine.confirm(session(engine).work.confirms.find((c) => c.kind === kind)!.id);
-  interviewer().calls.writeSpec(SPEC);
+  interviewer().calls.writeSpec(spec);
   await confirm("spec");
   interviewer().calls.fileTicket(TICKET);
   await confirm("ticket");
@@ -72,11 +72,27 @@ describe("pointing", () => {
     ]);
   });
 
+  it("keeps a code block's # lines in its section, and picks the section clicked when two share a heading", async () => {
+    const { engine, pointing } = await setUp({
+      title: "Plant reminders",
+      body: "## Notes\n\nFirst.\n\n```sh\n# water at 8am\npnpm dev\n```\n\n## Notes\n\nSecond.",
+    });
+    expect(session(engine).work.specSections).toEqual([
+      { heading: "Notes", text: "First.\n\n```sh\n# water at 8am\npnpm dev\n```" },
+      { heading: "Notes", text: "Second." },
+    ]);
+
+    engine.setPicking(true);
+    engine.pick({ kind: "spec-section", index: 1, heading: "Notes" });
+
+    expect(pointing().chip).toEqual({ kind: "spec-section", heading: "Notes", text: "Second." });
+  });
+
   it("attaches a picked Spec section as a chip, which goes to every Job with the next turn, then clears", async () => {
     const { engine, fakes, interviewer, pointing, lastTurn } = await setUp();
     engine.setPicking(true);
 
-    engine.pick({ kind: "spec-section", heading: "Solution" });
+    engine.pick({ kind: "spec-section", index: 2, heading: "Solution" });
 
     expect(pointing()).toEqual({
       picking: false,
@@ -93,6 +109,20 @@ describe("pointing", () => {
       text: "make this weekly",
       pick: { kind: "spec-section", heading: "Solution" },
     });
+  });
+
+  it("stays on its turn in the transcript a Job started later reads", async () => {
+    const { engine, fakes } = await setUp();
+    engine.setPicking(true);
+    engine.pick({ kind: "ticket", number: 2 });
+    engine.typedTurn("split this one");
+
+    fakes.jobs.conductor().calls.startJob({ skill: PROTOTYPE, purpose: "the split", byOwner: false });
+
+    const started = fakes.jobs.started.at(-1)!;
+    expect(started.turns[0]).toContain(
+      "Owner: split this one (The owner is pointing at Ticket #2: Remind me to water.)",
+    );
   });
 
   it("goes with a spoken turn as with a typed one", async () => {
@@ -144,7 +174,8 @@ describe("pointing", () => {
 
     engine.setPicking(true);
     engine.pick({ kind: "ticket", number: 99 });
-    engine.pick({ kind: "spec-section", heading: "Nowhere" });
+    engine.pick({ kind: "spec-section", index: 9, heading: "Nowhere" });
+    engine.pick({ kind: "spec-section", index: 1, heading: "Solution" });
     expect(pointing()).toEqual({ picking: true, chip: null });
   });
 
@@ -153,7 +184,7 @@ describe("pointing", () => {
     engine.setPicking(true);
     engine.pick({ kind: "ticket", number: 2 });
     engine.setPicking(true);
-    engine.pick({ kind: "spec-section", heading: "Problem" });
+    engine.pick({ kind: "spec-section", index: 1, heading: "Problem" });
     expect(pointing().chip).toMatchObject({ kind: "spec-section", heading: "Problem" });
 
     engine.dropChip();

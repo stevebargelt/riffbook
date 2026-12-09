@@ -67,6 +67,12 @@ const PICK_LINE = "riffbook:pick";
 const PICK_HTML_LIMIT = 2000;
 
 /**
+ * The most of a picked element's source location and selector passed on. The plugin's are far
+ * shorter; the page is a Job's code, and these go into every Job's turn and the transcript.
+ */
+const PICK_NAME_LIMIT = 500;
+
+/**
  * Starts the dev server for the prototype in `folder`. `PATH` is the owner's login shell's, where
  * `npm` and `node` are; `HOME` is the owner's home folder, which the sandbox's `~` means;
  * `appData` is Riffbook's own, which holds the owner's keys and which the sandbox hides.
@@ -230,10 +236,11 @@ function pickedElement(json: string): PickedElement | undefined {
   const { x, y, width, height } = bounds as Record<string, unknown>;
   const numbers = [x, y, width, height];
   if (!numbers.every((n) => typeof n === "number" && Number.isFinite(n))) return undefined;
+  const cut = (text: string, limit: number) => (text.length > limit + 1 ? text.slice(0, limit) + "…" : text);
   return {
-    loc,
-    selector,
-    html: html.length > PICK_HTML_LIMIT + 1 ? html.slice(0, PICK_HTML_LIMIT) + "…" : html,
+    loc: loc === null ? null : cut(loc, PICK_NAME_LIMIT),
+    selector: cut(selector, PICK_NAME_LIMIT),
+    html: cut(html, PICK_HTML_LIMIT),
     bounds: { x: x as number, y: y as number, width: width as number, height: height as number },
   };
 }

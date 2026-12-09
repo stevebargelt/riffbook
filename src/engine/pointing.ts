@@ -7,17 +7,22 @@ import type { SpecSection } from "./view-model";
 /**
  * The Spec's body in sections, split at its Markdown headings: each heading's text up to the next.
  * What comes before the first heading is under `title`, the Spec's own. Empty sections are left out.
+ * A `#` line inside a fenced code block (a shell comment, say) is the block's, not a heading.
  */
 export function specSections(title: string, body: string): SpecSection[] {
   const sections: SpecSection[] = [];
   let heading = title;
   let lines: string[] = [];
+  let fence: string | null = null;
   const close = () => {
     const text = lines.join("\n").trim();
     if (text !== "") sections.push({ heading, text });
   };
   for (const line of body.split("\n")) {
-    const match = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && (fence === null || (marker[0] === fence[0] && marker.length >= fence.length)))
+      fence = fence === null ? marker : null;
+    const match = fence === null ? /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line) : null;
     if (match) {
       close();
       heading = match[1]!;
