@@ -2,7 +2,7 @@
 // back. It never sees raw agent events, and sets all text as text, never as HTML.
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
-import type { QuestionView, Screen, SessionSummary, ViewModel } from "../engine/view-model";
+import type { JobView, QuestionView, Screen, SessionSummary, ViewModel } from "../engine/view-model";
 import { ENGINE_PORT } from "../shared/ports";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -30,6 +30,7 @@ const createButton = byId<HTMLButtonElement>("new-project-create");
 const changeNameButton = byId<HTMLButtonElement>("new-project-back");
 const tabs = [
   { tab: byId("tab-questions"), panel: byId("questions") },
+  { tab: byId("tab-decisions"), panel: byId("decisions") },
   { tab: byId("tab-activity"), panel: byId("activity") },
 ];
 
@@ -201,7 +202,46 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>): void {
   byId("queued-head").hidden = queued.length === 0;
   byId("questions-empty").hidden = asked.length + queued.length > 0;
   byId("question-count").textContent = queued.length > 0 ? String(queued.length) : "";
-  byId("activity-text").textContent = screen.work.activity;
+  const { decisions, activity } = screen.work;
+  byId("decisions-empty").hidden = decisions.length > 0;
+  byId("decision-list").replaceChildren(
+    ...decisions.map((decision) => {
+      const item = document.createElement("li");
+      item.textContent = decision.text;
+      return item;
+    }),
+  );
+  byId("job-list").replaceChildren(...activity.map(jobItem));
+}
+
+const ROLE_NAMES: Record<JobView["role"], string> = {
+  interviewer: "Interviewer",
+  background: "Background",
+  conductor: "Conductor",
+};
+
+/** One Job as the Activity tab shows it: role, Skill and purpose, what happened, its text. */
+function jobItem(job: JobView): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = `job ${job.status}`;
+  const head = document.createElement("p");
+  head.className = "job-head";
+  const skill = job.skill ? ` · ${job.skill}` : "";
+  head.textContent = `${ROLE_NAMES[job.role]}${skill} · ${job.purpose} (${job.status})`;
+  const events = document.createElement("ul");
+  events.className = "job-events";
+  events.replaceChildren(
+    ...job.events.map((event) => {
+      const line = document.createElement("li");
+      line.textContent = event;
+      return line;
+    }),
+  );
+  const text = document.createElement("pre");
+  text.className = "activity";
+  text.textContent = job.text;
+  item.append(head, events, text);
+  return item;
 }
 
 /** One question as the Questions tab shows it: tag, what is asked, recommended answer, long form. */

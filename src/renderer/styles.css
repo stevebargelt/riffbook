@@ -363,6 +363,35 @@ body {
   font: inherit;
 }
 
+.jobs,
+.decisions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job,
+.decisions li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, #ddd);
+}
+
+.job-head {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.job.stopped .job-head,
+.job.failed .job-head {
+  color: var(--muted);
+}
+
+.job-events {
+  margin: 0 0 4px;
+  padding-left: 16px;
+  color: var(--muted);
+}
+
 .web-rail {
   border-right: none;
   background: var(--bg);

@@ -55,6 +55,7 @@ function isSessionRecord(value: unknown, projectPath: string): value is SessionR
     typeof record.startedAt === "number" &&
     typeof record.playbook === "string" &&
     Array.isArray(record.jobs) &&
+    (record.decisions === undefined || Array.isArray(record.decisions)) &&
     Array.isArray(record.transcript) &&
     record.transcript.every(
       (entry: unknown) =>
