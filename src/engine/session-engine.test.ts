@@ -337,7 +337,7 @@ describe("Session engine: creating a Session", () => {
       kind: "session",
       project: { name: "recipes", path: RECIPES },
       session: { id: "1", title: "New Session", state: "Talking", startedAt: 7_000, readOnly: false },
-      interview: { entries: [], notice: null },
+      interview: { entries: [], live: "", notice: null },
       work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
     });
   });

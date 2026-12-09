@@ -384,3 +384,55 @@ body {
   border-right: none;
   background: var(--bg);
 }
+
+/* The live transcript: the owner's words before their turn ends. */
+.live {
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--muted);
+  font-style: italic;
+  min-height: 1.45em;
+  overflow-wrap: anywhere;
+}
+
+.mic-bar,
+.voice-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.voice-settings {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.mic-state.live {
+  color: #7fd18b;
+}
+
+.setting {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mic-bar button,
+.setting button,
+.setting input {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.mic-bar button[aria-pressed="true"] {
+  background: #5a2a2a;
+}

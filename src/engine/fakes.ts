@@ -10,6 +10,7 @@ import type {
   JobCalls,
   Jobs,
   JobSpec,
+  Keys,
   NewIssue,
   ProjectRef,
   ProjectSource,
@@ -17,6 +18,7 @@ import type {
   SessionAdapters,
   SessionRecord,
   Speech,
+  TurnDetection,
   TurnEvent,
   TurnEvents,
 } from "./adapters";
@@ -60,9 +62,15 @@ export class FakeClock implements Clock {
   }
 }
 
-/** Turn events the test plays in with `emit`. */
+/**
+ * Flux, played by the test: it emits the turn events, and records the audio, the
+ * `ForceEndTurn`s and the tuning the engine sends.
+ */
 export class FakeTurnEvents implements TurnEvents {
   private handlers = new Set<(event: TurnEvent) => void>();
+  readonly audio: ArrayBuffer[] = [];
+  forcedEnds = 0;
+  readonly configured: TurnDetection[] = [];
 
   subscribe(handler: (event: TurnEvent) => void): () => void {
     this.handlers.add(handler);
@@ -71,6 +79,31 @@ export class FakeTurnEvents implements TurnEvents {
 
   emit(event: TurnEvent): void {
     for (const handler of this.handlers) handler(event);
+  }
+
+  sendAudio(frame: ArrayBuffer): void {
+    this.audio.push(frame);
+  }
+
+  forceEndTurn(): void {
+    this.forcedEnds++;
+  }
+
+  configure(detection: TurnDetection): void {
+    this.configured.push({ ...detection, keyterms: [...detection.keyterms] });
+  }
+}
+
+/** Holds the key in memory, as the real store holds it on disk. */
+export class FakeKeys implements Keys {
+  deepgramKey: string | undefined;
+
+  hasDeepgramKey(): boolean {
+    return this.deepgramKey !== undefined;
+  }
+
+  setDeepgramKey(key: string): void {
+    this.deepgramKey = key;
   }
 }
 
@@ -95,6 +128,7 @@ export class FakeSpeech implements Speech {
  */
 export class FakeJob implements Job {
   readonly turns: string[] = [];
+  readonly liveWords: string[] = [];
   closed = false;
 
   constructor(
@@ -113,6 +147,11 @@ export class FakeJob implements Job {
     this.turns.push(text);
   }
 
+  sendLiveWords(text: string): void {
+    if (this.closed) return;
+    this.liveWords.push(text);
+  }
+
   close(): void {
     this.closed = true;
   }
@@ -129,6 +168,9 @@ export class FakeConductor implements Job {
     if (this.closed) return;
     this.turns.push(text);
   }
+
+  /** The engine sends live words to the Interviewer only. */
+  sendLiveWords(): void {}
 
   close(): void {
     this.closed = true;
@@ -286,6 +328,7 @@ export function createFakeAdapters(options: { startAt: number; appData?: FakeApp
   const projects = new FakeProjectSource();
   const appData = options.appData ?? new FakeAppData();
   const turnEvents = new FakeTurnEvents();
+  const keys = new FakeKeys();
   const speech = new FakeSpeech();
   const jobs = new FakeJobs();
   const issues = new FakeIssueTracker();
@@ -295,10 +338,11 @@ export function createFakeAdapters(options: { startAt: number; appData?: FakeApp
     projects,
     appData,
     turnEvents,
+    keys,
     speech,
     jobs,
     issues,
     prototypes,
   };
-  return { adapters, clock, projects, appData, turnEvents, speech, jobs, issues, prototypes };
+  return { adapters, clock, projects, appData, turnEvents, keys, speech, jobs, issues, prototypes };
 }
