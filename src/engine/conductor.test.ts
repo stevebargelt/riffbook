@@ -11,7 +11,7 @@ import type { Screen } from "./view-model";
 
 const DISCOVERY = parsePlaybook(discovery);
 const GRILLING = "mattpocock-skills:grilling";
-const WAYFINDER = "stevieb-kit:wayfinder";
+const WAYFINDER = "mattpocock-skills:wayfinder";
 const PROTOTYPE = "mattpocock-skills:prototype";
 const RESEARCH = "mattpocock-skills:research";
 
@@ -67,6 +67,18 @@ describe("the Discovery Playbook file", () => {
       "Prototype",
       "Tickets",
       "Build",
+    ]);
+  });
+
+  it("names wayfinder by mattpocock-skills, the plugin that ships it, in skills, interviewers and the Spec and Tickets Steps (#53)", () => {
+    const isWayfinder = (skill: string) => skill.endsWith(":wayfinder");
+    expect(DISCOVERY.skills.filter(isWayfinder)).toEqual([WAYFINDER]);
+    expect(DISCOVERY.interviewers.filter(isWayfinder)).toEqual([WAYFINDER]);
+    expect(
+      DISCOVERY.route.flatMap((step) => step.skills.filter(isWayfinder).map((skill) => [step.step, skill])),
+    ).toEqual([
+      ["Spec", WAYFINDER],
+      ["Tickets", WAYFINDER],
     ]);
   });
 

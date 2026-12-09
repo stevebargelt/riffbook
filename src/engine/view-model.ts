@@ -136,7 +136,20 @@ export type Screen =
         /** What waits on the owner's on-screen confirm, oldest first. */
         confirms: ConfirmView[];
       };
+      /**
+       * The Web view: the running prototypes whose dev server answers, oldest first. A rail while
+       * there are none; the widest column once there is one.
+       */
+      web: { prototypes: PrototypeView[] };
     };
+
+/** A running prototype, as the Web view shows it. */
+export interface PrototypeView {
+  /** Its Job's purpose. */
+  purpose: string;
+  /** Where its dev server answers, on this Mac. */
+  url: string;
+}
 
 export interface ViewModel {
   screen: Screen;

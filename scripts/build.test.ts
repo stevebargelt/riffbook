@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { runInNewContext } from "node:vm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PATH_MARKER } from "../src/agent-host/job-setup";
 import discovery from "../src/playbooks/discovery.json";
 import { sessionWindowOptions } from "../src/main/window-options";
@@ -449,7 +449,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(await conductor.tools.unpin!({})).toEqual({ content: [{ type: "text", text: "done" }] });
     expect(
       await conductor.tools.switch_interviewer!({
-        skill: "stevieb-kit:wayfinder",
+        skill: "mattpocock-skills:wayfinder",
         line: "Let's map it out.",
         by_owner: true,
       }),
@@ -472,7 +472,7 @@ describe("handing the renderer's port from process to process", () => {
       ["mattpocock-skills:grilling", "stopped"],
       [null, "running"],
       ["mattpocock-skills:research", "stopped"],
-      ["stevieb-kit:wayfinder", "running"],
+      ["mattpocock-skills:wayfinder", "running"],
     ]);
 
     // A background Job's done tool is announced at the next gap; the status tool answers "How's it going?".
@@ -494,6 +494,48 @@ describe("handing the renderer's port from process to process", () => {
       'research finished "research: pots": Terracotta dries fastest.',
       'wayfinder is interviewing you. Nothing is running in the background. Finished: research for "research: pots".',
     ]);
+  });
+
+  it("the agent host makes a prototype Job's worktree in ~/code/worktrees with the owner's git, and pushes its branch", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome();
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for git: logs its arguments and folder, knows no branch yet, and makes the worktree folder.
+    writeFileSync(
+      path.join(bin, "git"),
+      '#!/bin/sh\necho "$* in $PWD, GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$HOME/git.log"\n' +
+        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$5";; esac\n',
+      { mode: 0o755 },
+    );
+    // Stands in for the owner's login shell: only its PATH has git, as for an app opened from the Finder.
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const { typeTurn, lastViewModel } = sessionHost(sdk, { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" });
+    typeTurn("A tiny plant-watering app");
+    const sessionId = lastViewModel().session.id;
+
+    await sdk.queries[1]!.tools.start_job!({
+      skill: "mattpocock-skills:prototype",
+      purpose: "the watering screen",
+      by_owner: false,
+    });
+
+    const project = path.join(home, "code", "plants");
+    const worktree = path.join(home, "code", "worktrees", "plants", `riffbook-${sessionId}`);
+    const log = () =>
+      existsSync(path.join(home, "git.log")) ? readFileSync(path.join(home, "git.log"), "utf8") : "";
+    await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
+    expect(log()).toBe(
+      `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `worktree add -b riffbook/${sessionId} ${worktree} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `push --set-upstream origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
+    );
   });
 
   it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {

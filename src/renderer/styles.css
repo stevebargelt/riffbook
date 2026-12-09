@@ -392,6 +392,22 @@ body {
   background: var(--bg);
 }
 
+/* Once a prototype runs, the Web view is the widest column. */
+.layout.web-open {
+  grid-template-columns: var(--interview-width) minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.prototypes {
+  margin: 0;
+  padding: 10px 14px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.layout:not(.web-open) .prototypes {
+  display: none;
+}
+
 /* The live transcript: the owner's words before their turn ends. */
 .live {
   margin: 0;

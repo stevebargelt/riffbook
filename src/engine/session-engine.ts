@@ -7,6 +7,7 @@ import type {
   JobCalls,
   JobFailure,
   ProjectRef,
+  Prototype,
   QuestionTag,
   RouteResult,
   SessionAdapters,
@@ -197,6 +198,8 @@ interface JobRecord {
   status: JobView["status"];
   events: string[];
   text: string;
+  /** The prototype a Job on a Prototype Step Skill runs, and where its dev server answers once it does. */
+  prototype?: { running: Prototype; url: string | null };
 }
 
 /** A purpose's words alone: no case, spacing or punctuation. Purposes are compared by them. */
@@ -210,7 +213,11 @@ const samePurpose = (a: string, b: string) => purposeWords(a) === purposeWords(b
 const shortName = (skill: string) => skill.split(":").pop()!;
 
 export function createSessionEngine(adapters: SessionAdapters, playbook: Playbook): SessionEngine {
-  const { clock, jobs, projects, appData, turnEvents, keys, speech } = adapters;
+  const { clock, jobs, projects, appData, turnEvents, keys, speech, prototypes } = adapters;
+  /** A Job on one of these Skills, the Playbook's Prototype Step, runs a prototype for the Web view. */
+  const prototypeSkills = new Set(
+    playbook.route.filter((s) => s.step === "Prototype").flatMap((s) => s.skills),
+  );
   const listeners = new Set<(viewModel: ViewModel) => void>();
   let questionSeq = 0;
   let jobSeq = 0;
@@ -347,6 +354,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             spec: record.spec ?? null,
             tickets: record.tickets ?? [],
             confirms: sitting.confirms,
+          },
+          web: {
+            prototypes: sitting.jobs.flatMap((r) =>
+              r.status === "running" && r.prototype?.url
+                ? [{ purpose: r.purpose, url: r.prototype.url }]
+                : [],
+            ),
           },
         };
       }
@@ -493,6 +507,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     job.status = status;
     job.events.push(event);
     job.job.close();
+    job.prototype?.running.stop();
     const unheard = sitting.questions.some(
       (q) => q.id === sitting.suggestion && q.owner === job.id && !q.asked,
     );
@@ -638,6 +653,26 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       events: ["Started"],
       text: "",
     });
+    if (prototypeSkills.has(skill)) {
+      // Recorded before the runner starts it, so a `ready` that comes during `start` is kept.
+      let url: string | null = null;
+      const running = prototypes.start(
+        { purpose, projectPath: record.projectPath, sessionId: record.id },
+        {
+          ready(at) {
+            if (!live()) return;
+            url = at;
+            if (job.prototype) job.prototype.url = at;
+            changed();
+          },
+          error(message) {
+            if (!live()) return;
+            started.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
+          },
+        },
+      );
+      job.prototype = { running, url };
+    }
     sitting.jobs.push(job);
     if (role === "interviewer") sitting.interviewer = job;
     if (!record.jobs.includes(purpose)) {

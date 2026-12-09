@@ -347,6 +347,7 @@ describe("Session engine: creating a Session", () => {
         tickets: [],
         confirms: [],
       },
+      web: { prototypes: [] },
     });
   });
 

@@ -3,7 +3,7 @@
   "skills": [
     "mattpocock-skills:grilling",
     "mattpocock-skills:grill-with-docs",
-    "stevieb-kit:wayfinder",
+    "mattpocock-skills:wayfinder",
     "mattpocock-skills:prototype",
     "mattpocock-skills:research",
     "mattpocock-skills:domain-modeling",
@@ -12,14 +12,14 @@
   "interviewers": [
     "mattpocock-skills:grilling",
     "mattpocock-skills:grill-with-docs",
-    "stevieb-kit:wayfinder",
+    "mattpocock-skills:wayfinder",
     "mattpocock-skills:prototype"
   ],
   "route": [
     { "step": "Interview", "skills": ["mattpocock-skills:grilling", "mattpocock-skills:grill-with-docs"] },
-    { "step": "Spec", "skills": ["stevieb-kit:wayfinder", "mattpocock-skills:domain-modeling"] },
+    { "step": "Spec", "skills": ["mattpocock-skills:wayfinder", "mattpocock-skills:domain-modeling"] },
     { "step": "Prototype", "skills": ["mattpocock-skills:prototype"] },
-    { "step": "Tickets", "skills": ["stevieb-kit:wayfinder"] },
+    { "step": "Tickets", "skills": ["mattpocock-skills:wayfinder"] },
     { "step": "Build", "skills": [] }
   ]
 }

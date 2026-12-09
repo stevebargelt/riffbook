@@ -207,10 +207,30 @@ export interface IssueTracker {
   addLabels(repo: string, number: number, labels: string[]): Promise<void>;
 }
 
-/** Runs prototypes for the Web view. */
+/** What a prototype is started for: its Job's purpose, in the open Session's Project. */
+export interface PrototypeRequest {
+  purpose: string;
+  projectPath: string;
+  sessionId: string;
+}
+
+/** What a running prototype tells the Session. */
+export interface PrototypeCalls {
+  /** Its dev server answers at `url`: the Web view can show it. */
+  ready(url: string): void;
+  /** A build or runtime error, as text, for the Job building the prototype to fix. */
+  error(message: string): void;
+}
+
+/** One running prototype. */
+export interface Prototype {
+  /** Stops its dev server; it makes no more calls. */
+  stop(): void;
+}
+
+/** Runs prototypes for the Web view: one for each Job on a Skill of the Playbook's Prototype Step. */
 export interface PrototypeRunner {
-  start(purpose: string): void;
-  stop(purpose: string): void;
+  start(request: PrototypeRequest, calls: PrototypeCalls): Prototype;
 }
 
 /** A codebase a Session can be about: its folder, and the name it goes by. */

@@ -249,7 +249,7 @@ describe("Tickets", () => {
     const { fakes, issues, click } = await withSpec();
     fakes.jobs
       .conductor()
-      .calls.startJob({ skill: "stevieb-kit:wayfinder", purpose: "slice Tickets", byOwner: false });
+      .calls.startJob({ skill: "mattpocock-skills:wayfinder", purpose: "slice Tickets", byOwner: false });
     const slicer = fakes.jobs.running().find((job) => job.spec.purpose === "slice Tickets")!;
 
     expect(slicer.calls.fileTicket(TICKET)).toEqual({ ok: true });
