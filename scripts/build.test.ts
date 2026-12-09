@@ -717,7 +717,7 @@ describe("handing the renderer's port from process to process", () => {
     writeFileSync(
       path.join(bin, "git"),
       '#!/bin/sh\necho "$* in $PWD, GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$HOME/git.log"\n' +
-        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; esac\n',
+        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; log) echo "chore: later merge";; esac\n',
       { mode: 0o755 },
     );
     // Stands in for gh: one pull request merged into main.
@@ -879,7 +879,7 @@ describe("handing the renderer's port from process to process", () => {
       chip: { kind: "prototype", purpose: "the watering screen", ...element },
     });
     // "Pull in main": the Conductor's tool rebases the branch onto fresh main with the owner's git,
-    // pushes it in place of the old one, and tells the Job (#37). It waits for the Job's turns to
+    // pushes it in place of the old one, and tells the Job the commits it brought in (#37, #77). It waits for the Job's turns to
     // end (the engine's tests show the waiting), so they end first here.
     writeFileSync(logFile, "");
     builder.emit({ type: "result", subtype: "success", is_error: false, result: "", permission_denials: [] });
@@ -894,11 +894,14 @@ describe("handing the renderer's port from process to process", () => {
       `add --all -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `diff --cached --name-only -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `fetch origin main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `log --format=%s HEAD..origin/main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `rebase --no-verify --autostash origin/main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `push --no-verify --force-with-lease origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
     expect(await builder.nextInput()).toMatchObject({
-      message: { content: expect.stringContaining("Riffbook: the owner pulled in `main`") },
+      message: {
+        content: expect.stringContaining("The commits it brought in, newest first:\n- chore: later merge\n"),
+      },
     });
     // Stopping the Job stops its dev server.
     await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });

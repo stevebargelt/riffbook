@@ -1199,7 +1199,7 @@ describe("saving a Session's prototype", () => {
       writeFileSync(path.join(hooks, hook), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     await git(["config", "core.hooksPath", hooks], worktree.path);
 
-    await pullInMain(git, worktree, "the watering screen");
+    expect(await pullInMain(git, worktree, "the watering screen")).toEqual(["feat: reminders (#8)"]);
 
     expect(await onOrigin(["log", "--format=%s", "riffbook/7"])).toBe(
       [
@@ -1212,6 +1212,34 @@ describe("saving a Session's prototype", () => {
     expect(await onOrigin(["rev-parse", "riffbook/7~2"])).toBe(merged);
     expect(readFileSync(path.join(worktree.path, "src", "reminders.ts"), "utf8")).toBe("export {};\n");
     expect((await git(["status", "--porcelain"], worktree.path)).trim()).toBe("");
+  });
+
+  it('"pull in main" brings in commits pushed straight to main, with no pull request, and names them (#77)', async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    const remote = (await git(["remote", "get-url", "origin"], worktree.path)).trim();
+    await mergeOnGitHub(remote, "notes.md", "one\n", "chore: earlier push");
+    const later = await mergeOnGitHub(remote, "more.md", "two\n", "chore: later merge");
+
+    expect(await pullInMain(git, worktree, "the watering screen")).toEqual([
+      "chore: later merge",
+      "chore: earlier push",
+    ]);
+
+    expect(await onOrigin(["rev-parse", "riffbook/7~1"])).toBe(later);
+  });
+
+  it('"pull in main" with nothing new on main names none, and still pushes what the Job wrote (#77)', async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    writeFileSync(
+      path.join(worktree.prototype, "src", "App.tsx"),
+      "export function App() { return <p>Water</p>; }\n",
+    );
+
+    expect(await pullInMain(git, worktree, "the watering screen")).toEqual([]);
+
+    expect(await onOrigin(["show", "riffbook/7:prototype/src/App.tsx"])).toBe(
+      "export function App() { return <p>Water</p>; }",
+    );
   });
 
   it('"pull in main" leaves the branch as it was, and says so, when main conflicts with it (#37)', async () => {

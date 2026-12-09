@@ -418,7 +418,8 @@ export class FakeIssueTracker implements IssueTracker {
  * A prototype, scripted: the test plays its dev server's `ready` and errors through `calls`.
  * `saved` counts its saves and when each came (`stopped` at the time); set `saveFailing` to make
  * them reject. Like the real one, a screenshot rejects until the test sets `shown`, the PNG the Web
- * view shows (base64), and a save still works once stopped. `pulledIn` counts its pulls of `main`;
+ * view shows (base64), and a save still works once stopped. `pulledIn` counts its pulls of `main`,
+ * each resolving to `newOnMain`, the commits `main` has that its branch lacks (none by default);
  * set `pullFailing` to make them reject.
  */
 export class FakePrototype implements Prototype {
@@ -427,6 +428,7 @@ export class FakePrototype implements Prototype {
   saveFailing: string | null = null;
   shown: string | null = null;
   pulledIn = 0;
+  newOnMain: string[] = [];
   pullFailing: string | null = null;
 
   constructor(
@@ -444,9 +446,10 @@ export class FakePrototype implements Prototype {
     return this.shown;
   }
 
-  async pullInMain(): Promise<void> {
+  async pullInMain(): Promise<string[]> {
     this.pulledIn++;
     if (this.pullFailing !== null) throw new Error(this.pullFailing);
+    return [...this.newOnMain];
   }
 
   stop(): void {

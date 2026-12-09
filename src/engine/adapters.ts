@@ -347,9 +347,11 @@ export interface Prototype {
   screenshot(): Promise<string>;
   /**
    * Commits what its Job has written, rebases its branch onto freshly fetched `main` and pushes it.
-   * Rejects with an Error saying why when that fails (a conflict leaves the branch as it was).
+   * Resolves to the subjects of the commits on `main` the branch lacked, however they got there
+   * (merged or pushed straight to it), newest first: none when `main` had nothing new. Rejects with
+   * an Error saying why when that fails (a conflict leaves the branch as it was).
    */
-  pullInMain(): Promise<void>;
+  pullInMain(): Promise<string[]>;
   /** Stops its dev server; it makes no more calls. */
   stop(): void;
 }
