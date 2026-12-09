@@ -49,7 +49,7 @@ What launch does not isolate (they are the real thing):
 $R doctor
 ```
 
-Read-only. It checks that the process we started is alive, CDP answers on our port, the window loads this checkout's `dist/` (not another clone's), which screen shows, the checkout's commit, and that `claude auth status` and `gh auth status` pass. Exit 1 on any `FAIL`. Run it first whenever anything looks off.
+Read-only. It checks that the process we started is alive, CDP answers on our port, the window loads this checkout's `dist/` (not another clone's), or after `--app` that packaged app's own files, which screen shows, the checkout's commit, and that `claude auth status` and `gh auth status` pass. Exit 1 on any `FAIL`. Run it first whenever anything looks off.
 
 ## Drive
 

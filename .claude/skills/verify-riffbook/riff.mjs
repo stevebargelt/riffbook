@@ -3,13 +3,13 @@
 // and screenshot through the Chrome DevTools Protocol, then tear down only what was started.
 // No dependencies: Node 24's fetch and WebSocket. Run from anywhere inside the riffbook checkout.
 //
-//   riff.mjs launch [--port 9333] [--app Riffbook.app] [--audio said.wav] [--home dir]
+//   riff.mjs launch [--port 9333] [--app Riffbook.app] [--audio said.wav] [--home dir] [--seed dir]
 //                                      build, start Electron with its own userData, wait for the picker;
-//                                      --app runs a packaged build, --audio plays a WAV as the mic once,
+//                                      --app runs a packaged build (no build), --audio plays a WAV as the mic once,
 //                                      --home gives the app another home folder (no ~/.config/riffbook),
 //                                      --seed copies a folder into the fresh userData first
 //   add --web to click/type/key/wait/text/eval/shot to drive the Web view's page (the prototype)
-//   riff.mjs doctor                    is the instance up, ours, on this checkout, and logged in?
+//   riff.mjs doctor                    is the instance up, ours, on this checkout (or --app), and logged in?
 //   riff.mjs click <css> [--text s]    real mouse click at the centre of the first match (containing s)
 //   riff.mjs type <css> <text>         click the element, then insert text
 //   riff.mjs key <Enter|Escape|Tab>    press a key (add --shift for Shift)
