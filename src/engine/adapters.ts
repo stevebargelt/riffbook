@@ -55,6 +55,8 @@ export interface Keys {
   envFile(): KeyValues;
   /** Saved in Voice settings. */
   saved(): KeyValues;
+  /** Whether keys entered in Voice settings can be saved: false where nothing can encrypt them. */
+  canSave(): boolean;
   /** Saves keys entered in Voice settings, over those saved before. */
   save(change: KeyValues): void;
 }

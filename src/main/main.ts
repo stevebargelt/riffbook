@@ -83,7 +83,7 @@ function startAgentHost(): UtilityProcess {
     console.error("Riffbook could not read its saved keys", error);
   }
   // First, before anything else: the agent host waits for it.
-  host.postMessage({ type: SAVED_KEYS, keys: saved });
+  host.postMessage({ type: SAVED_KEYS, keys: saved, canSave: keys.canSave() });
   host.on(
     "message",
     (message: { type?: unknown; id?: unknown; folder?: unknown; PATH?: unknown; keys?: unknown } | null) => {

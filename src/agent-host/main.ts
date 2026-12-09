@@ -16,8 +16,8 @@ let started: { engine: SessionEngine; speechPlayer: SpeechPlayer } | undefined;
 /** Ports that came before the saved keys, linked once the engine starts. */
 const waiting: MessagePortMain[] = [];
 
-function start(saved: KeyValues): void {
-  const { adapters, speechPlayer } = realWorld(saved);
+function start(saved: KeyValues, canSave: boolean): void {
+  const { adapters, speechPlayer } = realWorld(saved, canSave);
   started = { engine: createSessionEngine(adapters, parsePlaybook(discovery)), speechPlayer };
   waiting.splice(0).forEach(link);
 }
@@ -33,10 +33,10 @@ function link(port: MessagePortMain): void {
 }
 
 process.parentPort.on("message", (event: { data: unknown; ports: MessagePortMain[] }) => {
-  const message = event.data as { type?: unknown; keys?: unknown } | null;
+  const message = event.data as { type?: unknown; keys?: unknown; canSave?: unknown } | null;
   if (message?.type === SAVED_KEYS && !started) {
     const keys = typeof message.keys === "object" && message.keys !== null ? message.keys : {};
-    return start(voiceKeys(keys as Record<string, string | undefined>));
+    return start(voiceKeys(keys as Record<string, string | undefined>), message.canSave !== false);
   }
   const [port] = event.ports;
   if (!port || message?.type !== RENDERER_PORT) return;

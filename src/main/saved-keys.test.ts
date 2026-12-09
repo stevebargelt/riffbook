@@ -67,7 +67,18 @@ describe("keys saved in Voice settings", () => {
 
     expect(store.read()).toEqual({ DEEPGRAM_API_KEY: "dg-old" });
     expect(existsSync(old)).toBe(true);
+    expect(store.canSave()).toBe(false);
     expect(() => store.save({ DEEPGRAM_API_KEY: "dg-new" })).toThrow(/cannot encrypt/);
+    expect(existsSync(path.join(appData, "keys.enc"))).toBe(false);
+  });
+
+  it("leaves a plain-JSON key file it cannot read where it is, so no key in it is lost", () => {
+    const appData = appDataDir();
+    const old = path.join(appData, "keys.json");
+    writeFileSync(old, '{"deepgram": "dg-old"');
+
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({});
+    expect(readFileSync(old, "utf8")).toBe('{"deepgram": "dg-old"');
     expect(existsSync(path.join(appData, "keys.enc"))).toBe(false);
   });
 

@@ -41,7 +41,10 @@ export const PROTOTYPE_ERROR = "prototype-error";
 // `safeStorage`), so it reads them for the agent host and saves what the owner enters there.
 // They go over the parent port, never into an environment.
 
-/** Main process to agent host, first of all: `{ type: SAVED_KEYS, keys }`. The agent host waits for it. */
+/**
+ * Main process to agent host, first of all: `{ type: SAVED_KEYS, keys, canSave }`, `canSave`
+ * false when nothing can encrypt a key here. The agent host waits for it.
+ */
 export const SAVED_KEYS = "saved-keys";
 
 /** Agent host to main process: `{ type: SAVE_KEYS, keys }`, keys entered in Voice settings. */

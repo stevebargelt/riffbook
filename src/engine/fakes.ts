@@ -27,6 +27,7 @@ import type {
   TurnEvent,
   TurnEvents,
 } from "./adapters";
+import { voiceKeys } from "./keys";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 
 /** A clock that moves only when the test calls `advance`, firing due timers in order. */
@@ -120,8 +121,16 @@ export class FakeKeys implements Keys {
     return { ...this.savedKeys };
   }
 
+  /** False to stand for a machine where nothing can encrypt a key. */
+  canSaveKeys = true;
+
+  canSave(): boolean {
+    return this.canSaveKeys;
+  }
+
+  /** Keeps only the vendor keys, trimmed and not blank, as the real store does with `voiceKeys`. */
   save(change: KeyValues): void {
-    this.savedKeys = { ...this.savedKeys, ...change };
+    this.savedKeys = { ...this.savedKeys, ...voiceKeys(change) };
   }
 
   /** The Deepgram key saved in Voice settings. */

@@ -104,7 +104,7 @@ function envFileKeys(): KeyValues {
  * and never put in `process.env`. The main process alone can encrypt saved keys: it sent the
  * agent host those saved before, and saves each change it is sent.
  */
-function keyStore(saved: KeyValues): Keys {
+function keyStore(saved: KeyValues, canSave: boolean): Keys {
   const environment = voiceKeys(process.env);
   const envFile = envFileKeys();
   let current = { ...saved };
@@ -112,6 +112,7 @@ function keyStore(saved: KeyValues): Keys {
     environment: () => ({ ...environment }),
     envFile: () => ({ ...envFile }),
     saved: () => ({ ...current }),
+    canSave: () => canSave,
     save(change) {
       current = { ...current, ...change };
       process.parentPort.postMessage({ type: SAVE_KEYS, keys: change });
@@ -121,13 +122,17 @@ function keyStore(saved: KeyValues): Keys {
 
 /**
  * App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`.
- * `savedKeys` are the keys saved in Voice settings, which the main process sends.
+ * `savedKeys` are the keys saved in Voice settings, which the main process sends, with whether it
+ * can encrypt (`canSaveKeys`) any more.
  */
-export function realWorld(savedKeys: KeyValues): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
+export function realWorld(
+  savedKeys: KeyValues,
+  canSaveKeys: boolean,
+): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
-  const storedKeys = keyStore(savedKeys);
+  const storedKeys = keyStore(savedKeys, canSaveKeys);
   const turnEvents = fluxTurnEvents({
     openSocket(url, protocols, on) {
       const socket = new WebSocket(url, protocols);

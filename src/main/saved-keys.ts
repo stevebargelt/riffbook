@@ -22,13 +22,14 @@ export const OLD_KEYS_FILE = "keys.json";
 
 /**
  * The saved keys in `appData`. `read` gives them, first moving any plain-JSON file an earlier
- * Riffbook left into the encrypted one and removing it. `save` writes them over those saved
- * before, encrypted; with no encryption to be had it saves nothing and says why.
+ * Riffbook left into the encrypted one and removing it (a `keys.json` it cannot read is left as
+ * it is). `save` writes them over those saved before, encrypted; with no encryption to be had
+ * (`canSave` is false) it saves nothing and says why.
  */
 export function savedKeys(
   appData: string,
   encryption: Encryption,
-): { read(): KeyValues; save(change: KeyValues): void } {
+): { read(): KeyValues; canSave(): boolean; save(change: KeyValues): void } {
   const file = path.join(appData, SAVED_KEYS_FILE);
   const oldFile = path.join(appData, OLD_KEYS_FILE);
 
@@ -54,6 +55,8 @@ export function savedKeys(
       const saved = readEncrypted();
       if (!existsSync(oldFile)) return saved;
       const old = readOldKeys(oldFile);
+      // Left in place, untouched, when it cannot be read: the keys in it are not lost.
+      if (old === undefined) return saved;
       const merged = { ...old, ...saved };
       // Left in place, still plain, only when it cannot be encrypted: the keys are not lost.
       if (!encryption.isEncryptionAvailable()) return merged;
@@ -61,14 +64,18 @@ export function savedKeys(
       rmSync(oldFile, { force: true });
       return merged;
     },
+    canSave: () => encryption.isEncryptionAvailable(),
     save(change) {
       write({ ...readEncrypted(), ...voiceKeys(change) });
     },
   };
 }
 
-/** The keys in an earlier Riffbook's `keys.json`: `deepgram`, `azureSpeech` and `azureRegion`. */
-function readOldKeys(file: string): KeyValues {
+/**
+ * The keys in an earlier Riffbook's `keys.json`: `deepgram`, `azureSpeech` and `azureRegion`.
+ * Undefined when the file cannot be read as JSON.
+ */
+function readOldKeys(file: string): KeyValues | undefined {
   try {
     const old = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -78,6 +85,6 @@ function readOldKeys(file: string): KeyValues {
       AZURE_SPEECH_REGION: text(old.azureRegion),
     });
   } catch {
-    return {};
+    return undefined;
   }
 }

@@ -21,6 +21,15 @@ describe("~/.config/riffbook/.env", () => {
     });
   });
 
+  it("drops a comment after a quoted value, and the quotes with it", () => {
+    expect(parseEnvFile("AZURE_SPEECH_KEY=\"az 456\" # key 1\nAZURE_SPEECH_REGION='eastus'  # mine")).toEqual(
+      {
+        AZURE_SPEECH_KEY: "az 456",
+        AZURE_SPEECH_REGION: "eastus",
+      },
+    );
+  });
+
   it("lets a later line win", () => {
     expect(parseEnvFile("DEEPGRAM_API_KEY=old\nDEEPGRAM_API_KEY=new\n")).toEqual({ DEEPGRAM_API_KEY: "new" });
   });

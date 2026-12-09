@@ -56,20 +56,26 @@ export function azureSpeechKey(keys: Keys): { key: string; region: string } | un
 /** What Voice settings shows for the Deepgram key. */
 export function deepgramKeyStatus(keys: Keys): KeyStatus {
   return status(
+    keys,
     winner(keys, DEEPGRAM)?.source,
-    `No Deepgram key: set DEEPGRAM_API_KEY in ${KEY_FILE} or the environment, or enter it here.`,
+    `No Deepgram key: set DEEPGRAM_API_KEY in ${KEY_FILE} or the environment`,
+    "enter it here",
   );
 }
 
 /** What Voice settings shows for the Azure Speech key and region. */
 export function azureSpeechKeyStatus(keys: Keys): KeyStatus {
   return status(
+    keys,
     winner(keys, AZURE)?.source,
-    `No Azure Speech key: set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in ${KEY_FILE} or the environment, or enter them here.`,
+    `No Azure Speech key: set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in ${KEY_FILE} or the environment`,
+    "enter them here",
   );
 }
 
-function status(source: KeySource | undefined, missing: string): KeyStatus {
+/** Where nothing can encrypt a key, none can be entered here, and a missing key's note says so. */
+function status(keys: Keys, source: KeySource | undefined, missing: string, enter: string): KeyStatus {
+  const canSave = keys.canSave();
   const note =
     source === "environment"
       ? "from the environment"
@@ -77,6 +83,8 @@ function status(source: KeySource | undefined, missing: string): KeyStatus {
         ? `from ${KEY_FILE}`
         : source === "saved"
           ? "saved"
-          : missing;
-  return { source, editable: source === undefined || source === "saved", note };
+          : canSave
+            ? `${missing}, or ${enter}.`
+            : `${missing}; Riffbook cannot encrypt a key entered here.`;
+  return { source, editable: canSave && (source === undefined || source === "saved"), note };
 }

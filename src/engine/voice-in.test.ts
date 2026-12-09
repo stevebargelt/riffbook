@@ -546,6 +546,23 @@ describe("Session engine: where the voice keys come from", () => {
     });
   });
 
+  it("lets no key be entered where nothing can encrypt it, and says so", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    fakes.keys.canSaveKeys = false;
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+
+    engine.setDeepgramKey("typed");
+    engine.setAzureSpeechKey("typed", "westus");
+
+    expect(fakes.keys.savedKeys).toEqual({});
+    expect(engine.viewModel().voice.keys.deepgram).toEqual({
+      source: undefined,
+      editable: false,
+      note: "No Deepgram key: set DEEPGRAM_API_KEY in ~/.config/riffbook/.env or the environment; Riffbook cannot encrypt a key entered here.",
+    });
+    expect(engine.viewModel().voice.keys.azureSpeech.editable).toBe(false);
+  });
+
   it("names both ways to set a missing key", () => {
     const fakes = createFakeAdapters({ startAt: 0 });
     const engine = createSessionEngine(fakes.adapters, DISCOVERY);

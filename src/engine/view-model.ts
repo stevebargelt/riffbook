@@ -166,9 +166,9 @@ export interface ViewModel {
   voice: {
     settings: VoiceSettings;
     mic: MicState;
-    /** Whether a Deepgram key is stored. The key itself never leaves the agent host. */
+    /** Whether a Deepgram key is set anywhere (see `keys`). The key itself never leaves the agent host. */
     hasDeepgramKey: boolean;
-    /** Whether an Azure Speech key and region are stored; the key never leaves the agent host. */
+    /** Whether an Azure Speech key and region are set together anywhere; the key never leaves the agent host. */
     hasAzureSpeechKey: boolean;
     /** Where each key comes from, for Voice settings. */
     keys: { deepgram: KeyStatus; azureSpeech: KeyStatus };

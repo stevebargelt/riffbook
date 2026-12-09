@@ -155,7 +155,7 @@ describe("handing the renderer's port from process to process", () => {
 
     expect(hostPosts).toEqual([
       // The keys saved in Voice settings come first: there are none yet.
-      [{ type: SAVED_KEYS, keys: {} }],
+      [{ type: SAVED_KEYS, keys: {}, canSave: true }],
       [{ type: RENDERER_PORT }, ["host-end-1"]],
       [{ type: RENDERER_PORT }, ["host-end-2"]],
     ]);
@@ -205,6 +205,20 @@ describe("handing the renderer's port from process to process", () => {
     const first = port.sent[0] as { viewModel: ViewModel };
     expect(first.viewModel.voice.keys.deepgram).toMatchObject({ source: "saved", editable: true });
     expect(JSON.stringify(port.sent)).not.toContain("dg-saved");
+  });
+
+  it("the agent host lets no key be entered in Voice settings when the main process cannot encrypt one", () => {
+    const host = runAgentHost({ savedKeys: null });
+    const port = host.rendererPort();
+    host.parentSends({ type: SAVED_KEYS, keys: {}, canSave: false });
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    expect(host.toParent).toEqual([]);
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.keys.deepgram).toMatchObject({ source: undefined, editable: false });
+    expect(last.viewModel.voice.keys.deepgram.note).toMatch(/cannot encrypt/);
   });
 
   it("the agent host hands the Deepgram key the owner enters to the main process to save, and writes no key itself", () => {
