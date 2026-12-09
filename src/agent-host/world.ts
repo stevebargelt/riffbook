@@ -1,8 +1,7 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
 // agent host that reads the clock, the console, the environment, the network and the
-// owner's files. The issue tracker is not built yet. The prototype runner makes the Session's
-// worktree and starts its prototype from the template, and asks the main process to run its
-// dev server.
+// owner's files. The prototype runner makes the Session's worktree and starts its prototype
+// from the template, and asks the main process to run its dev server.
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,6 +24,7 @@ import {
 import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
 import { fluxTurnEvents } from "./flux";
+import { ghIssueTracker } from "./gh-issues";
 import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
@@ -182,9 +182,8 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
       cwd: home(),
       prototypesDir: worktreesDir,
     }),
-    issues: {
-      createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
-    },
+    // The Spec and its Tickets, in the Project's repo, through the owner's `gh`.
+    issues: ghIssueTracker(gh),
     // The Session's worktree, made, started from Riffbook's prototype template, pushed and handed
     // to the Job; then the main process runs its dev server, sandboxed.
     prototypes: {

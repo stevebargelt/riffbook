@@ -1,7 +1,15 @@
 // What the renderer draws, and all it ever receives: plain data, never raw agent events.
 // Text is data too: the renderer sets it as text, never as HTML.
 
-import type { Decision, ProjectRef, QuestionTag, SessionState, TranscriptEntry } from "./adapters";
+import type {
+  Decision,
+  FiledSpec,
+  FiledTicket,
+  ProjectRef,
+  QuestionTag,
+  SessionState,
+  TranscriptEntry,
+} from "./adapters";
 
 export type { ProjectRef, SessionState };
 
@@ -62,6 +70,17 @@ export interface JobView {
 
 /** An override or pin the owner made, as the Decisions tab shows it. */
 export type DecisionView = Decision;
+
+/**
+ * Something a Job wants to send off the Mac, waiting on the owner's on-screen confirm: creating the
+ * Spec issue, or filing a Ticket under it and releasing it to the agent runner. Never by voice.
+ */
+export interface ConfirmView {
+  id: string;
+  kind: "spec" | "ticket";
+  title: string;
+  body: string;
+}
 
 export type Screen =
   /** The Project picker, listing the apps in home's `AGENTS.md`: Riffbook opens here. */
@@ -131,6 +150,12 @@ export type Screen =
         decisions: DecisionView[];
         /** The Skill the Interviewer runs, and whether the owner pinned it; null before the first turn. */
         interviewer: { skill: string; pinned: boolean } | null;
+        /** The Spec tab, read-only: the Session's Spec issue as filed, or null before it is. */
+        spec: FiledSpec | null;
+        /** The Tickets filed under the Spec, oldest first. */
+        tickets: FiledTicket[];
+        /** What waits on the owner's on-screen confirm, oldest first. */
+        confirms: ConfirmView[];
       };
       /**
        * The Web view: the running prototypes whose dev server answers, oldest first. A rail while

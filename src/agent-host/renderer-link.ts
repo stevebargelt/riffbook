@@ -28,7 +28,11 @@ export type RendererMessage =
   | { type: "create-new-project" }
   | { type: "show-project" }
   | { type: "new-session" }
-  | { type: "open-session"; id: string };
+  | { type: "open-session"; id: string }
+  /** The owner clicked an on-screen confirm: file the Spec or Ticket it shows. */
+  | { type: "confirm"; id: string }
+  /** The owner turned an on-screen confirm down. */
+  | { type: "decline"; id: string };
 
 /** What the agent host sends the renderer: the view model, and the agent's voice to play. */
 export type HostMessage = { type: "view-model"; viewModel: ViewModel } | SpeechMessage;
@@ -108,6 +112,10 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
       return engine.newSession();
     case "open-session":
       return engine.openSession(message.id);
+    case "confirm":
+      return void engine.confirm(message.id);
+    case "decline":
+      return engine.decline(message.id);
   }
 }
 
@@ -139,7 +147,9 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
     case "pick-project":
       return typeof path === "string" ? { type: "pick-project", path } : undefined;
     case "open-session":
-      return typeof id === "string" ? { type: "open-session", id } : undefined;
+    case "confirm":
+    case "decline":
+      return typeof id === "string" ? { type: message.type, id } : undefined;
     case "name-new-project":
       return typeof name === "string" && typeof whatItIs === "string"
         ? { type: "name-new-project", name, whatItIs }

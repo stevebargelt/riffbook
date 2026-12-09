@@ -261,14 +261,61 @@ export class FakeJobs implements Jobs {
   }
 }
 
-/** Numbers issues from 1, as a new GitHub repo would. */
-export class FakeIssueTracker implements IssueTracker {
-  readonly issues: Array<NewIssue & { number: number }> = [];
+/** One issue as the fake tracker holds it. */
+export interface FakeIssue extends NewIssue {
+  repo: string;
+  number: number;
+  comments: string[];
+  /** The issues filed as its sub-issues, in the order they were added. */
+  subIssues: number[];
+}
 
-  async createIssue(issue: NewIssue): Promise<{ number: number }> {
-    const number = this.issues.length + 1;
-    this.issues.push({ number, ...issue, labels: [...issue.labels] });
+/**
+ * GitHub's issues, held in memory: numbers issues from 1 in each repo, as a new GitHub repo
+ * would. Like the real one, a call about an issue the repo does not have rejects, as does making
+ * an issue a sub-issue of itself or of a second parent. Set `failing` to make every call reject.
+ */
+export class FakeIssueTracker implements IssueTracker {
+  readonly issues: FakeIssue[] = [];
+  failing: string | null = null;
+
+  async createIssue(repo: string, issue: NewIssue): Promise<{ number: number }> {
+    this.check();
+    const number = this.issues.filter((i) => i.repo === repo).length + 1;
+    this.issues.push({ repo, number, ...issue, labels: [...issue.labels], comments: [], subIssues: [] });
     return { number };
+  }
+
+  async editIssue(repo: string, number: number, change: { title: string; body: string }): Promise<void> {
+    Object.assign(this.issue(repo, number), change);
+  }
+
+  async comment(repo: string, number: number, body: string): Promise<void> {
+    this.issue(repo, number).comments.push(body);
+  }
+
+  async addSubIssue(repo: string, parent: number, child: number): Promise<void> {
+    const of = this.issue(repo, parent);
+    this.issue(repo, child);
+    if (parent === child || this.issues.some((i) => i.repo === repo && i.subIssues.includes(child)))
+      throw new Error(`#${child} cannot be a sub-issue of #${parent}`);
+    of.subIssues.push(child);
+  }
+
+  async addLabels(repo: string, number: number, labels: string[]): Promise<void> {
+    const issue = this.issue(repo, number);
+    issue.labels = [...new Set([...issue.labels, ...labels])];
+  }
+
+  private check(): void {
+    if (this.failing !== null) throw new Error(this.failing);
+  }
+
+  private issue(repo: string, number: number): FakeIssue {
+    this.check();
+    const found = this.issues.find((i) => i.repo === repo && i.number === number);
+    if (!found) throw new Error(`no issue #${number} in ${repo}`);
+    return found;
   }
 }
 
