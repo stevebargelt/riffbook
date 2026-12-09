@@ -39,7 +39,12 @@
     "asar": true,
     "asarUnpack": [
       "node_modules/@anthropic-ai/claude-agent-sdk/**",
-      "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**"
+      "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
+      "node_modules/@anthropic-ai/sandbox-runtime/**",
+      "node_modules/@pondwader/socks5-server/**",
+      "node_modules/commander/**",
+      "node_modules/node-forge/**",
+      "node_modules/zod/**"
     ],
     "directories": {
       "output": "release"

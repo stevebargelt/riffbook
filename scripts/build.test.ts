@@ -713,11 +713,12 @@ describe("handing the renderer's port from process to process", () => {
     const sdk = standInAgentSdk();
     const home = ownerHome();
     const bin = tempDir("riffbook-bin-");
-    // Stands in for git: logs its arguments and folder, knows no branch yet, and makes the worktree folder.
+    // Stands in for git: logs its arguments and folder, knows an earlier Session 4's branch on origin
+    // (#78) but not this Session's, and makes the worktree folder.
     writeFileSync(
       path.join(bin, "git"),
       '#!/bin/sh\necho "$* in $PWD, GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$HOME/git.log"\n' +
-        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; log) echo "chore: later merge";; esac\n',
+        'case "$1" in for-each-ref) echo refs/remotes/origin/riffbook/4;; rev-parse) exit 1;; worktree) mkdir -p "$6";; log) echo "chore: later merge";; esac\n',
       { mode: 0o755 },
     );
     // Stands in for gh: one pull request merged into main.
@@ -742,6 +743,8 @@ describe("handing the renderer's port from process to process", () => {
     });
     typeTurn("A tiny plant-watering app");
     const sessionId = lastViewModel().session.id;
+    // Numbered past the earlier Session's branch the owner's git knows of, whatever the app data holds (#78).
+    expect(sessionId).toBe("5");
 
     await sdk.queries[1]!.tools.start_job!({
       skill: "mattpocock-skills:prototype",
@@ -755,9 +758,12 @@ describe("handing the renderer's port from process to process", () => {
     const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8") : "");
     await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
     expect(log()).toBe(
-      `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
-        // Started from main as it is on GitHub now (#37).
-        `fetch origin main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+      // The new Session was numbered past every earlier Session's branch, here or on origin (#78).
+      `for-each-ref --format=%(refname) refs/heads/riffbook/ refs/remotes/origin/riffbook/ in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        // Started from main as it is on GitHub now (#37), with origin's Session branches, none of them this one's (#78).
+        `fetch origin main +refs/heads/riffbook/*:refs/remotes/origin/riffbook/* in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `rev-parse --verify --quiet refs/remotes/origin/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `worktree add --no-track -b riffbook/${sessionId} ${worktree} origin/main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `ls-tree --name-only HEAD -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `add -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
@@ -910,6 +916,57 @@ describe("handing the renderer's port from process to process", () => {
     ]);
   });
 
+  it("the agent host tells a prototype Job when origin already has its branch from an earlier Session, and asks for no dev server (#78)", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome();
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for git: no local branch, but origin has this Session's branch, pushed from another Mac.
+    writeFileSync(
+      path.join(bin, "git"),
+      '#!/bin/sh\necho "$*" >> "$HOME/git.log"\n' +
+        'case "$1 $4" in "rev-parse refs/remotes/"*) exit 0;; rev-parse*) exit 1;; worktree*) mkdir -p "$6";; esac\n',
+      { mode: 0o755 },
+    );
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const { typeTurn, lastViewModel, host } = sessionHost(sdk, {
+      HOME: home,
+      SHELL: shell,
+      PATH: "/usr/bin:/bin",
+    });
+    typeTurn("A tiny plant-watering app");
+    const sessionId = lastViewModel().session.id;
+
+    await sdk.queries[1]!.tools.start_job!({
+      skill: "mattpocock-skills:prototype",
+      purpose: "the watering screen",
+      by_owner: false,
+    });
+
+    const builder = sdk.queries[2]!;
+    expect(await builder.nextInput()).toMatchObject({
+      message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
+    });
+    // Its Job hears why, so it can tell the owner to start a new Session, rather than wait in silence.
+    expect(await builder.nextInput()).toMatchObject({
+      message: {
+        content: expect.stringContaining(
+          `origin already has the branch riffbook/${sessionId}, from an earlier Session, so Riffbook leaves it alone: start a new Session for this prototype`,
+        ),
+      },
+    });
+    const log = readFileSync(path.join(home, "git.log"), "utf8");
+    expect(log).not.toMatch(/^worktree /m);
+    expect(log).not.toMatch(/^push /m);
+    expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_START)).toEqual([]);
+  });
+
   it("the agent host asks for no dev server for a prototype Job stopped before its worktree is pushed", async () => {
     const sdk = standInAgentSdk();
     const home = ownerHome();
@@ -1032,9 +1089,38 @@ describe("packaging the Mac app", () => {
     expect(pkg.build.asarUnpack).toEqual([
       "node_modules/@anthropic-ai/claude-agent-sdk/**",
       "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
+      // The sandbox runtime and what it loads: the next test reads why.
+      "node_modules/@anthropic-ai/sandbox-runtime/**",
+      "node_modules/@pondwader/socks5-server/**",
+      "node_modules/commander/**",
+      "node_modules/node-forge/**",
+      "node_modules/zod/**",
     ]);
     const agentHost = readFileSync(path.join(outdir, "agent-host.js"), "utf8");
     expect(agentHost).toContain('require("@anthropic-ai/claude-agent-sdk")');
+  });
+
+  it("unpacks the sandbox runtime and every package it loads from app.asar, so srt and the files it finds beside itself are outside the archive", () => {
+    // What srt loads, read from the installed packages, so a new dependency of it fails here.
+    const loaded = new Set<string>();
+    // Node's lookup: the nearest node_modules above `from` that holds the package.
+    const folderOf = (name: string, from: string): string => {
+      const candidate = path.join(from, "node_modules", name);
+      if (existsSync(path.join(candidate, "package.json"))) return realpathSync(candidate);
+      if (path.dirname(from) === from) throw new Error(`${name} is not installed`);
+      return folderOf(name, path.dirname(from));
+    };
+    const visit = (name: string, from: string) => {
+      const folder = folderOf(name, from);
+      if (loaded.has(name)) return;
+      loaded.add(name);
+      const { dependencies = {} } = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8"));
+      for (const dependency of Object.keys(dependencies)) visit(dependency, folder);
+    };
+    visit("@anthropic-ai/sandbox-runtime", root);
+
+    expect(loaded.size).toBeGreaterThan(1);
+    for (const name of loaded) expect(pkg.build.asarUnpack).toContain(`node_modules/${name}/**`);
   });
 });
 
@@ -1625,12 +1711,26 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
         cwd: folder,
         env: { ELECTRON_RUN_AS_NODE: "1", PATH: "/opt/homebrew/bin:/usr/bin:/bin", HOME: "/Users/owner" },
       });
+      // srt makes its proxy's socket in its own temp folder, TMPDIR: one Riffbook has made for
+      // this command, short enough for a socket's path on macOS (104 bytes), and outside what the
+      // command may write. The command's own temp folder (srt hands it as TMPDIR, `/tmp/claude`
+      // unless told) is one Riffbook has made inside that, the one other place it may write.
+      const { TMPDIR, CLAUDE_CODE_TMPDIR } = run.options.env;
+      expect(statSync(TMPDIR!).isDirectory()).toBe(true);
+      expect(Buffer.byteLength(path.join(TMPDIR!, "srt-mux-99999-zz.sock"))).toBeLessThan(104);
+      expect(statSync(CLAUDE_CODE_TMPDIR!).isDirectory()).toBe(true);
+      expect(path.dirname(CLAUDE_CODE_TMPDIR!)).toBe(TMPDIR);
       expect(run.settings).toMatchObject({
         // Riffbook's own keys, in Electron's userData folder, are hidden from it.
-        filesystem: { allowWrite: [folder], denyWrite: [], denyRead: expect.arrayContaining(["/userData"]) },
+        filesystem: {
+          allowWrite: [folder, CLAUDE_CODE_TMPDIR],
+          denyWrite: [],
+          denyRead: expect.arrayContaining(["/userData"]),
+        },
         network: { allowedDomains: [], allowLocalBinding: true },
       });
     }
+    expect(vite!.options.env.TMPDIR).not.toBe(tsc!.options.env.TMPDIR);
     const viteArgs = vite!.args.slice(vite!.args.indexOf("--") + 1);
     expect(viteArgs.slice(0, 4)).toEqual([
       path.join(folder, "node_modules", ".bin", "vite"),
@@ -1671,6 +1771,54 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     await vi.waitFor(() => expect(child.spawned).toHaveLength(4));
     host.emit("exit", 1);
     expect(child.spawned.slice(2).map((run) => run.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
+  });
+
+  it("the packaged main process runs the sandbox's srt unpacked beside app.asar, not the one inside it", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const resources = tempDir("riffbook-resources-");
+    // The sandbox runtime as electron-builder lays it out: inside app.asar (here a plain folder)
+    // and unpacked beside it.
+    for (const archive of ["app.asar", "app.asar.unpacked"]) {
+      const runtime = path.join(resources, archive, "node_modules", "@anthropic-ai", "sandbox-runtime");
+      mkdirSync(path.join(runtime, "dist"), { recursive: true });
+      writeFileSync(
+        path.join(runtime, "package.json"),
+        JSON.stringify({ name: "@anthropic-ai/sandbox-runtime", type: "module" }),
+      );
+      writeFileSync(path.join(runtime, "dist", "cli.js"), "");
+    }
+    const child = standInSpawn();
+    const { forks } = await runMain(
+      [],
+      { "node:child_process": child.module },
+      "/userData",
+      path.join(resources, "app.asar", "dist", "main.js"),
+    );
+
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(child.spawned).toHaveLength(2));
+
+    for (const run of child.spawned) {
+      expect(run.args[0]).toBe(
+        path.join(
+          resources,
+          "app.asar.unpacked",
+          "node_modules",
+          "@anthropic-ai",
+          "sandbox-runtime",
+          "dist",
+          "cli.js",
+        ),
+      );
+      // Nothing else the outside program is given (Node, its arguments, its folder, its
+      // environment, srt's rules) points inside the archive either.
+      const given = [run.command, ...run.args, run.options.cwd, ...Object.values(run.options.env)];
+      for (const value of [...given, JSON.stringify(run.settings)]) {
+        expect(value).not.toMatch(/[\\/]app\.asar[\\/]/);
+      }
+    }
   });
 });
 
@@ -1859,6 +2007,8 @@ async function runMain(
   standIns: Record<string, unknown> = {},
   /** Electron's userData folder; `/userData`, never written to, by default. */
   userData = "/userData",
+  /** Where the bundle sits; the repo's `dist/`, where the packages are in node_modules, by default. */
+  filename = path.join(root, "dist", "main.js"),
 ) {
   const hostPosts: unknown[][] = [];
   const pagePosts: unknown[][] = [];
@@ -2021,8 +2171,7 @@ async function runMain(
         execPath: "/Applications/Riffbook.app/electron",
       },
       console,
-      // Where the bundle sits in the repo, so it finds the packages in node_modules.
-      __filename: path.join(root, "dist", "main.js"),
+      __filename: filename,
       setImmediate,
       URL,
     },
