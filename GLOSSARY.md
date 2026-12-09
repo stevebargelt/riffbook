@@ -37,7 +37,7 @@ _Avoid_: orchestrator, router
 
 **Spec**: what a **Session** decides should be built: one issue in the **Project**'s tracker, rewritten as the Session goes.
 
-**Ticket**: one buildable slice of a **Spec**, filed under it as soon as it is settled. It is released to the agent runner once nothing in its area is still being prototyped, or when the owner releases it; until then it is held.
+**Ticket**: one buildable slice of a **Spec**, filed under it as soon as it is settled. It is released to the agent runner once nothing in its area is still being prototyped, or when the owner releases it; one filed while its area's prototype runs is held until then.
 
 **Interview pane**: the live transcript of a **Session**, both sides, with the controls for talking and typing.
 

@@ -81,6 +81,12 @@ export interface ConfirmView {
   kind: "spec" | "ticket";
   title: string;
   body: string;
+  /**
+   * The purpose of the running prototype Job whose area a Ticket is in: confirmed while that Job
+   * runs, it is filed held, without `ready-for-agent`. Null for a Spec, a Ticket in no prototype's
+   * area, and once that Job has stopped.
+   */
+  prototype: string | null;
 }
 
 export type Screen =

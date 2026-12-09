@@ -264,7 +264,7 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
     ),
     tool(
       "ticket",
-      "File ONE settled Ticket under the Spec (a clear question, acceptance criteria, no open decision): its title and body in Markdown. It goes on screen for the owner to confirm; then it is filed as a sub-issue of the Spec, released to the agent runner and announced aloud. Refused until the Spec is filed. A spoken yes never files it.",
+      "File ONE settled Ticket under the Spec (a clear question, acceptance criteria, no open decision): its title and body in Markdown. It goes on screen for the owner to confirm; then it is filed as a sub-issue of the Spec, released to the agent runner (or held, when it is in a running prototype's area) and announced aloud. Refused until the Spec is filed. A spoken yes never files it.",
       {
         title: z.string(),
         body: z.string(),

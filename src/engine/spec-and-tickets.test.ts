@@ -52,7 +52,7 @@ describe("the Spec", () => {
 
     expect(interviewer().calls.writeSpec(SPEC)).toEqual({ ok: true });
     expect(issues()).toEqual([]);
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC }]);
+    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC, prototype: null }]);
 
     await click("spec");
 
@@ -111,7 +111,13 @@ describe("the Spec", () => {
     interviewer().calls.writeSpec({ ...SPEC, body: "## Problem\n\nPlants die. Often." });
 
     expect(confirms()).toEqual([
-      { id: expect.any(String), kind: "spec", ...SPEC, body: "## Problem\n\nPlants die. Often." },
+      {
+        id: expect.any(String),
+        kind: "spec",
+        ...SPEC,
+        body: "## Problem\n\nPlants die. Often.",
+        prototype: null,
+      },
     ]);
     await click("spec");
     expect(issues()).toHaveLength(1);
@@ -238,7 +244,7 @@ describe("the Spec", () => {
     await click("spec");
     expect(issues()).toEqual([]);
     expect(session(engine).interview.notice).toBe("Could not create the Spec: HTTP 404: Not Found");
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC }]);
+    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC, prototype: null }]);
 
     fakes.issues.failing = null;
     await click("spec");
@@ -273,7 +279,7 @@ describe("Tickets", () => {
     engine.typedTurn("yes");
     await settle();
     expect(issues()).toHaveLength(1);
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "ticket", ...TICKET }]);
+    expect(confirms()).toEqual([{ id: expect.any(String), kind: "ticket", ...TICKET, prototype: null }]);
 
     await click("ticket");
 

@@ -619,6 +619,54 @@ describe("a Ticket held while its prototype runs", () => {
     expect(ticket().labels).toEqual(["ready-for-agent"]);
   });
 
+  it("says on its confirm which prototype it waits on, and no longer once that Job stops", async () => {
+    const { engine, conductor, interviewer } = await withPrototypeAndSpec();
+    interviewer().calls.fileTicket({ ...TICKET, prototype: "The watering screen." });
+    const confirm = () => session(engine).work.confirms.find((c) => c.kind === "ticket");
+    expect(confirm()).toMatchObject({ prototype: "the watering screen" });
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    expect(confirm()).toMatchObject({ prototype: null });
+  });
+
+  it("is released at the next build check when Riffbook quit while its prototype ran", async () => {
+    const { fakes, file, ticket, kept } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    // Riffbook quits: its Jobs end with the agent host, and a new engine starts on the same app data.
+    const restarted = createSessionEngine(fakes.adapters, DISCOVERY);
+    expect(ticket().labels).toEqual([]);
+
+    const check = await restarted.checkBuild();
+
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+    expect(kept()).toMatchObject({ state: "Building", tickets: [{ number: 2, released: true }] });
+    expect(check.building).toBe(true);
+  });
+
+  it("is released at the next build check when GitHub refused its label as its prototype stopped", async () => {
+    const { engine, fakes, conductor, file, ticket } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    const addLabels = fakes.issues.addLabels.bind(fakes.issues);
+    fakes.issues.addLabels = () => Promise.reject(new Error("HTTP 502"));
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    await settle();
+
+    // Still refused: the check says to look again, and the Ticket stays held.
+    expect(await engine.checkBuild()).toMatchObject({ building: true });
+    expect(ticket().labels).toEqual([]);
+
+    fakes.issues.addLabels = addLabels;
+    await engine.checkBuild();
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+  });
+
+  it("stays held through a build check while its prototype runs", async () => {
+    const { engine, file, ticket } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    await engine.checkBuild();
+    expect(ticket().labels).toEqual([]);
+  });
+
   it("is said aloud when it is released", async () => {
     const { engine, fakes, conductor, file } = await withPrototypeAndSpec();
     await file("the watering screen");

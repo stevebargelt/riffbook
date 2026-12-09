@@ -221,8 +221,6 @@ interface Sitting {
   halted: boolean;
   /** What Jobs want filed, waiting on the owner's on-screen confirm; dropped when they leave. */
   confirms: ConfirmView[];
-  /** The prototype purpose each Ticket confirm names (its area), by confirm id; null for none. */
-  ticketAreas: Map<string, string | null>;
   /**
    * The id of the Job whose prototype the Web view shows: the first to answer, until the owner
    * switches. When it stops, the oldest prototype left is shown.
@@ -309,7 +307,6 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     cueing: false,
     halted: false,
     confirms: [],
-    ticketAreas: new Map(),
     shownPrototype: null,
   });
 
@@ -572,6 +569,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const running = (sitting: Sitting) => sitting.jobs.filter((r) => r.status === "running");
 
+  /** The running prototype Job with this purpose, if there is one. */
+  const prototypeRuns = (sitting: Sitting, purpose: string): JobRecord | undefined =>
+    running(sitting).find((r) => r.prototype && samePurpose(r.purpose, purpose));
   /** The running prototypes whose dev server answers, oldest first: the Web view's tabs. */
   const inWebView = (sitting: Sitting) => running(sitting).filter((r) => r.prototype?.url);
   /** The prototype the Web view shows: the owner's pick, or the oldest left once it stops. */
@@ -603,9 +603,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       // What the Job wrote before it stopped lands on the branch too.
       savePrototype(job);
       job.prototype.running.stop();
-      // Its held Tickets wait on it no more.
+      // Its held Tickets wait on it no more, and a Ticket confirmed from now on is not held.
       const { purpose } = job;
       void releaseHeld(job.prototype.session, (t) => samePurpose(t.held!, purpose));
+      sitting.confirms = sitting.confirms.map((c) =>
+        c.prototype !== null && samePurpose(c.prototype, purpose) ? { ...c, prototype: null } : c,
+      );
     }
     const unheard = sitting.questions.some(
       (q) => q.id === sitting.suggestion && q.owner === job.id && !q.asked,
@@ -722,18 +725,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         const ticket = { title: oneLine(title), body: body.trim() };
         if (ticket.title === "" || ticket.body === "")
           return { ok: false, error: "A Ticket needs a title and a body." };
-        const area = prototype?.trim() || null;
+        const named = prototype?.trim() || null;
         const prototypesNow = running(sitting).filter((r) => r.prototype);
-        if (area !== null && !prototypesNow.some((r) => samePurpose(r.purpose, area))) {
+        const area = named === null ? null : prototypesNow.find((r) => samePurpose(r.purpose, named));
+        if (area === undefined) {
           const list = prototypesNow.map((r) => `"${r.purpose}"`).join(", ") || "none";
           return {
             ok: false,
-            error: `No prototype for "${area}" is running. Running prototypes: ${list}. Give one of them, or null when the Ticket is in none of their areas.`,
+            error: `No prototype for "${named}" is running. Running prototypes: ${list}. Give one of them, or null when the Ticket is in none of their areas.`,
           };
         }
-        const id = `confirm-${++confirmSeq}`;
-        sitting.confirms.push({ id, kind: "ticket", ...ticket });
-        sitting.ticketAreas.set(id, area);
+        sitting.confirms.push({
+          id: `confirm-${++confirmSeq}`,
+          kind: "ticket",
+          ...ticket,
+          prototype: area?.purpose ?? null,
+        });
         changed();
         return { ok: true };
       },
@@ -914,7 +921,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
     const waiting = sitting.confirms.find((c) => c.kind === "spec");
     if (waiting) Object.assign(waiting, spec);
-    else sitting.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "spec", ...spec });
+    else sitting.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "spec", ...spec, prototype: null });
     changed();
     return { ok: true };
   };
@@ -972,7 +979,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       work.draft = null;
       const sitting = openSitting(record);
       if (sitting && !sitting.confirms.some((c) => c.kind === "spec"))
-        sitting.confirms.unshift({ id: `confirm-${++confirmSeq}`, kind: "spec", ...latest });
+        sitting.confirms.unshift({ id: `confirm-${++confirmSeq}`, kind: "spec", ...latest, prototype: null });
       report(record, `Could not create the Spec: ${errorText(error)}`);
     } finally {
       work.busy = false;
@@ -1055,11 +1062,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     } catch (error) {
       // Nothing was made: the confirm comes back, for the owner to try again.
       const sitting = openSitting(record);
-      if (sitting) {
-        const id = `confirm-${++confirmSeq}`;
-        sitting.confirms.push({ id, kind: "ticket", ...ticket });
-        sitting.ticketAreas.set(id, area);
-      }
+      sitting?.confirms.push({
+        id: `confirm-${++confirmSeq}`,
+        kind: "ticket",
+        ...ticket,
+        prototype: area !== null && prototypeRuns(sitting, area) ? area : null,
+      });
       report(record, `Could not file the Ticket "${ticket.title}": ${errorText(error)}`);
       return;
     }
@@ -1077,10 +1085,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     try {
       await adapters.issues.addSubIssue(projectPath, spec.number, number);
       const sitting = openSitting(record);
-      held =
-        area === null || !sitting
-          ? undefined
-          : running(sitting).find((r) => r.prototype && samePurpose(r.purpose, area));
+      held = area === null || !sitting ? undefined : prototypeRuns(sitting, area);
       if (!held) await adapters.issues.addLabels(projectPath, number, [READY_FOR_AGENT]);
     } catch (error) {
       keep(null);
@@ -1209,10 +1214,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   let checking: Promise<BuildCheck> | undefined;
   const checkBuild = async (): Promise<BuildCheck> => {
     const open = place.kind === "session" ? place.record : undefined;
-    const followed = listProjects()
-      .flatMap((project) => appData.sessions(project.path).map((record) => ({ project, record })))
-      .map((it) => (open && sessionKey(open) === sessionKey(it.record) ? { ...it, record: open } : it))
-      .filter(({ record }) => record.state !== "Done" && released(record).length > 0);
+    const sessions = () =>
+      listProjects()
+        .flatMap((project) => appData.sessions(project.path).map((record) => ({ project, record })))
+        .map((it) => (open && sessionKey(open) === sessionKey(it.record) ? { ...it, record: open } : it));
+    // A held Ticket whose prototype no longer runs (Riffbook quit while it ran, or GitHub refused
+    // its label when its Job stopped) is released now; one GitHub refuses again waits for the next check.
+    const stranded = (record: SessionRecord) => {
+      const sitting = openSitting(record);
+      return (t: FiledTicket) => t.held !== undefined && !(sitting && prototypeRuns(sitting, t.held));
+    };
+    const strandedIn = () =>
+      sessions().filter(({ record }) => (current(record).tickets ?? []).some(stranded(record)));
+    await Promise.all(strandedIn().map(({ record }) => releaseHeld(record, stranded(record))));
+    const followed = sessions().filter(
+      ({ record }) => record.state !== "Done" && released(record).length > 0,
+    );
     const notices: BuildNotice[] = [];
     const after = await Promise.all(
       followed.map(async ({ project, record }) => {
@@ -1228,7 +1245,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     );
     for (const { own } of after) notices.push(...own);
     changed();
-    return { building: after.some(({ following }) => following), notices };
+    return {
+      building: after.some(({ following }) => following) || strandedIn().length > 0,
+      notices,
+    };
   };
 
   /**
@@ -1782,10 +1802,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       open.sitting.confirms = open.sitting.confirms.filter((c) => c !== confirm);
       changed();
       const { title, body } = confirm;
-      const area = open.sitting.ticketAreas.get(id) ?? null;
-      open.sitting.ticketAreas.delete(id);
       if (confirm.kind === "spec") await createSpec(open.record, { title, body });
-      else await fileTicket(open.record, { title, body }, area);
+      else await fileTicket(open.record, { title, body }, confirm.prototype);
     },
     checkBuild() {
       checking ??= checkBuild().finally(() => {
@@ -1797,7 +1815,6 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const open = talking();
       if (!open || !open.sitting.confirms.some((c) => c.id === id)) return;
       open.sitting.confirms = open.sitting.confirms.filter((c) => c.id !== id);
-      open.sitting.ticketAreas.delete(id);
       changed();
     },
     showPrototype(purpose) {

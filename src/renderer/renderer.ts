@@ -532,13 +532,20 @@ function confirmItem(confirm: ConfirmView): HTMLLIElement {
   head.textContent =
     confirm.kind === "spec"
       ? `Create the Spec issue on GitHub: ${confirm.title}`
-      : `File this Ticket under the Spec and release it to the agent runner (ready-for-agent), or hold it while a prototype on its area runs: ${confirm.title}`;
+      : confirm.prototype !== null
+        ? `File this Ticket under the Spec and hold it, without ready-for-agent, while the prototype for "${confirm.prototype}" runs: ${confirm.title}`
+        : `File this Ticket under the Spec and release it to the agent runner (ready-for-agent): ${confirm.title}`;
   const body = document.createElement("pre");
   body.className = "send-off-body";
   body.textContent = confirm.body;
   const yes = document.createElement("button");
   yes.type = "button";
-  yes.textContent = confirm.kind === "spec" ? "Create Spec" : "File and release";
+  yes.textContent =
+    confirm.kind === "spec"
+      ? "Create Spec"
+      : confirm.prototype !== null
+        ? "File and hold"
+        : "File and release";
   yes.addEventListener("click", () => send({ type: "confirm", id: confirm.id }));
   const no = document.createElement("button");
   no.type = "button";
