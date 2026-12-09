@@ -52,10 +52,13 @@ const startingVoice = {
   speech: { muted: false, speaking: false },
 };
 
+// The temp folder as child processes report it: on macOS `tmpdir()` is under `/var`, a symlink to `/private/var`.
+const temp = realpathSync(tmpdir());
+
 let outdir: string;
 
 beforeAll(async () => {
-  outdir = await build(mkdtempSync(path.join(tmpdir(), "riffbook-build-")));
+  outdir = await build(mkdtempSync(path.join(temp, "riffbook-build-")));
 }, 30_000);
 
 const temporary: string[] = [];
@@ -72,7 +75,7 @@ function writeHomeAgents(home: string, text: string): string {
 }
 
 function tempDir(prefix: string): string {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  const dir = mkdtempSync(path.join(temp, prefix));
   temporary.push(dir);
   return dir;
 }
@@ -1634,7 +1637,7 @@ function ownerHome(
     "pstack@stevieb": [{ installPath: "/plugins/pstack/1.0.0" }],
   },
 ): string {
-  const home = mkdtempSync(path.join(tmpdir(), "riffbook-home-"));
+  const home = mkdtempSync(path.join(temp, "riffbook-home-"));
   mkdirSync(path.join(home, ".claude", "plugins"), { recursive: true });
   writeFileSync(path.join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
   // One app in home's AGENTS.md, for the Session the Interviewer runs in.
@@ -1730,7 +1733,8 @@ function runAgentHost(
     {
       process: {
         parentPort,
-        env: { ...options.env, [APP_DATA_ENV]: appData },
+        // A home of its own unless the test names one, so the owner's real home (`~/.config/riffbook/.env`) never counts.
+        env: { HOME: tempDir("riffbook-home-"), ...options.env, [APP_DATA_ENV]: appData },
         platform: options.where?.platform,
         arch: options.where?.arch,
       },
