@@ -16,6 +16,7 @@ import {
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
+import type { KeyValues } from "../engine/adapters";
 import {
   APP_DATA_ENV,
   CHOOSE_FOLDER,
@@ -76,7 +77,7 @@ function startAgentHost(): UtilityProcess {
     env: { ...process.env, [APP_DATA_ENV]: app.getPath("userData") },
   });
   const keys = savedKeys(app.getPath("userData"), safeStorage);
-  let saved = {};
+  let saved: KeyValues = {};
   try {
     saved = keys.read();
   } catch (error) {
@@ -89,10 +90,12 @@ function startAgentHost(): UtilityProcess {
     (message: { type?: unknown; id?: unknown; folder?: unknown; PATH?: unknown; keys?: unknown } | null) => {
       if (message?.type === SAVE_KEYS && typeof message.keys === "object" && message.keys !== null) {
         try {
-          keys.save(message.keys as Record<string, string>);
+          saved = keys.save(message.keys as Record<string, string>);
         } catch (error) {
           console.error("Riffbook could not save the keys", error);
         }
+        // Always answer with what is saved, so a save that failed does not show as saved.
+        host.postMessage({ type: SAVED_KEYS, keys: saved, canSave: keys.canSave() });
         return;
       }
       if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {

@@ -462,6 +462,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const changed = () => {
     for (const listener of listeners) listener(viewModel());
   };
+  // Voice settings shows the keys as they are saved, even when a save failed.
+  keys.onSavedChange(changed);
 
   const showProjects = () => go({ kind: "projects", projects: listProjects() });
 

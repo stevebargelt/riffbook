@@ -57,6 +57,11 @@ export interface Keys {
   canSave(): boolean;
   /** Saves keys entered in Voice settings, over those saved before. */
   save(change: KeyValues): void;
+  /**
+   * Calls `listener` when the saved keys, or whether keys can be saved, change other than by
+   * `save` as asked: a save that failed takes back the key it showed as saved.
+   */
+  onSavedChange(listener: () => void): void;
 }
 
 /**

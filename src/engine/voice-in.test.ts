@@ -546,6 +546,19 @@ describe("Session engine: where the voice keys come from", () => {
     });
   });
 
+  it("shows a key as missing again when the store takes back a save that failed", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+    const shown: boolean[] = [];
+    engine.onViewModel((viewModel) => shown.push(viewModel.voice.hasDeepgramKey));
+
+    engine.setDeepgramKey("typed");
+    fakes.keys.savedElsewhere({});
+
+    expect(shown).toEqual([true, false]);
+    expect(engine.viewModel().voice.keys.deepgram).toMatchObject({ source: undefined, editable: true });
+  });
+
   it("lets no key be entered where nothing can encrypt it, and says so", () => {
     const fakes = createFakeAdapters({ startAt: 0 });
     fakes.keys.canSaveKeys = false;

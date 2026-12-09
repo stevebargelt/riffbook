@@ -129,9 +129,24 @@ export class FakeKeys implements Keys {
     return this.canSaveKeys;
   }
 
-  /** Keeps only the vendor keys, trimmed and not blank, as the real store does with `voiceKeys`. */
+  /**
+   * Keeps only the vendor keys, trimmed and not blank, as the main process's store
+   * (`src/main/saved-keys.ts`) does with `voiceKeys`.
+   */
   save(change: KeyValues): void {
     this.savedKeys = { ...this.savedKeys, ...voiceKeys(change) };
+  }
+
+  private savedChangeListeners: Array<() => void> = [];
+
+  onSavedChange(listener: () => void): void {
+    this.savedChangeListeners.push(listener);
+  }
+
+  /** Stands for the store answering a save with other keys than were saved: a save that failed. */
+  savedElsewhere(values: KeyValues): void {
+    this.savedKeys = { ...values };
+    for (const listener of this.savedChangeListeners) listener();
   }
 
   /** The Deepgram key saved in Voice settings. */

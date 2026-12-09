@@ -23,6 +23,7 @@ import {
   PROTOTYPE_START,
   PROTOTYPE_STOP,
   SAVE_KEYS,
+  SAVED_KEYS,
 } from "../shared/ports";
 import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
@@ -108,14 +109,28 @@ function keyStore(saved: KeyValues, canSave: boolean): Keys {
   const environment = voiceKeys(process.env);
   const envFile = envFileKeys();
   let current = { ...saved };
+  let canSaveNow = canSave;
+  const listeners: Array<() => void> = [];
+  // The main process answers each save with every key then saved: a failed save is taken back.
+  process.parentPort.on("message", (event: { data: unknown }) => {
+    const message = event.data as { type?: unknown; keys?: unknown; canSave?: unknown } | null;
+    if (message?.type !== SAVED_KEYS) return;
+    const keys = typeof message.keys === "object" && message.keys !== null ? message.keys : {};
+    current = voiceKeys(keys as Record<string, string | undefined>);
+    canSaveNow = message.canSave === true;
+    for (const listener of listeners) listener();
+  });
   return {
     environment: () => ({ ...environment }),
     envFile: () => ({ ...envFile }),
     saved: () => ({ ...current }),
-    canSave: () => canSave,
+    canSave: () => canSaveNow,
     save(change) {
       current = { ...current, ...change };
       process.parentPort.postMessage({ type: SAVE_KEYS, keys: change });
+    },
+    onSavedChange(listener) {
+      listeners.push(listener);
     },
   };
 }
@@ -147,12 +162,20 @@ export function realWorld(
     log: (message) => console.error(message),
     now: () => systemClock.now(),
   });
+  // Flux connects again, at once, whenever the Deepgram key in use changes.
+  let deepgramInUse = deepgramKey(storedKeys);
+  const deepgramMayHaveChanged = () => {
+    const now = deepgramKey(storedKeys);
+    if (now === deepgramInUse) return;
+    deepgramInUse = now;
+    turnEvents.keyChanged();
+  };
+  storedKeys.onSavedChange(deepgramMayHaveChanged);
   const keys: Keys = {
     ...storedKeys,
     save(change) {
-      const before = deepgramKey(storedKeys);
       storedKeys.save(change);
-      if (deepgramKey(storedKeys) !== before) turnEvents.keyChanged();
+      deepgramMayHaveChanged();
     },
   };
   const voice = azureSpeech({

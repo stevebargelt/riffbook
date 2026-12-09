@@ -27,13 +27,14 @@ export const UNREADABLE_KEYS_FILE = "keys.enc.unreadable";
  * The saved keys in `appData`. `read` gives them, first moving any plain-JSON file an earlier
  * Riffbook left into the encrypted one and removing it (a `keys.json` it cannot read is left as
  * it is). `save` writes them over those saved before, encrypted (an encrypted file it cannot
- * decrypt is first moved to `keys.enc.unreadable`, not written over); with no encryption to be had
- * (`canSave` is false) it saves nothing and says why.
+ * decrypt is first moved to `keys.enc.unreadable`, or `keys.enc.unreadable-2` and on when that is
+ * taken, not written over) and gives back all the keys now saved; with no encryption to be had
+ * (`canSave` is false) it saves nothing and throws why.
  */
 export function savedKeys(
   appData: string,
   encryption: Encryption,
-): { read(): KeyValues; canSave(): boolean; save(change: KeyValues): void } {
+): { read(): KeyValues; canSave(): boolean; save(change: KeyValues): KeyValues } {
   const file = path.join(appData, SAVED_KEYS_FILE);
   const oldFile = path.join(appData, OLD_KEYS_FILE);
 
@@ -54,7 +55,7 @@ export function savedKeys(
     mkdirSync(appData, { recursive: true });
     // A file it cannot decrypt now (the Keychain refused once, say) is moved aside, never
     // written over: the keys in it are not lost.
-    if (decrypted() === undefined) renameSync(file, path.join(appData, UNREADABLE_KEYS_FILE));
+    if (decrypted() === undefined) renameSync(file, freeName(path.join(appData, UNREADABLE_KEYS_FILE)));
     const partial = `${file}.partial`;
     writeFileSync(partial, encryption.encryptString(JSON.stringify(values)), { mode: 0o600 });
     renameSync(partial, file);
@@ -76,9 +77,18 @@ export function savedKeys(
     },
     canSave: () => encryption.isEncryptionAvailable(),
     save(change) {
-      write({ ...readEncrypted(), ...voiceKeys(change) });
+      const values = { ...readEncrypted(), ...voiceKeys(change) };
+      write(values);
+      return values;
     },
   };
+}
+
+/** `file`, or the first of `file-2`, `file-3`, … that does not exist yet: nothing moved aside is written over. */
+function freeName(file: string): string {
+  let name = file;
+  for (let n = 2; existsSync(name); n++) name = `${file}-${n}`;
+  return name;
 }
 
 /**

@@ -43,7 +43,8 @@ export const PROTOTYPE_ERROR = "prototype-error";
 
 /**
  * Main process to agent host, first of all: `{ type: SAVED_KEYS, keys, canSave }`, `canSave`
- * false when nothing can encrypt a key here. The agent host waits for it.
+ * false when nothing can encrypt a key here. The agent host waits for it. Sent again in answer to
+ * each `SAVE_KEYS`, with every key then saved: a save that failed leaves them as they were.
  */
 export const SAVED_KEYS = "saved-keys";
 

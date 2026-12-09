@@ -28,7 +28,12 @@ describe("keys saved in Voice settings", () => {
     const store = savedKeys(appData, standInSafeStorage());
 
     store.save({ DEEPGRAM_API_KEY: "dg-secret" });
-    store.save({ AZURE_SPEECH_KEY: "az-secret", AZURE_SPEECH_REGION: "westeurope" });
+    // Each save gives back every key now saved, for the agent host to hold.
+    expect(store.save({ AZURE_SPEECH_KEY: "az-secret", AZURE_SPEECH_REGION: "westeurope" })).toEqual({
+      DEEPGRAM_API_KEY: "dg-secret",
+      AZURE_SPEECH_KEY: "az-secret",
+      AZURE_SPEECH_REGION: "westeurope",
+    });
 
     const file = path.join(appData, "keys.enc");
     expect(readFileSync(file, "utf8")).not.toContain("dg-secret");
@@ -96,7 +101,9 @@ describe("keys saved in Voice settings", () => {
     writeFileSync(file, "sealed again");
     writeFileSync(path.join(appData, "keys.json"), JSON.stringify({ deepgram: "dg-old" }));
     expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({ DEEPGRAM_API_KEY: "dg-old" });
-    expect(readFileSync(aside, "utf8")).toBe("sealed again");
+    // The first file moved aside is kept too.
+    expect(readFileSync(aside, "utf8")).toBe("sealed by a Keychain item it cannot reach");
+    expect(readFileSync(`${aside}-2`, "utf8")).toBe("sealed again");
   });
 
   it("reads no keys from a file it cannot decrypt, and has none before any is saved", () => {

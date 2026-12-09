@@ -249,6 +249,19 @@ describe("handing the renderer's port from process to process", () => {
     expect(JSON.stringify(port.sent)).not.toContain("dg-secret");
   });
 
+  it("the agent host shows a key as missing again when the main process answers that its save failed", () => {
+    const host = runAgentHost();
+    const port = host.rendererPort();
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    host.parentSends({ type: SAVED_KEYS, keys: {}, canSave: true });
+
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.hasDeepgramKey).toBe(false);
+    expect(last.viewModel.voice.keys.deepgram).toMatchObject({ source: undefined, editable: true });
+  });
+
   it("the agent host uses the keys in ~/.config/riffbook/.env over saved ones, the environment's over both, and hands Jobs none of them", async () => {
     const appData = tempDir("riffbook-appdata-");
     const home = ownerHome();
@@ -918,11 +931,28 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     const onDisk = readFileSync(path.join(userData, "keys.enc"), "utf8");
     expect(onDisk).not.toMatch(/dg-old|az-new/);
     expect(statSync(path.join(userData, "keys.enc")).mode & 0o777).toBe(0o600);
+    // It answers the save with every key now saved.
+    expect(forks[0]!.savedKeys.at(-1)).toEqual({
+      DEEPGRAM_API_KEY: "dg-old",
+      AZURE_SPEECH_KEY: "az-new",
+      AZURE_SPEECH_REGION: "eastus",
+    });
 
     const { forks: restarted } = await runMain([], {}, userData);
     expect(restarted[0]!.savedKeys).toEqual([
       { DEEPGRAM_API_KEY: "dg-old", AZURE_SPEECH_KEY: "az-new", AZURE_SPEECH_REGION: "eastus" },
     ]);
+  });
+
+  it("the main process answers a save it could not make with the keys saved before", async () => {
+    const userData = tempDir("riffbook-userdata-");
+    // Not a directory: no key file can be written in it.
+    writeFileSync(path.join(userData, "blocked"), "");
+
+    const { forks } = await runMain([], {}, path.join(userData, "blocked"));
+    forks[0]!.emit("message", { type: SAVE_KEYS, keys: { DEEPGRAM_API_KEY: "dg-new" } });
+
+    expect(forks[0]!.savedKeys).toEqual([{}, {}]);
   });
 
   it("the agent host keeps Sessions where the main process says, so they outlive a restart", async () => {
