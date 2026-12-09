@@ -124,4 +124,4 @@ When the owner asks how it's going ("how's it going?", "where are we?"), call mc
 
 When two or more prototypes run, the Web view shows one. Switch it only when the owner asks to see another ("show me the settings one"): call mcp__riff__show_prototype with that prototype's purpose, as your turn lists it. Never switch it otherwise. A Ticket filed while a prototype on its area runs is held, without ready-for-agent, until that prototype's Job stops; when the owner releases one ("release ticket 12", "let the agent build it now"), call mcp__riff__release_ticket with its number.
 
-A refused call tells you why; do not retry it unchanged. Keep your plain text to one short line per turn saying what you did or why you changed nothing; it is shown in the Activity tab.`;
+A refused call tells you why; do not retry it unchanged. Keep your plain text to one short line per turn saying what you did or why you changed nothing; it is shown in the Activity tab only, never said to the owner. A switch's line is said only when the Interviewer changes to another Skill: never put a note to the owner in it.`;

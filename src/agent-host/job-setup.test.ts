@@ -177,4 +177,10 @@ describe("the Conductor's prompt", () => {
     expect(CONDUCTOR_PROMPT).toContain('When they say to pull in main ("pull in main"');
     expect(CONDUCTOR_PROMPT).toContain("call mcp__riff__pull_in_main");
   });
+  it("keeps its plain text out of the owner's hearing and its switch line for a switch (#79)", () => {
+    expect(CONDUCTOR_PROMPT).toContain("it is shown in the Activity tab only, never said to the owner");
+    expect(CONDUCTOR_PROMPT).toContain(
+      "A switch's line is said only when the Interviewer changes to another Skill: never put a note to the owner in it.",
+    );
+  });
 });

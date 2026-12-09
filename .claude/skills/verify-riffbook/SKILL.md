@@ -28,6 +28,16 @@ What launch isolates:
 - `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream`: a synthetic mic with no permission prompt, so the room is never heard.
 - `--port <n>` runs a second instance side by side. `current.json` tracks one run at a time, so `stop` the first before driving a second.
 
+Launch options, for checks that need a different start:
+
+- `--app release/mac-arm64/Riffbook.app` runs a packaged build (after `pnpm package`) instead of building. It still inherits this shell's environment, not the bare one the Finder gives, so it doesn't prove the Finder's `PATH`.
+- `--audio said.wav` plays a WAV once as the mic, so Deepgram hears real speech (16 kHz mono PCM; Azure's `riff-16khz-16bit-mono-pcm` output is one). It also turns off Chromium's audio-service sandbox, which can't read the file otherwise.
+- `--home dir` gives the app another home folder. Link `code` and `Library` into it (`ln -s ~/code dir/code; ln -s ~/Library dir/Library`) so the picker and the Keychain still work, and leave out `.config` for a run with no `~/.config/riffbook/.env`. Unset `DEEPGRAM_API_KEY`, `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` (`env -u …`) as well.
+- `--seed dir` copies a folder into the fresh userData first, such as a plain `keys.json` an earlier Riffbook left.
+- Environment variables set on the launch (`AZURE_SPEECH_REGION=nowhere $R launch`) reach the app, which is how to check that the environment beats `.env`.
+
+Add `--web` to `click`, `type`, `key`, `wait`, `text`, `eval` or `shot` to drive the Web view's page (the running prototype) in place of Riffbook's window.
+
 What launch does not isolate (they are the real thing):
 
 - `~/code/home/AGENTS.md` (the picker's source), the Project folders, and `gh` and `claude` logins.
@@ -39,7 +49,7 @@ What launch does not isolate (they are the real thing):
 $R doctor
 ```
 
-Read-only. It checks that the process we started is alive, CDP answers on our port, the window loads this checkout's `dist/` (not another clone's), which screen shows, the checkout's commit, and that `claude auth status` and `gh auth status` pass. Exit 1 on any `FAIL`. Run it first whenever anything looks off.
+Read-only. It checks that the process we started is alive, CDP answers on our port, the window loads this checkout's `dist/` (not another clone's), or after `--app` that packaged app's own files, which screen shows, the checkout's commit, and that `claude auth status` and `gh auth status` pass. Exit 1 on any `FAIL`. Run it first whenever anything looks off.
 
 ## Drive
 

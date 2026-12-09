@@ -1679,12 +1679,26 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
         cwd: folder,
         env: { ELECTRON_RUN_AS_NODE: "1", PATH: "/opt/homebrew/bin:/usr/bin:/bin", HOME: "/Users/owner" },
       });
+      // srt makes its proxy's socket in its own temp folder, TMPDIR: one Riffbook has made for
+      // this command, short enough for a socket's path on macOS (104 bytes), and outside what the
+      // command may write. The command's own temp folder (srt hands it as TMPDIR, `/tmp/claude`
+      // unless told) is one Riffbook has made inside that, the one other place it may write.
+      const { TMPDIR, CLAUDE_CODE_TMPDIR } = run.options.env;
+      expect(statSync(TMPDIR!).isDirectory()).toBe(true);
+      expect(Buffer.byteLength(path.join(TMPDIR!, "srt-mux-99999-zz.sock"))).toBeLessThan(104);
+      expect(statSync(CLAUDE_CODE_TMPDIR!).isDirectory()).toBe(true);
+      expect(path.dirname(CLAUDE_CODE_TMPDIR!)).toBe(TMPDIR);
       expect(run.settings).toMatchObject({
         // Riffbook's own keys, in Electron's userData folder, are hidden from it.
-        filesystem: { allowWrite: [folder], denyWrite: [], denyRead: expect.arrayContaining(["/userData"]) },
+        filesystem: {
+          allowWrite: [folder, CLAUDE_CODE_TMPDIR],
+          denyWrite: [],
+          denyRead: expect.arrayContaining(["/userData"]),
+        },
         network: { allowedDomains: [], allowLocalBinding: true },
       });
     }
+    expect(vite!.options.env.TMPDIR).not.toBe(tsc!.options.env.TMPDIR);
     const viteArgs = vite!.args.slice(vite!.args.indexOf("--") + 1);
     expect(viteArgs.slice(0, 4)).toEqual([
       path.join(folder, "node_modules", ".bin", "vite"),

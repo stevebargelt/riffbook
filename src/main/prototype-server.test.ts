@@ -26,13 +26,15 @@ interface Started {
 }
 
 /** `installed`: an install finished; `changed`: the Job changed `package.json` after it. */
-type Packages = { installed: boolean; changed?: boolean; port?: number };
+type Packages = { installed: boolean; changed?: boolean; port?: number; cannotSandbox?: string };
 
 function standInWorld(options: Packages) {
   const started: Started[] = [];
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const world: PrototypeServerWorld = {
     sandboxed(command, args, { cwd, env, rules }) {
+      // The real one makes a temp folder for each command before it starts it, which can fail.
+      if (options.cannotSandbox) throw new Error(options.cannotSandbox);
       const output: Array<(text: string) => void> = [];
       const exits: Array<(code: number | null) => void> = [];
       const record: Started = {
@@ -181,6 +183,22 @@ describe("a prototype's dev server", () => {
     expect(errors).toEqual([
       "Installing the prototype's packages failed:\nnpm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/nope",
     ]);
+  });
+
+  it("tells the Job when the sandbox cannot start the install or the dev server at all", async () => {
+    for (const installed of [false, true]) {
+      const { started, settle, errors, ready } = start({
+        installed,
+        cannotSandbox: "ENOENT: no such file or directory, mkdtemp '/tmp/claude/srt-XXXXXX'",
+      });
+      await settle();
+
+      expect(started).toEqual([]);
+      expect(ready).toEqual([]);
+      expect(errors).toEqual([
+        "The prototype's dev server could not start:\nENOENT: no such file or directory, mkdtemp '/tmp/claude/srt-XXXXXX'",
+      ]);
+    }
   });
 
   it("is ready at Vite's URL once Vite prints it, coloured or not, and only once", async () => {
