@@ -865,6 +865,48 @@ describe('"pull in main" (#37)', () => {
     expect(prototype.pulledIn).toBe(1);
   });
 
+  it("waits while the Job's turn is all tool calls, with no text (#77)", async () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    conductor().pullInMain();
+    for (let i = 0; i < 4; i++) {
+      fakes.clock.advance(30_000);
+      builder.calls.working();
+    }
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+    fakes.clock.advance(60_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
+  });
+
+  it("still pulls, after the last save, when the Job stops while the pull waits (#77)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    prototype.newOnMain = ["chore: later merge"];
+    const before = builder.turns.length;
+    conductor().pullInMain();
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    await settle();
+
+    expect(prototype.pulledIn).toBe(1);
+    expect(builder.turns).toHaveLength(before);
+    const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
+    expect(activity.events.slice(-1)).toEqual(["Pulled in main"]);
+    expect(agentLines(engine)).toContain('Pulled main into "the watering screen".');
+    // Nothing runs it a second time once the Job's quiet would have.
+    fakes.clock.advance(120_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
+  });
+
   it("says why when the rebase fails, and leaves the Job untold", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });

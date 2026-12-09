@@ -132,7 +132,13 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
 
 /** The Conductor runs no Skill and loads no plugins: it only routes, through its tools. */
 function startConductorQuery(world: JobWorld, calls: ConductorCalls): Job {
-  return runQuery(world, calls, () => {}, {
+  // Nothing waits for the Conductor's turns to end, so whether it is still at work goes nowhere.
+  const routed = {
+    text: (delta: string) => calls.text(delta),
+    failed: (failure: JobFailure) => calls.failed(failure),
+    working() {},
+  };
+  return runQuery(world, routed, () => {}, {
     plugins: [],
     systemPrompt: CONDUCTOR_PROMPT,
     mcpServers: { riff: conductorServer(calls) },
@@ -146,7 +152,7 @@ type QueryOptions = NonNullable<Parameters<typeof query>[0]["options"]>;
 /** Runs one query; `turnEnded` is called each time one of its turns ends without failing. */
 function runQuery(
   world: JobWorld,
-  calls: Pick<JobCalls, "text" | "failed">,
+  calls: Pick<JobCalls, "text" | "working" | "failed">,
   turnEnded: () => void,
   options: Pick<
     QueryOptions,
@@ -180,6 +186,7 @@ function runQuery(
     try {
       for await (const message of conversation) {
         if (closed) break;
+        calls.working();
         const failure = turnFailure(message);
         if (failure) return fail(failure);
         if (message.type === "result") turnEnded();

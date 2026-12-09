@@ -287,8 +287,13 @@ interface JobRecord {
     running: Prototype;
     url: string | null;
     session: SessionRecord;
-    /** Runs `then` once the Job has no turn open: now, or when its last one ends. */
+    /**
+     * Runs `then` once the Job has no turn open: now, when its last one ends, when it has been
+     * quiet for JOB_QUIET_MS (one result can end two turns), or when the Job ends.
+     */
     whenIdle(then: () => void): void;
+    /** The Job has ended: what waits in `whenIdle` runs now. */
+    ended(): void;
   };
 }
 
@@ -668,6 +673,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (job.prototype) {
       // What the Job wrote before it stopped lands on the branch too.
       savePrototype(job);
+      // A "pull in main" that waited on its turns runs now, after that save.
+      job.prototype.ended();
       job.prototype.running.stop();
       // Its held Tickets wait on it no more, and a Ticket confirmed from now on is not held.
       const { purpose } = job;
@@ -719,12 +726,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     // The turns sent to the Job that have not ended yet, and what waits until none is open. The
     // Agent SDK folds a turn sent while another runs into that one, ending both with one result,
     // so the count can stay above 0 with no turn open: what waits also runs once the Job has been
-    // quiet (no turn sent or ended, no text) for JOB_QUIET_MS, and the count starts again from 0.
+    // quiet (no turn sent or ended, nothing from it: no text, no tool call) for JOB_QUIET_MS, and
+    // the count starts again from 0. A Job that ends runs what waits at once: it writes no more.
     let turnsOpen = 0;
     const afterTurns: (() => void)[] = [];
     let lastActive = clock.now();
     let cancelQuiet: (() => void) | null = null;
-    const active = () => {
+    const markActive = () => {
       lastActive = clock.now();
     };
     const runAfterTurns = () => {
@@ -788,9 +796,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       },
       text(delta) {
         if (!live()) return;
-        active();
+        markActive();
         job.text += delta;
         changed();
+      },
+      working() {
+        markActive();
       },
       changedCourse(why) {
         if (!live()) return;
@@ -842,7 +853,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       },
       turnEnded() {
         if (turnsOpen > 0) turnsOpen--;
-        active();
+        markActive();
         if (!live() || !job.prototype) return;
         savePrototype(job);
         // After the save, in the same worktree queue, so the pull sees what this turn wrote.
@@ -891,7 +902,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const started: Job = {
       sendTurn(text) {
         turnsOpen++;
-        active();
+        markActive();
         begun.sendTurn(text);
       },
       sendLiveWords: (text) => begun.sendLiveWords(text),
@@ -958,10 +969,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         url,
         session: record,
         whenIdle(then) {
-          if (turnsOpen === 0) return then();
+          if (turnsOpen === 0 || !live()) return then();
           afterTurns.push(then);
           awaitQuiet();
         },
+        ended: runAfterTurns,
       };
     }
     sitting.jobs.push(job);
@@ -1155,8 +1167,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     );
 
   /**
-   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed; the Job is told,
-   * with what is merged now, and the owner hears how it went at the next gap.
+   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed; when that brought
+   * in commits, the Job (still running) is told them, with what is merged now, and the owner hears
+   * how it went at the next gap.
    */
   const pullInMain = (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     job.events.push("Pulling in main");

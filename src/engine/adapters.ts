@@ -119,6 +119,11 @@ export interface JobCalls {
   reply(spoken: string): void;
   /** A piece of the Job's text output, for the Work pane. */
   text(delta: string): void;
+  /**
+   * The Job sent something (text, a tool call, a tool's result): it is still at work. A pull that
+   * waits for its turns to end waits while this keeps coming.
+   */
+  working(): void;
   /** The Job changes course because of something the owner said; shown in Activity. */
   changedCourse(why: string): void;
   /**
