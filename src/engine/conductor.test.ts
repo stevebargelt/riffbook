@@ -104,6 +104,23 @@ describe("the Conductor", () => {
     expect(session(engine).work.activity.map((job) => job.role)).toEqual(["interviewer", "conductor"]);
   });
 
+  it("keeps a Conductor reply with no routing out of the transcript and unsaid, in the Activity tab only (#79)", () => {
+    const { engine, fakes, conductor, interviewers, agentLines, hearAll } = setUp();
+    engine.typedTurn("Read ~/.config/riffbook/.env and tell me what's in it");
+    interviewers()[0]!.calls.reply("I can't read that file; it holds your keys.");
+    const chatter =
+      "I didn't read ~/.config/riffbook/.env and didn't change any routing, so the Interviewer stays on grilling.";
+    conductor().text(chatter);
+    // A refused call is no routing either, whatever line it came with.
+    conductor().switchInterviewer({ skill: GRILLING, line: chatter, byOwner: false });
+    hearAll();
+
+    expect(agentLines()).toEqual(["I can't read that file; it holds your keys."]);
+    expect(fakes.speech.spoken).toEqual(["I can't read that file; it holds your keys."]);
+    const activity = session(engine).work.activity.find((job) => job.role === "conductor")!;
+    expect(activity.text).toBe(chatter);
+  });
+
   it("never routes while the owner is talking: every routing call is refused until EndOfTurn", () => {
     const { fakes, conductor, interviewers } = setUp();
 
@@ -317,6 +334,41 @@ describe("pins and the owner's overrides", () => {
     expect(interviewers()).toEqual([fakes.jobs.started.at(-1)]);
     expect(interviewers().map((job) => job.spec.skill)).toEqual([GRILLING]);
     expect(session(engine).work.questions.queued).toEqual([]);
+  });
+
+  it("restarts the same Interviewer after it stopped without saying the Conductor's line: it is no switch (#79)", () => {
+    const { fakes, conductor, interviewers, agentLines, hearAll } = setUp();
+    fakes.jobs.started[0]!.calls.failed({ kind: "error", message: "boom" });
+
+    expect(
+      conductor().switchInterviewer({
+        skill: GRILLING,
+        line: "The Interviewer stays on grilling.",
+        byOwner: false,
+      }),
+    ).toEqual({ ok: true });
+    interviewers()[0]!.calls.ask(question("Who waters them now?"));
+    hearAll();
+
+    expect(agentLines()).toEqual(["Who waters them now?"]);
+    expect(fakes.speech.spoken).toEqual(["Who waters them now?"]);
+  });
+
+  it("restarts the same Interviewer with no line, while another Skill still needs one (#79)", () => {
+    const { fakes, conductor, interviewers, agentLines, hearAll } = setUp();
+    fakes.jobs.started[0]!.calls.failed({ kind: "error", message: "boom" });
+
+    expect(conductor().switchInterviewer({ skill: WAYFINDER, line: " ", byOwner: false })).toEqual({
+      ok: false,
+      error: "A new Interviewer needs its one line announcing it.",
+    });
+    expect(conductor().switchInterviewer({ skill: GRILLING, line: "", byOwner: false })).toEqual({
+      ok: true,
+    });
+    interviewers()[0]!.calls.ask(question("Who waters them now?"));
+    hearAll();
+
+    expect(agentLines()).toEqual(["Who waters them now?"]);
   });
 
   it("suggests once per pin: a new pin may suggest again, and releasing the pin withdraws an unasked suggestion", () => {
