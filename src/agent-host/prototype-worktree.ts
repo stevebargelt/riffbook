@@ -26,9 +26,7 @@ export async function prototypeWorktree(
   request: PrototypeRequest,
 ): Promise<PrototypeWorktree> {
   const { worktreesDir, git } = options;
-  const app = path.basename(request.projectPath);
-  const folder = path.join(worktreesDir, app, `riffbook-${request.sessionId}`);
-  const branch = `riffbook/${request.sessionId}`;
+  const { path: folder, branch } = prototypeWorktreeOf(worktreesDir, request);
   if (!exists(folder)) {
     const hasBranch = await git(
       ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`],
@@ -44,6 +42,17 @@ export async function prototypeWorktree(
   }
   await git(["push", "--set-upstream", "origin", branch], folder);
   return { path: folder, branch };
+}
+
+/** Where the Session's prototype worktree is (or will be), `<worktreesDir>/<app>/riffbook-<session>`, and its branch. */
+export function prototypeWorktreeOf(
+  worktreesDir: string,
+  of: Pick<PrototypeRequest, "projectPath" | "sessionId">,
+): PrototypeWorktree {
+  return {
+    path: path.join(worktreesDir, path.basename(of.projectPath), `riffbook-${of.sessionId}`),
+    branch: `riffbook/${of.sessionId}`,
+  };
 }
 
 function exists(file: string): boolean {

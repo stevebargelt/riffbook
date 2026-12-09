@@ -45,6 +45,41 @@ describe("a prototype Job's prototype", () => {
     ]);
   });
 
+  it("lets a prototype Job, and no other, write its prototype, in its own Session's worktree", () => {
+    const { conductor, jobFor, sessionId } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+
+    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf).toEqual({ projectPath: PLANTS, sessionId });
+    expect(jobFor(RESEARCH).spec.writesPrototypeOf).toBeNull();
+  });
+
+  it("lets a prototype Interviewer write its prototype too", () => {
+    const { conductor, jobFor, sessionId } = setUp();
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
+
+    expect(jobFor(PROTOTYPE).spec).toMatchObject({
+      interviewer: true,
+      writesPrototypeOf: { projectPath: PLANTS, sessionId },
+    });
+  });
+
+  it("tells the prototype's Job the folder and branch to write it in, once they are made", () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const builder = jobFor(PROTOTYPE);
+    const before = builder.turns.length;
+
+    fakes.prototypes
+      .running()[0]!
+      .calls.folder("/Users/owner/code/worktrees/plants/riffbook-s1", "riffbook/s1");
+
+    expect(builder.turns.slice(before)).toEqual([
+      "Riffbook: write the prototype in /Users/owner/code/worktrees/plants/riffbook-s1, on branch riffbook/s1: " +
+        "only that folder is yours to write in. You cannot run commands there, so only write its files.",
+    ]);
+  });
+
   it("starts none for a Job on a Skill outside the Playbook's Prototype Step", () => {
     const { fakes, conductor } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
@@ -131,6 +166,7 @@ describe("a prototype Job's prototype", () => {
     const turns = builder.turns.length;
 
     prototype.calls.ready("http://127.0.0.1:51234/");
+    prototype.calls.folder("/Users/owner/code/worktrees/plants/riffbook-s1", "riffbook/s1");
     prototype.calls.error("late error");
 
     expect(session(engine).web.prototypes).toEqual([]);
