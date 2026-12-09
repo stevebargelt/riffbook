@@ -37,6 +37,12 @@ export const PROTOTYPE_READY = "prototype-ready";
 /** Main process to agent host: `{ type: PROTOTYPE_ERROR, id, message }`, for the prototype's Job. */
 export const PROTOTYPE_ERROR = "prototype-error";
 
+/**
+ * Main process to agent host: `{ type: PROTOTYPE_PICK, id, element }`, an element the owner picked
+ * in the prototype's page in pick mode (a `PickedElement`, already checked by the main process).
+ */
+export const PROTOTYPE_PICK = "prototype-pick";
+
 // The keys saved in Voice settings: only the main process can encrypt them (Electron's
 // `safeStorage`), so it reads them for the agent host and saves what the owner enters there.
 // They go over the parent port, never into an environment.
@@ -67,7 +73,8 @@ export const DEV_URLS = "dev-urls";
 // views, lays the prototype's page over it. The page posts the preload a window message
 // `{ type: WEB_VIEW, url, bounds }`, which the preload sends on to the main process on the
 // IPC channel of the same name. `url` is the prototype to show, or null to hide the Web view;
-// the main process shows only a URL where a prototype's dev server it runs answers.
+// the main process shows only a URL where a prototype's dev server it runs answers. `picking`
+// is whether pick mode is on, which the main process passes to the page's pick overlay.
 
-/** Renderer to main process, through the preload: `{ type: WEB_VIEW, url, bounds }`. */
+/** Renderer to main process, through the preload: `{ type: WEB_VIEW, url, bounds, picking }`. */
 export const WEB_VIEW = "web-view";

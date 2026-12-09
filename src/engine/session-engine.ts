@@ -9,6 +9,7 @@ import type {
   Job,
   JobCalls,
   JobFailure,
+  Picked,
   ProjectRef,
   Prototype,
   QuestionTag,
@@ -21,6 +22,7 @@ import type {
 } from "./adapters";
 import { azureSpeechKey, azureSpeechKeyStatus, deepgramKey, deepgramKeyStatus } from "./keys";
 import type { Playbook } from "./playbook";
+import { pointedAt, specSections } from "./pointing";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 import type {
   BuildRow,
@@ -142,6 +144,18 @@ export interface SessionEngine {
   /** The owner turned down an on-screen confirm: nothing is filed. */
   decline(id: string): void;
   /**
+   * Pick mode on or off, in a Session open to talk in. While it is on, the next pick (a Spec
+   * section, a Ticket, or an element in a running prototype's page) becomes the chip and ends it.
+   */
+  setPicking(on: boolean): void;
+  /**
+   * The owner picked a Spec section, by its heading, or a filed Ticket, by its number. Ignored out
+   * of pick mode, and for one that is not there. A prototype's picks come through its runner.
+   */
+  pick(target: { kind: "spec-section"; heading: string } | { kind: "ticket"; number: number }): void;
+  /** The owner took the chip off before speaking: their next turn goes without it. */
+  dropChip(): void;
+  /**
    * Reads from GitHub every released Ticket of each Session that is Building, or open with Tickets
    * released, in every Project, for their Build rows. A Building Session whose Tickets are all
    * completed is Done: its Spec gets a comment listing the merged pull requests, and is closed.
@@ -215,6 +229,10 @@ interface Sitting {
   halted: boolean;
   /** What Jobs want filed, waiting on the owner's on-screen confirm; dropped when they leave. */
   confirms: ConfirmView[];
+  /** Pick mode is on. */
+  picking: boolean;
+  /** What the owner picked, for their next turn. */
+  chip: Picked | null;
 }
 
 /** A Session's Spec work, kept apart from its sitting so that leaving does not lose it. */
@@ -296,6 +314,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     cueing: false,
     halted: false,
     confirms: [],
+    picking: false,
+    chip: null,
   });
 
   let settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS, keyterms: [] };
@@ -381,7 +401,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           kind: "session",
           project: place.project,
           session: { ...summary(record), readOnly: record.state === "Done" },
-          interview: { entries: record.transcript, live: liveWords(), notice: sitting.notice },
+          interview: {
+            entries: record.transcript,
+            live: liveWords(),
+            notice: sitting.notice,
+            pointing: { picking: sitting.picking, chip: sitting.chip },
+          },
           work: {
             questions: {
               asked: sitting.questions.filter((q) => q.asked).map(view),
@@ -400,6 +425,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             interviewer:
               sitting.jobs.length === 0 ? null : { skill: sitting.interviewerSkill, pinned: sitting.pinned },
             spec: record.spec ?? null,
+            specSections: record.spec ? specSections(record.spec.title, record.spec.body) : [],
             tickets: (record.tickets ?? []).map(({ number, title }) => ({ number, title })),
             confirms: sitting.confirms,
             build: buildRows(record),
@@ -467,10 +493,34 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const showProjects = () => go({ kind: "projects", projects: listProjects() });
 
-  /** Adds a line to the Session's transcript and keeps it in app data. */
-  const say = (record: SessionRecord, speaker: TranscriptEntry["speaker"], text: string) => {
-    record.transcript.push({ id: `entry-${record.transcript.length + 1}`, speaker, text, at: clock.now() });
+  /**
+   * Adds a line to the Session's transcript and keeps it in app data; an owner's turn keeps the
+   * chip that went with it, if any.
+   */
+  const say = (
+    record: SessionRecord,
+    speaker: TranscriptEntry["speaker"],
+    text: string,
+    pick: Picked | null = null,
+  ) => {
+    const entry: TranscriptEntry = {
+      id: `entry-${record.transcript.length + 1}`,
+      speaker,
+      text,
+      at: clock.now(),
+    };
+    if (pick) entry.pick = pick;
+    record.transcript.push(entry);
     appData.saveSession(record);
+  };
+
+  /** In pick mode, `picked` becomes the chip for the owner's next turn, and pick mode ends. */
+  const takePick = (picked: Picked) => {
+    const open = talking();
+    if (!open?.sitting.picking) return;
+    open.sitting.chip = picked;
+    open.sitting.picking = false;
+    changed();
   };
 
   /** Records an override or pin in the Session's Decisions and keeps it in app data. */
@@ -741,6 +791,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           error(message) {
             if (!live()) return;
             started.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
+          },
+          pick(element) {
+            if (!live()) return;
+            takePick({ kind: "prototype", purpose, ...element });
           },
         },
       );
@@ -1267,16 +1321,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const earlier = [...record.transcript];
     // A suggestion already asked is answered by this turn: the Conductor sees it once more, with it.
     const answered = sitting.questions.find((q) => q.id === sitting.suggestion && q.asked);
-    say(record, "owner", turn);
+    const chip = sitting.chip;
+    sitting.chip = null;
+    say(record, "owner", turn, chip);
     sitting.notice = null;
     sitting.owed = true;
     sitting.halted = false;
     sayFinished(record, sitting);
     askNext(record, sitting);
     // The Jobs never saw the Conductor's suggestion, so a "yes" to it must not accept one of theirs.
+    const pointed = chip ? `\n\n(${pointedAt(chip)})` : "";
     const forJobs = answered
-      ? `${turn}\n\n(This answers Riffbook's question "${answered.spoken}", not one of yours.)`
-      : turn;
+      ? `${turn}${pointed}\n\n(This answers Riffbook's question "${answered.spoken}", not one of yours.)`
+      : turn + pointed;
     if (sitting.interviewer) sitting.interviewer.job.sendTurn(forJobs);
     else {
       const skill = sitting.interviewerSkill;
@@ -1286,7 +1343,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
     for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(forJobs);
     (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(
-      `${standing(sitting)}\n\nThe owner's turn: ${turn}`,
+      `${standing(sitting)}\n\nThe owner's turn: ${turn}${pointed}`,
     );
     if (answered) {
       sitting.questions = sitting.questions.filter((q) => q !== answered);
@@ -1614,6 +1671,32 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const open = talking();
       if (!open || !open.sitting.confirms.some((c) => c.id === id)) return;
       open.sitting.confirms = open.sitting.confirms.filter((c) => c.id !== id);
+      changed();
+    },
+    setPicking(on) {
+      const open = talking();
+      if (!open || open.sitting.picking === on) return;
+      open.sitting.picking = on;
+      changed();
+    },
+    pick(target) {
+      const open = talking();
+      if (!open?.sitting.picking) return;
+      const { record } = open;
+      if (target.kind === "ticket") {
+        const ticket = (record.tickets ?? []).find((t) => t.number === target.number);
+        if (ticket) takePick({ kind: "ticket", number: ticket.number, title: ticket.title });
+        return;
+      }
+      const section = record.spec
+        ? specSections(record.spec.title, record.spec.body).find((s) => s.heading === target.heading)
+        : undefined;
+      if (section) takePick({ kind: "spec-section", ...section });
+    },
+    dropChip() {
+      const open = talking();
+      if (!open?.sitting.chip) return;
+      open.sitting.chip = null;
       changed();
     },
     viewModel,

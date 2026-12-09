@@ -8,6 +8,7 @@ import type {
   ConfirmView,
   JobView,
   KeyStatus,
+  Picked,
   QuestionView,
   Screen,
   SessionSummary,
@@ -43,6 +44,8 @@ const talkButton = byId<HTMLButtonElement>("mic-talk");
 const hushButton = byId<HTMLButtonElement>("voice-hush");
 const stopButton = byId<HTMLButtonElement>("voice-stop");
 const voiceMute = byId<HTMLButtonElement>("voice-mute");
+const pickButton = byId<HTMLButtonElement>("pick");
+const chip = byId<HTMLParagraphElement>("chip");
 const keyForm = byId<HTMLFormElement>("key-form");
 const keyBox = byId<HTMLInputElement>("deepgram-key");
 const keyLabel = byId<HTMLLabelElement>("key-label");
@@ -201,6 +204,7 @@ function render(viewModel: ViewModel): void {
   const { screen } = viewModel;
   // The Web view shows the newest running prototype, laid over its pane once this draw is done.
   webUrl = screen.kind === "session" ? (screen.web.prototypes.at(-1)?.url ?? null) : null;
+  webPicking = screen.kind === "session" && screen.interview.pointing.picking;
   queueMicrotask(placeWebView);
   for (const [kind, element] of Object.entries(screens)) element.hidden = kind !== screen.kind;
   renderCrumbs(screen);
@@ -242,6 +246,8 @@ function render(viewModel: ViewModel): void {
 /** The prototype the Web view shows, if any, and where it last told the main process to put it. */
 let webUrl: string | null = null;
 let webPlaced = "";
+/** Pick mode is on: the prototype's pick overlay picks the element clicked. */
+let webPicking = false;
 
 /**
  * Tells the main process, through the preload, which prototype to lay over the Web view's pane
@@ -254,6 +260,7 @@ function placeWebView(): void {
     type: WEB_VIEW,
     url: showing ? webUrl : null,
     bounds: showing ? { x, y, width, height } : null,
+    picking: showing && webPicking,
   };
   const placed = JSON.stringify(message);
   if (placed === webPlaced) return;
@@ -376,6 +383,13 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
       const item = document.createElement("li");
       item.className = `entry ${entry.speaker}${entry.cut ? " cut" : ""}`;
       item.textContent = entry.text;
+      if (entry.pick) {
+        const pick = document.createElement("span");
+        pick.className = "entry-pick";
+        pick.textContent = pickLabel(entry.pick);
+        pick.title = "What you pointed at with this turn";
+        item.prepend(pick);
+      }
       if (entry.cut) item.title = "You cut this line off here";
       return item;
     }),
@@ -419,6 +433,14 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   stopButton.disabled = screen.session.readOnly;
   voiceMute.setAttribute("aria-pressed", String(voice.speech.muted));
   voiceMute.textContent = voice.speech.muted ? "Unmute voice" : "Mute voice";
+  // Pointing: pick mode, and the chip that goes with the next turn.
+  const { picking, chip: picked } = screen.interview.pointing;
+  pickButton.disabled = screen.session.readOnly;
+  pickButton.setAttribute("aria-pressed", String(picking));
+  pickButton.textContent = picking ? "Picking… (click to stop)" : "Pick";
+  sessionScreen.classList.toggle("picking", picking);
+  chip.hidden = picked === null;
+  byId("chip-label").textContent = picked ? pickLabel(picked) : "";
   showKey(keyForm, keyLabel, "Deepgram key", voice.keys.deepgram);
   showKey(azureForm, azureLabel, "Azure Speech key", voice.keys.azureSpeech);
   const editing = document.activeElement;
@@ -452,12 +474,32 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   byId("spec-empty").hidden = spec !== null;
   byId("spec-title").hidden = spec === null;
   byId("spec-title").textContent = spec ? `#${spec.number} ${spec.title}` : "";
-  byId("spec-body").textContent = spec?.body ?? "";
+  // In pick mode a click on a section or a Ticket picks it.
+  byId("spec-body").replaceChildren(
+    ...screen.work.specSections.map((section) => {
+      const block = document.createElement("section");
+      block.className = "spec-section";
+      const head = document.createElement("h3");
+      head.textContent = section.heading;
+      const text = document.createElement("p");
+      text.textContent = section.text;
+      block.append(head, text);
+      block.addEventListener("click", () => {
+        if (current?.screen.kind === "session" && current.screen.interview.pointing.picking)
+          send({ type: "pick", target: { kind: "spec-section", heading: section.heading } });
+      });
+      return block;
+    }),
+  );
   byId("tickets-head").hidden = tickets.length === 0;
   byId("ticket-list").replaceChildren(
     ...tickets.map((ticket) => {
       const item = document.createElement("li");
       item.textContent = `#${ticket.number} ${ticket.title}`;
+      item.addEventListener("click", () => {
+        if (current?.screen.kind === "session" && current.screen.interview.pointing.picking)
+          send({ type: "pick", target: { kind: "ticket", number: ticket.number } });
+      });
       return item;
     }),
   );
@@ -631,6 +673,11 @@ const inTextField = (target: EventTarget | null) =>
 hushButton.addEventListener("click", () => send({ type: "hush" }));
 stopButton.addEventListener("click", () => send({ type: "stop-turn" }));
 voiceMute.addEventListener("click", () => send({ type: "voice-mute", muted: !current?.voice.speech.muted }));
+pickButton.addEventListener("click", () => {
+  const screen = current?.screen;
+  if (screen?.kind === "session") send({ type: "set-picking", on: !screen.interview.pointing.picking });
+});
+byId<HTMLButtonElement>("chip-drop").addEventListener("click", () => send({ type: "drop-chip" }));
 window.addEventListener("keydown", (event) => {
   // Esc hushes the agent and Shift-Esc stops its turn, wherever the focus is.
   if (event.key === "Escape" && current?.screen.kind === "session") {
@@ -680,6 +727,20 @@ thresholdBox.addEventListener("change", () =>
 keytermsBox.addEventListener("change", () =>
   send({ type: "settings", change: { keyterms: keytermsBox.value.split(",") } }),
 );
+
+/** A chip's words: what was picked, short enough for one line. */
+function pickLabel(picked: Picked): string {
+  switch (picked.kind) {
+    case "spec-section":
+      return `Spec: ${picked.heading}`;
+    case "ticket":
+      return `Ticket #${picked.number}: ${picked.title}`;
+    case "prototype": {
+      const tag = /^<([\w-]+)/.exec(picked.html)?.[1] ?? "element";
+      return `<${tag}> ${picked.loc ?? picked.selector}`;
+    }
+  }
+}
 
 // ---- typed turns ----
 

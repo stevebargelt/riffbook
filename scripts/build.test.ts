@@ -20,6 +20,7 @@ import { PATH_MARKER } from "../src/agent-host/job-setup";
 import discovery from "../src/playbooks/discovery.json";
 import { sessionWindowOptions } from "../src/main/window-options";
 import { webViewOptions } from "../src/main/web-view";
+import { PICK_MODE } from "../src/prototype-template/riffbook-plugin.js";
 import type { ViewModel } from "../src/engine/view-model";
 import {
   APP_DATA_ENV,
@@ -29,6 +30,7 @@ import {
   ENGINE_PORT,
   FOLDER_CHOSEN,
   PROTOTYPE_ERROR,
+  PROTOTYPE_PICK,
   PROTOTYPE_READY,
   PROTOTYPE_START,
   PROTOTYPE_STOP,
@@ -187,7 +189,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8")).toContain(`"${ENGINE_PORT}"`);
   });
 
-  it("the preload passes the Web view's place from its own page on to the main process, and nothing else", () => {
+  it("the preload passes the Web view's place and pick mode from its own page on to the main process, and nothing else", () => {
     const sent: unknown[][] = [];
     const windowListeners: Array<(event: { source: unknown; data: unknown }) => void> = [];
     const page = {
@@ -203,13 +205,16 @@ describe("handing the renderer's port from process to process", () => {
     const [onMessage] = windowListeners;
     const bounds = { x: 600, y: 40, width: 680, height: 760 };
 
-    onMessage!({ source: page, data: { type: WEB_VIEW, url: "http://127.0.0.1:5199/", bounds, extra: 1 } });
+    onMessage!({
+      source: page,
+      data: { type: WEB_VIEW, url: "http://127.0.0.1:5199/", bounds, picking: true, extra: 1 },
+    });
     onMessage!({ source: page, data: ENGINE_PORT });
     onMessage!({ source: page, data: { type: "typed-turn", text: "hi" } });
     // Another frame's message is not the page's.
     onMessage!({ source: {}, data: { type: WEB_VIEW, url: "https://evil.example/", bounds } });
 
-    expect(sent).toEqual([[WEB_VIEW, { url: "http://127.0.0.1:5199/", bounds }]]);
+    expect(sent).toEqual([[WEB_VIEW, { url: "http://127.0.0.1:5199/", bounds, picking: true }]]);
     expect(readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8")).toContain(`"${WEB_VIEW}"`);
   });
 
@@ -705,7 +710,7 @@ describe("handing the renderer's port from process to process", () => {
         mode: 0o755,
       },
     );
-    const { typeTurn, lastViewModel, host } = sessionHost(sdk, {
+    const { typeTurn, lastViewModel, host, port } = sessionHost(sdk, {
       HOME: home,
       SHELL: shell,
       PATH: "/usr/bin:/bin",
@@ -779,6 +784,19 @@ describe("handing the renderer's port from process to process", () => {
     host.parentSends({ type: PROTOTYPE_ERROR, id: 1, message: "Runtime error:\nError: boom" });
     expect(await builder.nextInput()).toMatchObject({
       message: { content: "Your prototype reports an error; fix it:\nRuntime error:\nError: boom" },
+    });
+    // In pick mode, an element the owner picks in it becomes the chip for their next turn.
+    port.receive({ type: "set-picking", on: true });
+    const element = {
+      loc: "src/App.tsx:4:5",
+      selector: "main",
+      html: "<main>Water</main>",
+      bounds: { x: 0, y: 0, width: 300, height: 200 },
+    };
+    host.parentSends({ type: PROTOTYPE_PICK, id: 1, element });
+    expect(lastViewModel().interview.pointing).toEqual({
+      picking: false,
+      chip: { kind: "prototype", purpose: "the watering screen", ...element },
     });
     // Stopping the Job stops its dev server.
     await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
@@ -1525,9 +1543,17 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     const url = `http://127.0.0.1:${viteArgs[4]}/`;
     vite!.print(`  ➜  Local:   ${url}\n`);
     vite!.print('riffbook:error {"kind":"runtime","message":"Error: boom"}\n');
+    const element = {
+      loc: null,
+      selector: "main",
+      html: "<main></main>",
+      bounds: { x: 0, y: 0, width: 9, height: 9 },
+    };
+    vite!.print(`riffbook:pick ${JSON.stringify(element)}\n`);
     expect(host.posts).toEqual([
       [{ type: PROTOTYPE_READY, id: 3, url }],
       [{ type: PROTOTYPE_ERROR, id: 3, message: "Runtime error:\nError: boom" }],
+      [{ type: PROTOTYPE_PICK, id: 3, element }],
     ]);
 
     host.emit("message", { type: PROTOTYPE_STOP, id: 3 });
@@ -1601,6 +1627,10 @@ describe("the Web view shows the running prototype", () => {
         closed: false,
       },
     ]);
+
+    // Pick mode reaches the page's pick overlay.
+    place({ sender: page }, { url, bounds, picking: true });
+    expect(webViews[0]!.ran).toEqual([`window.postMessage({"type":"${PICK_MODE}","on":true}, "*")`]);
 
     forks[0]!.emit("message", { type: PROTOTYPE_STOP, id: 3 });
     expect(webViews[0]!.closed).toBe(true);
@@ -1682,6 +1712,8 @@ async function runMain(
     bounds: unknown[];
     visible: boolean[];
     closed: boolean;
+    /** The scripts run in its page. */
+    ran?: string[];
   }> = [];
   const partitions: Array<{
     name: string;
@@ -1724,6 +1756,10 @@ async function runMain(
         },
         setWindowOpenHandler: () => {},
         on: () => {},
+        executeJavaScript: (code: string) => {
+          (this.record.ran ??= []).push(code);
+          return Promise.resolve();
+        },
         close: () => {
           this.record.closed = true;
         },

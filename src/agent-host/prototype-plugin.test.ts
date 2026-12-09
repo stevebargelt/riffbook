@@ -2,7 +2,13 @@
 // Vite itself is not installed here: a stand-in dev server and page stand at its boundary.
 
 import { describe, expect, it, vi } from "vitest";
-import riffbook, { ERROR_LINE, tagJsx } from "../prototype-template/riffbook-plugin.js";
+import riffbook, {
+  ERROR_LINE,
+  PICK_HTML_LIMIT,
+  PICK_LINE,
+  PICK_MODE,
+  tagJsx,
+} from "../prototype-template/riffbook-plugin.js";
 
 describe("the prototype's JSX source tags", () => {
   it("tags each HTML element with its file, line and column, and leaves components and fragments alone", () => {
@@ -179,5 +185,189 @@ describe("the prototype's errors", () => {
     listeners.get("riffbook:error")!({ kind: "runtime", message: "two\nlines" });
 
     expect(printed).toEqual(['riffbook:error {"kind":"runtime","message":"two\\nlines"}']);
+  });
+});
+
+describe("the pick overlay", () => {
+  /** A stand-in element: what the overlay reads of the DOM's. */
+  interface StandInElement {
+    tagName: string;
+    id: string;
+    attrs: Record<string, string>;
+    parentElement: StandInElement | null;
+    children: StandInElement[];
+    outerHTML: string;
+    rect: { x: number; y: number; width: number; height: number };
+    style: Record<string, string>;
+    getAttribute(name: string): string | null;
+    setAttribute(name: string, value: string): void;
+    closest(selector: string): StandInElement | null;
+    getBoundingClientRect(): { x: number; y: number; width: number; height: number };
+    appendChild(child: StandInElement): void;
+  }
+
+  function element(tag: string, attrs: Record<string, string> = {}, children: StandInElement[] = []) {
+    const made: StandInElement = {
+      tagName: tag.toUpperCase(),
+      id: attrs.id ?? "",
+      attrs,
+      parentElement: null,
+      children,
+      outerHTML: `<${tag}>…</${tag}>`,
+      rect: { x: 10.4, y: 20, width: 120, height: 31.6 },
+      style: {},
+      getAttribute: (name) => made.attrs[name] ?? null,
+      setAttribute: (name, value) => (made.attrs[name] = value),
+      // Only the overlay's one selector: the nearest element, itself first, with a `data-rb-loc`.
+      closest: (selector) => {
+        expect(selector).toBe("[data-rb-loc]");
+        for (let e: StandInElement | null = made; e; e = e.parentElement)
+          if (e.attrs["data-rb-loc"] !== undefined) return e;
+        return null;
+      },
+      getBoundingClientRect: () => made.rect,
+      appendChild: (child) => {
+        child.parentElement = made;
+        made.children.push(child);
+      },
+    };
+    for (const child of children) child.parentElement = made;
+    return made;
+  }
+
+  /** A page whose body holds `<main class="app plants big" data-rb-loc>` with two buttons in it. */
+  function standInPage() {
+    const label = element("span");
+    const water = element("button", { class: "water", "data-rb-loc": "src/App.tsx:12:7" }, [label]);
+    water.outerHTML = '<button class="water" data-rb-loc="src/App.tsx:12:7"><span>Water</span></button>';
+    const skip = element("button", { class: "water" });
+    const main = element("main", { class: "app plants big", "data-rb-loc": "src/App.tsx:10:5" }, [
+      water,
+      skip,
+    ]);
+    const body = element("body", {}, [main]);
+    const html = element("html", {}, [body]);
+    const document = {
+      body,
+      documentElement: html,
+      createElement: (tag: string) => element(tag),
+    };
+    const listeners = new Map<string, (event: unknown) => void>();
+    const window = {
+      document,
+      addEventListener: (event: string, listener: (e: unknown) => void) => listeners.set(event, listener),
+    };
+    const sent: { event: string; data: unknown }[] = [];
+    const hot = { on: () => {}, send: (event: string, data: unknown) => sent.push({ event, data }) };
+    return { window, hot, sent, listeners, water, label, skip, main, body, html };
+  }
+
+  /** Runs the plugin's client in a stand-in page, as the errors tests do. */
+  function runOverlay() {
+    const printed: string[] = [];
+    const plugin = riffbook({ report: (line) => printed.push(line) });
+    const server = new Map<string, (data: unknown) => void>();
+    plugin.configureServer({ ws: { on: (event, listener) => server.set(event, listener) } });
+    const client = plugin.load(plugin.resolveId(plugin.transformIndexHtml()[0]!.attrs.src!.slice(5))!)!;
+    const page = standInPage();
+    new Function("viteHot", "window", client.replaceAll("import.meta.hot", "viteHot"))(page.hot, page.window);
+    /** Riffbook turns pick mode on or off, as the main process does in the Web view. */
+    const pickMode = (on: boolean) =>
+      page.listeners.get("message")!({ source: page.window, data: { type: PICK_MODE, on } });
+    /** The owner clicks `target`: whether the page's own click handlers would still get it. */
+    const click = (target: StandInElement) => {
+      let acted = true;
+      page.listeners.get("click")!({
+        target,
+        preventDefault: () => (acted = false),
+        stopPropagation: () => {},
+      });
+      return acted;
+    };
+    /** What the dev server prints of what the page sent it. */
+    const deliver = () => {
+      for (const { event, data } of page.sent.splice(0)) server.get(event)!(data);
+      return printed;
+    };
+    return { page, pickMode, click, deliver };
+  }
+
+  it("does nothing to clicks until Riffbook turns pick mode on", () => {
+    const { page, click, deliver } = runOverlay();
+
+    expect(click(page.water)).toBe(true);
+    expect(deliver()).toEqual([]);
+  });
+
+  it("picks the nearest tagged element in pick mode, instead of clicking it, and the dev server prints it on one line", () => {
+    const { page, pickMode, click, deliver } = runOverlay();
+    pickMode(true);
+    expect(page.html.style.cursor).toBe("crosshair");
+
+    expect(click(page.label)).toBe(false);
+
+    const printed = deliver();
+    expect(printed).toHaveLength(1);
+    expect(printed[0]!.startsWith(PICK_LINE + " {")).toBe(true);
+    expect(JSON.parse(printed[0]!.slice(PICK_LINE.length + 1))).toEqual({
+      loc: "src/App.tsx:12:7",
+      selector: "main.app.plants > button.water:nth-of-type(1)",
+      html: '<button class="water" data-rb-loc="src/App.tsx:12:7"><span>Water</span></button>',
+      bounds: { x: 10, y: 20, width: 120, height: 32 },
+    });
+  });
+
+  it("ends pick mode with a pick, so the next click acts as the page's own", () => {
+    const { page, pickMode, click, deliver } = runOverlay();
+    pickMode(true);
+    click(page.water);
+
+    expect(click(page.water)).toBe(true);
+    expect(page.html.style.cursor).toBe("");
+    expect(deliver()).toHaveLength(1);
+  });
+
+  it("names an untagged element by its selector alone, and trims long HTML", () => {
+    const { page, pickMode, click, deliver } = runOverlay();
+    page.skip.outerHTML = "<button>" + "x".repeat(5_000) + "</button>";
+    delete page.main.attrs["data-rb-loc"];
+    pickMode(true);
+
+    click(page.skip);
+
+    const pick = JSON.parse(deliver()[0]!.slice(PICK_LINE.length + 1));
+    expect(pick.loc).toBeNull();
+    expect(pick.selector).toBe("main.app.plants > button.water:nth-of-type(2)");
+    expect(pick.html).toHaveLength(PICK_HTML_LIMIT + 1);
+  });
+
+  it("outlines the element under the pointer in pick mode, and hides the outline when it ends", () => {
+    const { page, pickMode, click } = runOverlay();
+    page.listeners.get("mouseover")!({ target: page.water });
+    expect(page.body.children).toHaveLength(1);
+
+    pickMode(true);
+    page.listeners.get("mouseover")!({ target: page.label });
+    const box = page.body.children[1]!;
+    expect(box.style).toMatchObject({
+      position: "fixed",
+      pointerEvents: "none",
+      display: "block",
+      left: "10.4px",
+      top: "20px",
+      width: "120px",
+      height: "31.6px",
+    });
+
+    pickMode(false);
+    expect(box.style.display).toBe("none");
+    expect(click(page.water)).toBe(true);
+  });
+
+  it("takes pick mode only from a message the page's own window posts", () => {
+    const { page, click } = runOverlay();
+    page.listeners.get("message")!({ source: {}, data: { type: PICK_MODE, on: true } });
+
+    expect(click(page.water)).toBe(true);
   });
 });
