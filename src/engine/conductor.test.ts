@@ -741,6 +741,20 @@ describe("status and finished Jobs", () => {
     expect(fakes.jobs.conductor().turns.at(-1)).not.toContain("Your suggestion");
   });
 
+  it("lets a fresh Conductor suggest once more when the failed one's suggestion was never asked", () => {
+    const { engine, fakes, conductor } = setUp();
+    fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    conductor().pin({ skill: null, line: "" });
+    conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
+    conductor().failed({ kind: "error", message: "the process exited" });
+    engine.typedTurn("still there?");
+
+    expect(
+      conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false }),
+    ).toMatchObject({ error: expect.stringContaining("queued for the owner") });
+    expect(session(engine).work.questions.queued).toHaveLength(1);
+  });
+
   it("withdraws an unasked suggestion when the owner's own word switches the Interviewer", () => {
     const { engine, fakes, conductor, interviewers } = setUp();
     fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));

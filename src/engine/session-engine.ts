@@ -464,6 +464,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     job.status = status;
     job.events.push(event);
     job.job.close();
+    const unheard = sitting.questions.some(
+      (q) => q.id === sitting.suggestion && q.owner === job.id && !q.asked,
+    );
     sitting.questions = sitting.questions.filter((q) => q.owner !== job.id);
     if (job === sitting.interviewer) {
       sitting.interviewer = null;
@@ -475,7 +478,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
     if (job === sitting.conductor) sitting.conductor = null;
     if (sitting.announcement?.for === job.id) sitting.announcement = null;
-    if (!sitting.questions.some((q) => q.id === sitting.suggestion)) sitting.suggestion = null;
+    if (!sitting.questions.some((q) => q.id === sitting.suggestion)) {
+      // A suggestion the owner never heard does not use up the pin's one suggestion.
+      if (unheard) sitting.suggested = false;
+      sitting.suggestion = null;
+    }
   };
 
   /** Withdraws the Conductor's suggestion to switch, asked or not: the pin it was about is gone. */
