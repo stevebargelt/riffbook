@@ -1,5 +1,7 @@
 import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
+import discovery from "../playbooks/discovery.json";
+import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine, type SessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
 import { linkRenderer, type HostMessage } from "./renderer-link";
@@ -8,7 +10,7 @@ import { linkRenderer, type HostMessage } from "./renderer-link";
 const emptySession = {
   kind: "session",
   interview: { entries: [], notice: null },
-  work: { questions: { asked: [], queued: [] }, activity: "" },
+  work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
 };
 
 // A real MessageChannel stands in for Electron's: the link only needs send and receive.
@@ -23,7 +25,7 @@ const RECIPES = "/Users/owner/code/recipes";
 function openEngine() {
   const fakes = createFakeAdapters({ startAt: 0 });
   fakes.projects.repos = [RECIPES];
-  const engine = createSessionEngine(fakes.adapters);
+  const engine = createSessionEngine(fakes.adapters, parsePlaybook(discovery));
   engine.pickProject(RECIPES);
   engine.newSession();
   return { engine, fakes };

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AskedQuestion, QuestionTag } from "./adapters";
+import discovery from "../playbooks/discovery.json";
+import { parsePlaybook } from "./playbook";
 import { createSessionEngine, type SessionEngine } from "./session-engine";
 import { createFakeAdapters, FakeAppData } from "./fakes";
 import type { Screen, ViewModel } from "./view-model";
 
+const DISCOVERY = parsePlaybook(discovery);
 const RECIPES = "/Users/owner/code/recipes";
 const LEDGER = "/Users/owner/code/ledger";
 const ELSEWHERE = "/Volumes/work/side-project";
@@ -12,7 +15,7 @@ function setUp(options: { startAt?: number; appData?: FakeAppData; folders?: str
   const fakes = createFakeAdapters({ startAt: options.startAt ?? 1_000, appData: options.appData });
   fakes.projects.repos = [RECIPES, LEDGER];
   fakes.projects.folders = options.folders ?? [];
-  const engine = createSessionEngine(fakes.adapters);
+  const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   return { engine, fakes };
 }
 
@@ -318,7 +321,7 @@ describe("Session engine: creating a Session", () => {
       project: { name: "recipes", path: RECIPES },
       session: { id: "1", title: "New Session", state: "Talking", startedAt: 7_000, readOnly: false },
       interview: { entries: [], notice: null },
-      work: { questions: { asked: [], queued: [] }, activity: "" },
+      work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
     });
   });
 
@@ -343,6 +346,7 @@ describe("Session engine: creating a Session", () => {
         startedAt: 7_000,
         playbook: "Discovery",
         jobs: [],
+        decisions: [],
         transcript: [],
       },
     ]);
@@ -630,7 +634,11 @@ describe("Session engine: the Interviewer", () => {
 
     expect(fakes.jobs.started).toHaveLength(1);
     const [job] = fakes.jobs.started;
-    expect(job!.spec).toEqual({ skill: "mattpocock-skills:grilling", interviewer: true });
+    expect(job!.spec).toEqual({
+      skill: "mattpocock-skills:grilling",
+      purpose: "interview the owner",
+      interviewer: true,
+    });
     expect(job!.turns).toEqual(["/mattpocock-skills:grilling A tiny app that reminds me to water my plants"]);
   });
 
@@ -655,7 +663,7 @@ describe("Session engine: the Interviewer", () => {
     calls.text("## Decisions");
     calls.text(" so far");
 
-    expect(work(engine).activity).toBe("## Decisions so far");
+    expect(work(engine).activity[0]!.text).toBe("## Decisions so far");
   });
 });
 
@@ -852,7 +860,7 @@ describe("Session engine: only the asking Job resolves its questions", () => {
 
     expect(agentLines(engine)).toEqual([]);
     expect(queued(engine)).toEqual([]);
-    expect(work(engine).activity).toBe("");
+    expect(work(engine).activity[0]!.text).toBe("");
   });
 });
 
@@ -934,9 +942,15 @@ describe("Session engine: the Interviewer belongs to the open Session", () => {
 
     expect(job.closed).toBe(true);
     expect(fakes.jobs.running()).toEqual([]);
+    expect(fakes.jobs.conductors.every((conductor) => conductor.closed)).toBe(true);
     engine.openSession("1");
     expect(entries(engine).map((e) => e.text)).toEqual(["hi"]);
-    expect(work(engine)).toEqual({ questions: { asked: [], queued: [] }, activity: "" });
+    expect(work(engine)).toEqual({
+      questions: { asked: [], queued: [] },
+      activity: [],
+      decisions: [],
+      interviewer: null,
+    });
   });
 
   it("starts a fresh Interviewer on the first turn after a Session is reopened, given the transcript so far", () => {

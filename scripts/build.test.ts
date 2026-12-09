@@ -162,7 +162,8 @@ describe("handing the renderer's port from process to process", () => {
 
     typeTurn("A tiny plant-watering app");
     const query = sdk.queries[0]!;
-    expect(sdk.queries).toHaveLength(1);
+    // The Interviewer, then the Conductor.
+    expect(sdk.queries).toHaveLength(2);
     expect(await query.nextInput()).toMatchObject({
       type: "user",
       message: { role: "user", content: "/mattpocock-skills:grilling A tiny plant-watering app" },
@@ -185,7 +186,7 @@ describe("handing the renderer's port from process to process", () => {
       { type: "local", path: "/plugins/mattpocock-skills/2.1.0" },
       { type: "local", path: "/plugins/pstack/1.0.0" },
     ]);
-    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "reply"]);
+    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "course", "reply"]);
 
     const asked = await query.tools.ask!({
       spoken: "Who waters the plants now? I'd guess you.",
@@ -212,7 +213,7 @@ describe("handing the renderer's port from process to process", () => {
       event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Notes" } },
     });
     await settle();
-    expect(lastViewModel().work.activity).toBe("Notes");
+    expect(lastViewModel().work.activity[0]!.text).toBe("Notes");
   });
 
   it("the agent host tells the owner to run `claude auth login` when the Agent SDK finds no login", async () => {
@@ -260,8 +261,104 @@ describe("handing the renderer's port from process to process", () => {
     typeTurn("hi");
     await settle();
 
-    expect(sdk.queries).toHaveLength(0);
+    // Only the Conductor started: it loads no plugins.
+    expect(sdk.queries).toHaveLength(1);
+    expect(sdk.queries[0]!.options.plugins).toEqual([]);
     expect(lastViewModel().interview.notice).toContain("the mattpocock-skills plugin is not installed");
+  });
+
+  it("the agent host starts the Conductor beside the Interviewer, told the Discovery Playbook, with only its routing tools", async () => {
+    const sdk = standInAgentSdk();
+    const { typeTurn, lastViewModel } = sessionHost(sdk, { HOME: ownerHome(), SHELL: "/nonexistent/shell" });
+    typeTurn("A tiny plant-watering app");
+    const conductor = sdk.queries[1]!;
+
+    const { options } = conductor;
+    expect(options.systemPrompt).toEqual(expect.stringContaining("You are the Conductor"));
+    expect(options.plugins).toEqual([]);
+    expect(options.settingSources).toEqual([]);
+    expect(options.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(options.allowedTools).toEqual([
+      "mcp__riff__start_job",
+      "mcp__riff__stop_job",
+      "mcp__riff__switch_interviewer",
+      "mcp__riff__pin",
+      "mcp__riff__unpin",
+    ]);
+    expect(Object.keys(conductor.tools)).toEqual([
+      "start_job",
+      "stop_job",
+      "switch_interviewer",
+      "pin",
+      "unpin",
+    ]);
+    expect(await conductor.nextInput()).toMatchObject({
+      message: { content: expect.stringContaining("The Discovery Playbook.") },
+    });
+    expect(await conductor.nextInput()).toMatchObject({
+      message: { content: expect.stringContaining("The owner's turn: A tiny plant-watering app") },
+    });
+
+    const started = await conductor.tools.start_job!({
+      skill: "mattpocock-skills:research",
+      purpose: "research: soil moisture sensors",
+      by_owner: false,
+    });
+    expect(started).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(sdk.queries).toHaveLength(3);
+    const twin = await conductor.tools.start_job!({
+      skill: "mattpocock-skills:research",
+      purpose: "Research: soil moisture sensors.",
+      by_owner: false,
+    });
+    expect(twin).toMatchObject({ isError: true });
+
+    expect(await conductor.tools.pin!({ skill: null, line: "" })).toEqual({
+      content: [{ type: "text", text: "done" }],
+    });
+    await settle();
+    expect(lastViewModel().work.decisions.map((d) => d.text)).toEqual(["Pin the Interviewer: grilling"]);
+    expect(lastViewModel().work.activity.map((job) => [job.role, job.purpose])).toEqual([
+      ["interviewer", "interview the owner"],
+      ["conductor", "choose the Interviewer and start and stop Jobs"],
+      ["background", "research: soil moisture sensors"],
+    ]);
+
+    // A Job's course tool reaches Activity; the owner's overrides reach Decisions.
+    expect(await sdk.queries[2]!.tools.course!({ why: "outdoor sensors only" })).toEqual({
+      content: [{ type: "text", text: "noted" }],
+    });
+    expect(
+      await conductor.tools.stop_job!({ purpose: "research: soil moisture sensors", by_owner: true }),
+    ).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(await conductor.tools.unpin!({})).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(
+      await conductor.tools.switch_interviewer!({
+        skill: "stevieb-kit:wayfinder",
+        line: "Let's map it out.",
+        by_owner: true,
+      }),
+    ).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(sdk.queries).toHaveLength(4);
+    await settle();
+    const { decisions, activity } = lastViewModel().work;
+    expect(decisions.map((d) => d.text)).toEqual([
+      "Pin the Interviewer: grilling",
+      "Stop research: research: soil moisture sensors",
+      "Release the pin on grilling",
+      "Interviewer: wayfinder",
+    ]);
+    expect(activity[2]!.events).toEqual([
+      "Started",
+      "Changed course: outdoor sensors only",
+      "Stopped at the owner's word",
+    ]);
+    expect(activity.map((job) => [job.skill, job.status])).toEqual([
+      ["mattpocock-skills:grilling", "stopped"],
+      [null, "running"],
+      ["mattpocock-skills:research", "stopped"],
+      ["stevieb-kit:wayfinder", "running"],
+    ]);
   });
 
   it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {

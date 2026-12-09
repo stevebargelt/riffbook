@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionRecord } from "../engine/adapters";
+import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine } from "../engine/session-engine";
+import discovery from "../playbooks/discovery.json";
 import { createFakeAdapters } from "../engine/fakes";
 import { fileAppData } from "./app-data";
 import { newProjectCreator, type RunGh } from "./new-project";
@@ -83,6 +85,21 @@ describe("app data on disk", () => {
     expect(appData.sessionIds("/Users/owner/code/recipes").sort()).toEqual(["1", "2"]);
   });
 
+  it("reads a record's Decisions back, reads one kept before Decisions were, and skips Decisions that are not a list", () => {
+    const root = tempDir();
+    const appData = fileAppData(root);
+    const decided = record({
+      decisions: [{ id: "decision-1", text: "Pin the Interviewer: grilling", at: 2_000 }],
+    });
+    appData.saveSession(decided);
+    appData.saveSession(record({ id: "2" }));
+    const dir = path.join(root, "projects", encodeURIComponent("/Users/owner/code/recipes"));
+    writeFileSync(path.join(dir, "3.json"), JSON.stringify({ ...record({ id: "3" }), decisions: "pinned" }));
+
+    const sessions = appData.sessions("/Users/owner/code/recipes").sort((a, b) => a.id.localeCompare(b.id));
+    expect(sessions).toEqual([decided, record({ id: "2" })]);
+  });
+
   it("never numbers a new Session over a record it cannot read", () => {
     const root = tempDir();
     const code = tempDir();
@@ -123,11 +140,14 @@ describe("app data on disk", () => {
 /** An engine on the real app data under `root` and the real scan of `code`; the rest are fakes. */
 function startEngine(root: string, code: string) {
   const fakes = createFakeAdapters({ startAt: 1_000 });
-  return createSessionEngine({
-    ...fakes.adapters,
-    appData: fileAppData(root),
-    projects: { ...fakes.adapters.projects, scan: () => scanRepos(code), inspect: inspectFolder },
-  });
+  return createSessionEngine(
+    {
+      ...fakes.adapters,
+      appData: fileAppData(root),
+      projects: { ...fakes.adapters.projects, scan: () => scanRepos(code), inspect: inspectFolder },
+    },
+    parsePlaybook(discovery),
+  );
 }
 
 describe("Projects on disk", () => {
