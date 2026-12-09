@@ -1,8 +1,16 @@
 // The real app data, home's AGENTS.md, "New project…" and "Adopt repo…", against a temporary
 // folder standing in for the disk.
 
-import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,6 +28,7 @@ import {
   prototypeWorktree,
   pullInMain,
   savePrototype,
+  takenSessionIds,
   TEMPLATE_COMMIT,
   worktreeQueue,
   type RunGit,
@@ -1030,6 +1039,90 @@ describe("a Session's prototype worktree", () => {
         { purpose: "p", projectPath: project, sessionId: "7" },
       ),
     ).rejects.toThrow(/origin/);
+  });
+
+  it("refuses to take over a branch origin already has from an earlier Session, and makes no worktree (#78)", async () => {
+    const { root, remote, project, worktreesDir, templateDir } = await plantsRepo();
+    // Another Mac's Session 7 pushed riffbook/7 after this clone last fetched.
+    const elsewhere = path.join(root, "elsewhere");
+    await git(["clone", remote, elsewhere], root);
+    await git(["switch", "-c", "riffbook/7"], elsewhere);
+    writeFileSync(path.join(elsewhere, "sketch.txt"), "theirs\n");
+    await git(["add", "sketch.txt"], elsewhere);
+    await git(["commit", "-m", "their prototype"], elsewhere);
+    await git(["push", "origin", "riffbook/7"], elsewhere);
+    const theirs = (await git(["rev-parse", "HEAD"], elsewhere)).trim();
+
+    await expect(
+      prototypeWorktree(
+        { worktreesDir, templateDir, git },
+        { purpose: "p", projectPath: project, sessionId: "7" },
+      ),
+    ).rejects.toThrow(/riffbook\/7/);
+
+    expect((await git(["--git-dir", remote, "rev-parse", "riffbook/7"], project)).trim()).toBe(theirs);
+    expect(existsSync(path.join(worktreesDir, "plants", "riffbook-7"))).toBe(false);
+    // Fetched, so the next new Session is numbered past it.
+    const gitSync = (args: string[], cwd: string) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    expect(takenSessionIds({ worktreesDir, git: gitSync }, project)).toEqual(["7"]);
+  });
+});
+
+describe("the Session ids an earlier Session's prototype has taken (#78)", () => {
+  const identity = {
+    GIT_AUTHOR_NAME: "Owner",
+    GIT_AUTHOR_EMAIL: "owner@example.com",
+    GIT_COMMITTER_NAME: "Owner",
+    GIT_COMMITTER_EMAIL: "owner@example.com",
+  };
+  const git = (args: string[], cwd: string) =>
+    execFileSync("git", args, { cwd, env: { ...process.env, ...identity }, encoding: "utf8", stdio: "pipe" });
+
+  /** A Project whose origin has main and riffbook/1, pushed by an earlier Session. */
+  function plantsWithAnEarlierSession() {
+    const root = tempDir();
+    const remote = path.join(root, "plants.git");
+    const earlier = path.join(root, "earlier");
+    git(["init", "--bare", "--initial-branch=main", remote], root);
+    git(["clone", remote, earlier], root);
+    git(["commit", "--allow-empty", "-m", "init"], earlier);
+    git(["push", "origin", "main"], earlier);
+    git(["switch", "-c", "riffbook/1"], earlier);
+    git(["commit", "--allow-empty", "-m", "Session 1's prototype"], earlier);
+    git(["push", "origin", "riffbook/1"], earlier);
+    return { root, remote, worktreesDir: path.join(root, "code", "worktrees") };
+  }
+
+  it("finds a branch on origin in a fresh clone, as on a new Mac", () => {
+    const { root, remote, worktreesDir } = plantsWithAnEarlierSession();
+    const project = path.join(root, "code", "plants");
+    git(["clone", remote, project], root);
+
+    expect(takenSessionIds({ worktreesDir, git }, project)).toEqual(["1"]);
+  });
+
+  it("finds a leftover worktree folder and a local branch, and each id once", () => {
+    const { root, remote, worktreesDir } = plantsWithAnEarlierSession();
+    const project = path.join(root, "code", "plants");
+    git(["clone", remote, project], root);
+    git(["branch", "riffbook/1", "origin/riffbook/1"], project);
+    git(["branch", "riffbook/5", "main"], project);
+    mkdirSync(path.join(worktreesDir, "plants", "riffbook-3"), { recursive: true });
+    mkdirSync(path.join(worktreesDir, "plants", "notes"), { recursive: true });
+    // Another Project's worktree is not this one's.
+    mkdirSync(path.join(worktreesDir, "ledger", "riffbook-9"), { recursive: true });
+
+    expect(takenSessionIds({ worktreesDir, git }, project).sort()).toEqual(["1", "3", "5"]);
+  });
+
+  it("still finds the worktree folders when git fails", () => {
+    const root = tempDir();
+    const project = path.join(root, "code", "plants");
+    mkdirSync(project, { recursive: true });
+    const worktreesDir = path.join(root, "code", "worktrees");
+    mkdirSync(path.join(worktreesDir, "plants", "riffbook-2"), { recursive: true });
+
+    expect(takenSessionIds({ worktreesDir, git }, project)).toEqual(["2"]);
   });
 });
 

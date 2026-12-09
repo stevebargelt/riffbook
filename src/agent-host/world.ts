@@ -49,8 +49,10 @@ import {
   prototypeWorktreeOf,
   pullInMain,
   savePrototype,
+  takenSessionIds,
   worktreeQueue,
   type RunGit,
+  type RunGitSync,
 } from "./prototype-worktree";
 import { sdkJobs } from "./sdk-jobs";
 
@@ -250,6 +252,7 @@ export function realWorld(
     // view, which screenshots it. What the Job writes is committed and pushed, "pull in main"
     // rebases it onto `main`, and no two of these run git in one worktree at once.
     prototypes: {
+      takenSessionIds: (projectPath) => takenSessionIds({ worktreesDir, git: gitSync }, projectPath),
       start(request, calls) {
         let stopped = false;
         let server: DevServer | undefined;
@@ -317,6 +320,16 @@ const gh: RunGh = (args, cwd) =>
 
 /** The owner's `git`, never prompting: it fails instead. */
 const git: RunGit = (args, cwd) => run(120_000)("git", args, { cwd, env: { GIT_TERMINAL_PROMPT: "0" } });
+
+/** The owner's `git`, waited for: only for quick local reads, never the network. */
+const gitSync: RunGitSync = (args, cwd) =>
+  execFileSync("git", args, {
+    cwd,
+    env: { ...process.env, PATH: loginShellPath() ?? process.env.PATH, GIT_TERMINAL_PROMPT: "0" },
+    encoding: "utf8",
+    timeout: 10_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 
 /** A prototype's dev server the main process runs: a screenshot of its page in the Web view, and its end. */
 interface DevServer {

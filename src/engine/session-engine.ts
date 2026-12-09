@@ -1844,7 +1844,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     newSession() {
       if (place.kind !== "project") return;
       const { project } = place;
-      const taken = appData.sessionIds(project.path).map(Number);
+      // Past the kept Sessions and any earlier Session's worktree or branch, which outlive the
+      // app data (a new Mac, or the app data cleared) (#78).
+      const taken = [...appData.sessionIds(project.path), ...prototypes.takenSessionIds(project.path)].map(
+        Number,
+      );
       const record: SessionRecord = {
         id: String(Math.max(0, ...taken.filter(Number.isFinite)) + 1),
         projectPath: project.path,

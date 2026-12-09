@@ -755,9 +755,12 @@ describe("handing the renderer's port from process to process", () => {
     const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8") : "");
     await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
     expect(log()).toBe(
-      `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
-        // Started from main as it is on GitHub now (#37).
-        `fetch origin main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+      // The new Session was numbered past every earlier Session's branch, here or on origin (#78).
+      `for-each-ref --format=%(refname) refs/heads/riffbook/ refs/remotes/origin/riffbook/ in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        // Started from main as it is on GitHub now (#37), with origin's Session branches, none of them this one's (#78).
+        `fetch origin main +refs/heads/riffbook/*:refs/remotes/origin/riffbook/* in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `rev-parse --verify --quiet refs/remotes/origin/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `worktree add --no-track -b riffbook/${sessionId} ${worktree} origin/main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `ls-tree --name-only HEAD -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `add -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
