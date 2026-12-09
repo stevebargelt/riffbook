@@ -143,9 +143,10 @@ export interface SessionEngine {
    * Reads from GitHub every released Ticket of each Session that is Building, or open with Tickets
    * released, in every Project, for their Build rows. A Building Session whose Tickets are all
    * completed is Done: its Spec gets a comment listing the merged pull requests, and is closed.
-   * Resolves to whether any Session is still Building, so the caller knows whether to check again,
-   * and the macOS notifications to show: a Ticket that has come to need the owner (`needs-owner`)
-   * or been parked (`ready-for-human`), and a Spec whose every Ticket has merged. Nothing else.
+   * Resolves to whether any Session still needs following (it is Building, or a released Ticket of
+   * it is not yet completed), so the caller knows whether to check again, and the macOS
+   * notifications to show: a Ticket that has come to need the owner (`needs-owner`) or been parked
+   * (`ready-for-human`), and a Spec whose Build rows have all come to say merged. Nothing else.
    * A check called while one runs waits for that one.
    */
   checkBuild(): Promise<BuildCheck>;
@@ -953,6 +954,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       }),
     );
     const now = current(record);
+    const allMerged = () => released(now).every((t) => t.build?.state === "merged");
+    const mergedBefore = allMerged();
     for (const found of read) {
       const ticket = found && now.tickets?.find((t) => t.number === found.number);
       if (!ticket) continue;
@@ -961,12 +964,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         notices.push({ title: `Ticket ${ticket.number} ${news}`, body: `${project.name}: ${ticket.title}` });
       ticket.build = found.build;
     }
+    // Every row coming to say merged is news once, whether or not the Spec can be closed yet.
+    if (now.spec && !mergedBefore && allMerged())
+      notices.push({ title: `${now.spec.title} is built`, body: `${project.name}: every Ticket has merged` });
     appData.saveSession(now);
     return now;
   };
 
   /** Every Ticket built: the Spec gets its summary, once, and is closed; then the Session is Done. */
-  const finishBuild = async (record: SessionRecord, project: ProjectRef, notices: BuildNotice[]) => {
+  const finishBuild = async (record: SessionRecord) => {
     const spec = record.spec;
     // The owner may have reopened it while GitHub was read: a Session being talked in is not closed.
     if (!spec || current(record).state !== "Building") return;
@@ -993,7 +999,6 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (now.state !== "Building") return;
     now.state = "Done";
     appData.saveSession(now);
-    notices.push({ title: `${spec.title} is built`, body: `${project.name}: every Ticket has merged` });
   };
 
   let checking: Promise<BuildCheck> | undefined;
@@ -1009,14 +1014,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         // Each Session's notices in its own list, so that they keep its Tickets' order.
         const own: BuildNotice[] = [];
         const now = await readTickets(record, project, own);
-        if (now.state === "Building" && released(now).every((t) => t.build?.completed))
-          await finishBuild(now, project, own);
-        return { record: current(now), own };
+        const built = released(now).every((t) => t.build?.completed);
+        if (now.state === "Building" && built) await finishBuild(now);
+        const left = current(now);
+        // Checked again while it is Building, or while any of its Tickets is still open.
+        return { following: left.state === "Building" || (left.state !== "Done" && !built), own };
       }),
     );
     for (const { own } of after) notices.push(...own);
     changed();
-    return { building: after.some(({ record }) => record.state === "Building"), notices };
+    return { building: after.some(({ following }) => following), notices };
   };
 
   /**
@@ -1607,19 +1614,24 @@ function toBuild(issue: IssueOnGitHub): TicketBuild {
   const merged = issue.pulls.filter((p) => p.state === "merged");
   const has = (label: string) => issue.labels.includes(label);
   const state: BuildState =
-    issue.closedAs === "completed" || merged.length > 0
+    issue.closedAs === "completed"
       ? "merged"
-      : issue.closedAs === "not-planned" || has(READY_FOR_HUMAN)
+      : // Closed as not planned is never built, even with a pull request merged for it.
+        issue.closedAs === "not-planned"
         ? "parked"
-        : has(NEEDS_OWNER)
-          ? "needs you"
-          : live.some((p) => !p.draft)
-            ? "in review"
-            : live.length > 0
-              ? "draft PR"
-              : has(AGENT_WORKING)
-                ? "agent working"
-                : "waiting";
+        : merged.length > 0
+          ? "merged"
+          : has(READY_FOR_HUMAN)
+            ? "parked"
+            : has(NEEDS_OWNER)
+              ? "needs you"
+              : live.some((p) => !p.draft)
+                ? "in review"
+                : live.length > 0
+                  ? "draft PR"
+                  : has(AGENT_WORKING)
+                    ? "agent working"
+                    : "waiting";
   return {
     state,
     url: issue.url,

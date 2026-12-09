@@ -65,13 +65,15 @@ export function ghIssueTracker(gh: RunGh): IssueTracker {
         );
       // Each pull request by its URL, which `gh` reads whichever repo it is in.
       const pulls = await Promise.all(
-        (issue.closedByPullRequestsReferences ?? []).map(async (ref) => {
-          const pr = parse(await gh(["pr", "view", ref.url, "--json", "number,url,isDraft,state"], repo)) as
-            GhPull | undefined;
-          if (typeof pr?.url !== "string") throw new Error(`gh did not say where ${ref.url} stands`);
-          const state = pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed";
-          return { number: pr.number, url: pr.url, draft: pr.isDraft === true, state } as const;
-        }),
+        (issue.closedByPullRequestsReferences ?? [])
+          .flatMap((ref) => (typeof ref?.url === "string" ? [ref.url] : []))
+          .map(async (url) => {
+            const pr = parse(await gh(["pr", "view", url, "--json", "number,url,isDraft,state"], repo)) as
+              GhPull | undefined;
+            if (typeof pr?.url !== "string") throw new Error(`gh did not say where ${url} stands`);
+            const state = pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed";
+            return { number: pr.number, url: pr.url, draft: pr.isDraft === true, state } as const;
+          }),
       );
       return {
         url: issue.url,
@@ -94,7 +96,7 @@ interface GhIssue {
   state: string;
   stateReason?: string;
   labels?: Array<{ name: string }>;
-  closedByPullRequestsReferences?: Array<{ url: string }>;
+  closedByPullRequestsReferences?: Array<{ url?: string }>;
 }
 interface GhPull {
   number: number;

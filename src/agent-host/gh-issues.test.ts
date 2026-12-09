@@ -177,6 +177,20 @@ describe("ghIssueTracker", () => {
     expect(await read("DUPLICATE")).toMatchObject({ closedAs: "not-planned" });
   });
 
+  it("skips a closing pull request listed with no URL, rather than asking gh about it", async () => {
+    const { gh, calls } = standInGh([
+      JSON.stringify({
+        closedByPullRequestsReferences: [{ number: 9 }],
+        labels: [],
+        state: "OPEN",
+        url: "https://github.com/owner/plants/issues/8",
+      }),
+    ]);
+
+    expect(await ghIssueTracker(gh).readIssue(REPO, 8)).toMatchObject({ pulls: [] });
+    expect(calls).toHaveLength(1);
+  });
+
   it("refuses an answer that is not an issue", async () => {
     const { gh } = standInGh(["Not Found\n"]);
     await expect(ghIssueTracker(gh).readIssue(REPO, 8)).rejects.toThrow(/did not say where issue #8 stands/);

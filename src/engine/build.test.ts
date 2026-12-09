@@ -221,6 +221,16 @@ describe("a Session", () => {
     expect(session(engine).work.build.map((row) => row.state)).toEqual(["merged", "merged"]);
   });
 
+  it("is still followed while open, until each of its Tickets is completed", async () => {
+    const { engine, issue, mergeBoth } = await withTickets();
+    issue(2).labels = ["agent-working"];
+
+    expect(await engine.checkBuild()).toMatchObject({ building: true });
+
+    mergeBoth();
+    expect(await engine.checkBuild()).toMatchObject({ building: false });
+  });
+
   it("stays Building, and tries again on the next check, when GitHub refuses to close the Spec", async () => {
     const { engine, fakes, issue, record, mergeBoth } = await withTickets();
     engine.showProjectHome();
@@ -282,6 +292,11 @@ describe("the Build rows", () => {
     ["merged: a merged pull request", { pulls: [pull(9, false, "merged")] }, "merged"],
     ["merged: closed as completed", { closedAs: "completed" }, "merged"],
     ["waiting: a closed pull request is gone", { pulls: [pull(9, true, "closed")] }, "waiting"],
+    [
+      "parked: closed as not planned, even with a pull request merged",
+      { closedAs: "not-planned", pulls: [pull(9, false, "merged")] },
+      "parked",
+    ],
   ];
   for (const [name, change, state] of cases) {
     it(`say ${name}`, async () => {
@@ -374,6 +389,29 @@ describe("notifications", () => {
       { title: "Plant reminders is built", body: "plants: every Ticket has merged" },
     ]);
     expect((await engine.checkBuild()).notices).toEqual([]);
+  });
+
+  it("fire when every Ticket has merged even while the Session is open, and only once", async () => {
+    const { engine, mergeBoth, record } = await withTickets();
+    mergeBoth();
+
+    expect(titles((await engine.checkBuild()).notices)).toEqual(["Plant reminders is built"]);
+    expect(record().state).toBe("Talking");
+
+    // Left: Done now, with nothing new to say.
+    engine.showProjectHome();
+    expect((await engine.checkBuild()).notices).toEqual([]);
+    expect(record().state).toBe("Done");
+  });
+
+  it("fire when every Ticket has merged even while GitHub refuses to close the Spec", async () => {
+    const { engine, fakes, mergeBoth, record } = await withTickets();
+    engine.showProjectHome();
+    mergeBoth();
+    fakes.issues.closeIssue = () => Promise.reject(new Error("HTTP 502"));
+
+    expect(titles((await engine.checkBuild()).notices)).toEqual(["Plant reminders is built"]);
+    expect(record().state).toBe("Building");
   });
 
   it("fire on nothing else: a Ticket being worked on, drafted, reviewed or merged alone", async () => {

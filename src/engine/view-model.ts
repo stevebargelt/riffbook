@@ -154,7 +154,7 @@ export type Screen =
         /** The Spec tab, read-only: the Session's Spec issue as filed, or null before it is. */
         spec: FiledSpec | null;
         /** The Tickets filed under the Spec, oldest first. */
-        tickets: FiledTicket[];
+        tickets: Array<Pick<FiledTicket, "number" | "title">>;
         /** What waits on the owner's on-screen confirm, oldest first. */
         confirms: ConfirmView[];
         /** The Build tab, read-only: one row per Ticket released to the agent runner, oldest first. */
