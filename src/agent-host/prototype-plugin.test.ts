@@ -49,6 +49,18 @@ describe("the prototype's JSX source tags", () => {
     expect(tagged.split("\n").slice(0, 5)).toEqual(code.split("\n").slice(0, 5));
   });
 
+  it("is not fooled by a quote or a < in a regular expression", () => {
+    const code = [
+      'const clean = (s: string) => s.replace(/\'/g, "").split(/[/<]/);',
+      "const half = n / 2 / 1;",
+      'export const A = () => <p>{clean("it\'s")}</p>;',
+    ].join("\n");
+
+    expect(tagJsx(code, "src/A.tsx").split("\n")[2]).toBe(
+      'export const A = () => <p data-rb-loc="src/A.tsx:3:24">{clean("it\'s")}</p>;',
+    );
+  });
+
   it("tags the app's .tsx and .jsx files, named from the prototype's root, and nothing in node_modules", () => {
     const plugin = riffbook({ report: () => {} });
     plugin.configResolved({ root: "/proto" });

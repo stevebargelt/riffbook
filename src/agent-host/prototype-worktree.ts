@@ -29,7 +29,7 @@ const PROTOTYPE_FOLDER = "prototype";
  * `riffbook/<session>`, where `<app>` is the Project's folder name. Made from the Project's
  * checked-out commit the first time (or from the branch, if it is already there), reused after
  * that, and pushed to the Project's `origin` with its upstream set. While it has no `prototype`
- * folder, the files of `templateDir` are copied there and committed. Rejects with git's reason
+ * folder, the files of `templateDir` are copied there; while its branch has none, it is committed. Rejects with git's reason
  * when a step fails.
  */
 export async function prototypeWorktree(
@@ -52,10 +52,13 @@ export async function prototypeWorktree(
       request.projectPath,
     );
   }
-  if (!exists(worktree.prototype)) {
-    copyTemplate(templateDir, worktree.prototype);
+  if (!exists(worktree.prototype)) copyTemplate(templateDir, worktree.prototype);
+  // Committed while the branch has no `prototype` yet: also after a copy whose commit failed.
+  const committed = await git(["ls-tree", "--name-only", "HEAD", "--", PROTOTYPE_FOLDER], folder);
+  if (committed.trim() === "") {
     await git(["add", "--", PROTOTYPE_FOLDER], folder);
-    await git(["commit", "-m", TEMPLATE_COMMIT], folder);
+    // Riffbook's own commit, so the Project's commit hooks (a linter, say) do not judge it.
+    await git(["commit", "--no-verify", "-m", TEMPLATE_COMMIT], folder);
   }
   await git(["push", "--set-upstream", "origin", branch], folder);
   return worktree;

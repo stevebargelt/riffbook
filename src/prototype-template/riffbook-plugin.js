@@ -87,7 +87,9 @@ const KEYWORDS_BEFORE_JSX = new Set(["return", "default", "yield", "await", "cas
  * `code` with `data-rb-loc="<file>:<line>:<column>"` added to each HTML element (a lowercase
  * tag) in its JSX, at the line and column of its `<`, both counted from 1. Components and
  * fragments are left alone: a component may not pass the attribute on, and TypeScript would
- * refuse it. Strings, comments, template literals and type arguments are not mistaken for JSX.
+ * refuse it. Strings, comments, template literals, regular expressions and type
+ * arguments are not mistaken for JSX; a generic function type (`: <T>(x: T) => T`) is, and the
+ * JSX after it up to the next closing tag goes untagged.
  */
 export function tagJsx(code, file) {
   const inserts = [];
@@ -124,6 +126,9 @@ export function tagJsx(code, file) {
       else if (c === "/" && next === "*") {
         const end = code.indexOf("*/", i + 2);
         i = end < 0 ? n : end + 2;
+      } else if (c === "/" && BEFORE_JSX.has(before)) {
+        regex();
+        before = "value";
       } else if (c === '"' || c === "'") {
         skipQuoted(c);
         before = "value";
@@ -155,6 +160,23 @@ export function tagJsx(code, file) {
         i++;
       }
     }
+  }
+
+  // A regular expression literal from its `/`, with its flags: a quote or `<` in it is not code.
+  function regex() {
+    let inClass = false;
+    i++;
+    while (i < n && code[i] !== "\n") {
+      const c = code[i];
+      if (c === "\\") i += 2;
+      else {
+        i++;
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) break;
+      }
+    }
+    while (isWord(code[i])) i++;
   }
 
   function template() {

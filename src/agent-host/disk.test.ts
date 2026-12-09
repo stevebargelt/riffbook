@@ -560,6 +560,38 @@ describe("a Session's prototype worktree", () => {
     ]);
   });
 
+  it("commits the template on the next try when its first commit failed", async () => {
+    const { remote, project, worktreesDir, templateDir } = await plantsRepo();
+    const request = { purpose: "the watering screen", projectPath: project, sessionId: "7" };
+    // git with no name or email to commit under, as on a Mac whose owner never set them.
+    const noIdentity: RunGit = (args, cwd) =>
+      args[0] === "commit" ? Promise.reject(new Error("Author identity unknown")) : git(args, cwd);
+    await expect(prototypeWorktree({ worktreesDir, templateDir, git: noIdentity }, request)).rejects.toThrow(
+      /identity/,
+    );
+
+    await prototypeWorktree({ worktreesDir, templateDir, git }, request);
+
+    expect((await git(["--git-dir", remote, "log", "-1", "--format=%s", "riffbook/7"], project)).trim()).toBe(
+      TEMPLATE_COMMIT,
+    );
+  });
+
+  it("commits the template past a pre-commit hook of the Project's that would reject it", async () => {
+    const { remote, project, worktreesDir, templateDir } = await plantsRepo();
+    const hook = path.join(project, ".git", "hooks", "pre-commit");
+    writeFileSync(hook, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n", { mode: 0o755 });
+
+    await prototypeWorktree(
+      { worktreesDir, templateDir, git },
+      { purpose: "the watering screen", projectPath: project, sessionId: "7" },
+    );
+
+    expect((await git(["--git-dir", remote, "log", "-1", "--format=%s", "riffbook/7"], project)).trim()).toBe(
+      TEMPLATE_COMMIT,
+    );
+  });
+
   it("reuses the worktree the next time, pushing what was committed in it", async () => {
     const { remote, project, worktreesDir, templateDir } = await plantsRepo();
     const request = { purpose: "the watering screen", projectPath: project, sessionId: "7" };

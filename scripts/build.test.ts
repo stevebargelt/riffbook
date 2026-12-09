@@ -524,8 +524,9 @@ describe("handing the renderer's port from process to process", () => {
     expect(log()).toBe(
       `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `worktree add -b riffbook/${sessionId} ${worktree} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `ls-tree --name-only HEAD -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `add -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
-        `commit -m chore: start the prototype from Riffbook's template in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `commit --no-verify -m chore: start the prototype from Riffbook's template in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `push --set-upstream origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
     // Started from the prototype template the build ships beside the agent host.
