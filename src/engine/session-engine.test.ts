@@ -306,6 +306,7 @@ describe('Session engine: "New project…"', () => {
       kind: "project",
       project: { name: "plants", path: PLANTS },
       sessions: [],
+      building: [],
     });
     engine.newSession();
     expect(screen(engine, "session").project.path).toBe(PLANTS);
@@ -434,6 +435,7 @@ describe("Session engine: creating a Session", () => {
       kind: "project",
       project: { name: "recipes", path: RECIPES },
       sessions: [],
+      building: [],
     });
   });
 

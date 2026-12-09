@@ -17,3 +17,13 @@ export function sessionWindowOptions(preloadPath: string): BrowserWindowConstruc
     },
   };
 }
+
+/** A link the Session window may hand to the owner's browser: GitHub's, over https, and nothing else. */
+export function opensInBrowser(url: string): boolean {
+  try {
+    const { protocol, host } = new URL(url);
+    return protocol === "https:" && host === "github.com";
+  } catch {
+    return false;
+  }
+}

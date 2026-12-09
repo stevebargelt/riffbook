@@ -473,7 +473,8 @@ body {
 }
 
 .send-offs,
-.tickets {
+.tickets,
+.build-rows {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -505,4 +506,43 @@ body {
 .tickets li {
   padding: 4px 0;
   border-bottom: 1px solid var(--line, #ddd);
+}
+
+.build-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line, #ddd);
+}
+
+.build-ticket {
+  flex: 1 1 12em;
+}
+
+.build-state {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #33333a;
+  font-size: 0.85em;
+}
+
+.build-row[data-state="needs you"] .build-state,
+.build-row[data-state="parked"] .build-state {
+  background: #c80;
+  color: #111;
+}
+
+.build-row[data-state="merged"] .build-state {
+  background: #2a5a2a;
+}
+
+.building-now {
+  margin-bottom: 16px;
+}
+
+.building-session {
+  margin: 8px 0 2px;
+  font-size: 0.95em;
 }
