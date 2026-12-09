@@ -24,10 +24,13 @@ export const TEMPLATE_COMMIT = "chore: start the prototype from Riffbook's templ
 /** The prototype's folder in the worktree. */
 const PROTOTYPE_FOLDER = "prototype";
 
+/** The branch a prototype starts from, and is rebased onto when the owner says "pull in main". */
+const MAIN = "main";
+
 /**
  * The Session's prototype worktree, `<worktreesDir>/<app>/riffbook-<session>` on branch
- * `riffbook/<session>`, where `<app>` is the Project's folder name. Made from the Project's
- * checked-out commit the first time (or from the branch, if it is already there), reused after
+ * `riffbook/<session>`, where `<app>` is the Project's folder name. Made from `origin`'s `main`,
+ * fetched just before, the first time (or from the branch, if it is already there), reused after
  * that, and pushed to the Project's `origin` with its upstream set. While it has no `prototype`
  * folder, the files of `templateDir` are copied there; while its branch has none, it is committed. Rejects with git's reason
  * when a step fails.
@@ -47,8 +50,11 @@ export async function prototypeWorktree(
       () => true,
       () => false,
     );
+    if (!hasBranch) await git(["fetch", "origin", MAIN], request.projectPath);
     await git(
-      hasBranch ? ["worktree", "add", folder, branch] : ["worktree", "add", "-b", branch, folder],
+      hasBranch
+        ? ["worktree", "add", folder, branch]
+        : ["worktree", "add", "--no-track", "-b", branch, folder, `origin/${MAIN}`],
       request.projectPath,
     );
   }
@@ -75,7 +81,39 @@ export async function savePrototype(
   worktree: PrototypeWorktree,
   purpose: string,
 ): Promise<void> {
+  await commitPrototype(git, worktree, purpose);
+  // Pushed at the end of each of the Job's turns: the Project's pre-push hook (its whole check,
+  // say) would slow every turn and refuse a prototype that is not the Project's code.
+  await git(["push", "--no-verify", "origin", worktree.branch], worktree.path);
+}
+
+/**
+ * "Pull in main": commits what its Job has written, as `savePrototype` does, rebases the branch
+ * onto `origin`'s `main`, fetched just before, and pushes it in place of the branch `origin` had.
+ * A rebase that stops on a conflict is undone, leaving the branch as it was, and rejects saying so.
+ * Rejects with git's reason when another step fails.
+ */
+export async function pullInMain(git: RunGit, worktree: PrototypeWorktree, purpose: string): Promise<void> {
   const { path: folder, branch } = worktree;
+  await commitPrototype(git, worktree, purpose);
+  await git(["fetch", "origin", MAIN], folder);
+  try {
+    // Past the Project's pre-rebase hook, as Riffbook's commits are past its other hooks; a file
+    // the Job writes in the meantime is stashed and put back.
+    await git(["rebase", "--no-verify", "--autostash", `origin/${MAIN}`], folder);
+  } catch (error) {
+    await git(["rebase", "--abort"], folder).catch(() => {});
+    throw new Error(
+      `git could not rebase the prototype's branch ${branch} onto ${MAIN}, so it is left as it was: ${errorText(error)}`,
+    );
+  }
+  // The rebased branch replaces the one on `origin`, unless something else pushed there since.
+  await git(["push", "--no-verify", "--force-with-lease", "origin", branch], folder);
+}
+
+/** Commits everything its Job has written, changed or deleted in the `prototype` folder, if anything. */
+async function commitPrototype(git: RunGit, worktree: PrototypeWorktree, purpose: string): Promise<void> {
+  const folder = worktree.path;
   await git(["add", "--all", "--", PROTOTYPE_FOLDER], folder);
   const staged = await git(["diff", "--cached", "--name-only", "--", PROTOTYPE_FOLDER], folder);
   if (staged.trim() !== "")
@@ -84,9 +122,10 @@ export async function savePrototype(
       ["commit", "--no-verify", "-m", `chore: ${oneLine(purpose)}, as the prototype's Job wrote it`],
       folder,
     );
-  // Pushed at the end of each of the Job's turns: the Project's pre-push hook (its whole check,
-  // say) would slow every turn and refuse a prototype that is not the Project's code.
-  await git(["push", "--no-verify", "origin", branch], folder);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**

@@ -58,6 +58,7 @@ const CONDUCTOR_TOOLS = [
   "mcp__riff__status",
   "mcp__riff__show_prototype",
   "mcp__riff__release_ticket",
+  "mcp__riff__pull_in_main",
 ];
 
 export function sdkJobs(world: JobWorld): Jobs {
@@ -388,6 +389,12 @@ function conductorServer(calls: ConductorCalls) {
       'The owner releases a held Ticket ("release ticket 12", "let the agent build the watering one"): it gets ready-for-agent now, though its prototype still runs.',
       { number: z.number().int() },
       async (args) => answer(calls.releaseTicket({ number: args.number })),
+    ),
+    tool(
+      "pull_in_main",
+      'The owner said to pull in main ("pull in main", "rebase on main"): Riffbook rebases each running prototype\'s branch onto `main` as it is now and tells the owner how it went. Refused while no prototype runs.',
+      {},
+      async () => answer(calls.pullInMain()),
     ),
   ];
   return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });

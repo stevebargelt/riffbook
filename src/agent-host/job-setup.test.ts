@@ -172,4 +172,9 @@ describe("the Conductor's prompt", () => {
     expect(CONDUCTOR_PROMPT).toContain("Never switch it otherwise.");
     expect(CONDUCTOR_PROMPT).toContain("call mcp__riff__release_ticket with its number");
   });
+
+  it('routes "pull in main" to its pull_in_main tool (#37)', () => {
+    expect(CONDUCTOR_PROMPT).toContain('When they say to pull in main ("pull in main"');
+    expect(CONDUCTOR_PROMPT).toContain("call mcp__riff__pull_in_main");
+  });
 });
