@@ -208,6 +208,11 @@ export interface ConductorCalls {
   unpin(): RouteResult;
   /** The owner asked how it's going: Riffbook says where the Session's Jobs stand, now. */
   status(): RouteResult;
+  /**
+   * The owner said "pull in main": each running prototype's branch is rebased onto freshly fetched
+   * `main`, and its Job told. Refused while no prototype runs.
+   */
+  pullInMain(): RouteResult;
   /** A piece of the Conductor's text output, for the Activity tab. */
   text(delta: string): void;
   /** The Conductor has stopped and will make no more calls. */
@@ -246,6 +251,18 @@ export interface IssueTracker {
   closeIssue(repo: string, number: number): Promise<void>;
   /** The web address of the repo's branch `branch` on GitHub. */
   branchUrl(repo: string, branch: string): Promise<string>;
+  /** The pull requests merged into the repo's `main`, newest first: the last `MERGED_PULLS` of them. */
+  mergedPulls(repo: string): Promise<MergedPull[]>;
+}
+
+/** How many of the newest pull requests merged into `main` a prototype's Job is told of. */
+export const MERGED_PULLS = 30;
+
+/** A pull request merged into `main`. */
+export interface MergedPull {
+  number: number;
+  title: string;
+  url: string;
 }
 
 /** An issue as GitHub has it now. */
@@ -298,6 +315,11 @@ export interface Prototype {
    * the Web view does not show it.
    */
   screenshot(): Promise<string>;
+  /**
+   * Commits what its Job has written, rebases its branch onto freshly fetched `main` and pushes it.
+   * Rejects with an Error saying why when that fails (a conflict leaves the branch as it was).
+   */
+  pullInMain(): Promise<void>;
   /** Stops its dev server; it makes no more calls. */
   stop(): void;
 }

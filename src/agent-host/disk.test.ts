@@ -18,6 +18,7 @@ import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
 import {
   prototypeWorktree,
+  pullInMain,
   savePrototype,
   TEMPLATE_COMMIT,
   worktreeQueue,
@@ -896,6 +897,28 @@ describe("a Session's prototype worktree", () => {
     );
   });
 
+  it("starts the branch from origin's main, freshly fetched, not the Project's stale checkout (#37)", async () => {
+    const { root, remote, project, worktreesDir, templateDir } = await plantsRepo();
+    // A pull request merged on GitHub since the Project's folder last pulled.
+    const elsewhere = path.join(root, "elsewhere");
+    await git(["clone", remote, elsewhere], root);
+    writeFileSync(path.join(elsewhere, "CHANGELOG.md"), "merged\n");
+    await git(["add", "CHANGELOG.md"], elsewhere);
+    await git(["commit", "-m", "feat: merged on GitHub (#3)"], elsewhere);
+    await git(["push", "origin", "main"], elsewhere);
+    const merged = (await git(["rev-parse", "HEAD"], elsewhere)).trim();
+
+    const made = await prototypeWorktree(
+      { worktreesDir, templateDir, git },
+      { purpose: "the watering screen", projectPath: project, sessionId: "7" },
+    );
+
+    expect((await git(["rev-parse", "HEAD~1"], made.path)).trim()).toBe(merged);
+    expect((await git(["--git-dir", remote, "rev-parse", "riffbook/7~1"], project)).trim()).toBe(merged);
+    // The Project's own checkout is left as it was.
+    expect((await git(["log", "-1", "--format=%s", "main"], project)).trim()).toBe("init");
+  });
+
   it("starts the prototype from Riffbook's template, in the worktree's prototype folder, committed and pushed", async () => {
     const { remote, project, worktreesDir, templateDir } = await plantsRepo();
 
@@ -1148,6 +1171,67 @@ describe("saving a Session's prototype", () => {
     expect(await onOrigin(["show", "riffbook/7:prototype/src/App.tsx"])).toBe(
       "export function App() { return <p>Water</p>; }",
     );
+  });
+
+  /** A commit on origin's main, from another clone, as a merged pull request lands there. */
+  const mergeOnGitHub = async (remote: string, file: string, text: string, subject: string) => {
+    const elsewhere = path.join(tempDir(), "elsewhere");
+    await git(["clone", remote, elsewhere], path.dirname(elsewhere));
+    mkdirSync(path.dirname(path.join(elsewhere, file)), { recursive: true });
+    writeFileSync(path.join(elsewhere, file), text);
+    await git(["add", file], elsewhere);
+    await git(["commit", "-m", subject], elsewhere);
+    await git(["push", "origin", "main"], elsewhere);
+    return (await git(["rev-parse", "HEAD"], elsewhere)).trim();
+  };
+
+  it('"pull in main" commits what the Job wrote, rebases the branch onto fresh main, past the hooks, and pushes it (#37)', async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    const remote = (await git(["remote", "get-url", "origin"], worktree.path)).trim();
+    const merged = await mergeOnGitHub(remote, "src/reminders.ts", "export {};\n", "feat: reminders (#8)");
+    writeFileSync(
+      path.join(worktree.prototype, "src", "App.tsx"),
+      "export function App() { return <p>Water</p>; }\n",
+    );
+    const hooks = path.join(worktree.path, "..", "hooks");
+    mkdirSync(hooks);
+    for (const hook of ["pre-commit", "pre-push", "pre-rebase"])
+      writeFileSync(path.join(hooks, hook), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await git(["config", "core.hooksPath", hooks], worktree.path);
+
+    await pullInMain(git, worktree, "the watering screen");
+
+    expect(await onOrigin(["log", "--format=%s", "riffbook/7"])).toBe(
+      [
+        "chore: the watering screen, as the prototype's Job wrote it",
+        TEMPLATE_COMMIT,
+        "feat: reminders (#8)",
+        "init",
+      ].join("\n"),
+    );
+    expect(await onOrigin(["rev-parse", "riffbook/7~2"])).toBe(merged);
+    expect(readFileSync(path.join(worktree.path, "src", "reminders.ts"), "utf8")).toBe("export {};\n");
+    expect((await git(["status", "--porcelain"], worktree.path)).trim()).toBe("");
+  });
+
+  it('"pull in main" leaves the branch as it was, and says so, when main conflicts with it (#37)', async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    const remote = (await git(["remote", "get-url", "origin"], worktree.path)).trim();
+    await mergeOnGitHub(remote, "prototype/src/App.tsx", "export const App = () => null;\n", "feat: clash");
+    writeFileSync(path.join(worktree.prototype, "src", "App.tsx"), "export const App = () => <p>Mine</p>;\n");
+    await savePrototype(git, worktree, "the watering screen");
+    const before = await onOrigin(["rev-parse", "riffbook/7"]);
+
+    await expect(pullInMain(git, worktree, "the watering screen")).rejects.toThrow(
+      /main conflicts with the prototype's branch riffbook\/7, which is left as it was/,
+    );
+
+    expect((await git(["rev-parse", "HEAD"], worktree.path)).trim()).toBe(before);
+    expect(await onOrigin(["rev-parse", "riffbook/7"])).toBe(before);
+    expect(readFileSync(path.join(worktree.prototype, "src", "App.tsx"), "utf8")).toBe(
+      "export const App = () => <p>Mine</p>;\n",
+    );
+    expect((await git(["status", "--porcelain"], worktree.path)).trim()).toBe("");
   });
 
   it("goes on with a worktree's next git work after one fails", async () => {

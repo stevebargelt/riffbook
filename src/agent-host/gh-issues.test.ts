@@ -216,6 +216,54 @@ describe("ghIssueTracker", () => {
     );
   });
 
+  it("lists the pull requests merged into main, the last 30, newest merge first (#37)", async () => {
+    const { gh, calls } = standInGh([
+      JSON.stringify([
+        {
+          number: 70,
+          title: "feat: older",
+          url: "https://github.com/owner/plants/pull/70",
+          mergedAt: "2026-12-01T10:00:00Z",
+        },
+        {
+          number: 69,
+          title: "feat: newest",
+          url: "https://github.com/owner/plants/pull/69",
+          mergedAt: "2026-12-08T10:00:00Z",
+        },
+      ]),
+    ]);
+    const pulls = await ghIssueTracker(gh).mergedPulls(REPO);
+    expect(pulls).toEqual([
+      { number: 69, title: "feat: newest", url: "https://github.com/owner/plants/pull/69" },
+      { number: 70, title: "feat: older", url: "https://github.com/owner/plants/pull/70" },
+    ]);
+    expect(calls).toEqual([
+      {
+        cwd: REPO,
+        args: [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--base",
+          "main",
+          "--limit",
+          "30",
+          "--json",
+          "number,title,url,mergedAt",
+        ],
+      },
+    ]);
+  });
+
+  it("refuses a gh pr list answer that is not a list", async () => {
+    const { gh } = standInGh(["no pull requests match your search\n"]);
+    await expect(ghIssueTracker(gh).mergedPulls(REPO)).rejects.toThrow(
+      /did not list the merged pull requests/,
+    );
+  });
+
   it("passes on why gh failed", async () => {
     const { gh } = standInGh([new Error("HTTP 404: Not Found")]);
     await expect(ghIssueTracker(gh).addSubIssue(REPO, 7, 8)).rejects.toThrow("HTTP 404: Not Found");

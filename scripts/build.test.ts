@@ -585,6 +585,7 @@ describe("handing the renderer's port from process to process", () => {
       "mcp__riff__pin",
       "mcp__riff__unpin",
       "mcp__riff__status",
+      "mcp__riff__pull_in_main",
     ]);
     expect(Object.keys(conductor.tools)).toEqual([
       "start_job",
@@ -593,6 +594,7 @@ describe("handing the renderer's port from process to process", () => {
       "pin",
       "unpin",
       "status",
+      "pull_in_main",
     ]);
     expect(await conductor.nextInput()).toMatchObject({
       message: { content: expect.stringContaining("The Discovery Playbook.") },
@@ -695,7 +697,13 @@ describe("handing the renderer's port from process to process", () => {
     writeFileSync(
       path.join(bin, "git"),
       '#!/bin/sh\necho "$* in $PWD, GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$HOME/git.log"\n' +
-        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$5";; esac\n',
+        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; esac\n',
+      { mode: 0o755 },
+    );
+    // Stands in for gh: one pull request merged into main.
+    writeFileSync(
+      path.join(bin, "gh"),
+      `#!/bin/sh\ncase "$1 $2" in "pr list") echo '[{"number":8,"title":"feat: reminders","url":"https://github.com/owner/plants/pull/8","mergedAt":"2026-12-08T10:00:00Z"}]';; *) exit 1;; esac\n`,
       { mode: 0o755 },
     );
     // Stands in for the owner's login shell: only its PATH has git, as for an app opened from the Finder.
@@ -728,7 +736,9 @@ describe("handing the renderer's port from process to process", () => {
     await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
     expect(log()).toBe(
       `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
-        `worktree add -b riffbook/${sessionId} ${worktree} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        // Started from main as it is on GitHub now (#37).
+        `fetch origin main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `worktree add --no-track -b riffbook/${sessionId} ${worktree} origin/main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `ls-tree --name-only HEAD -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `add -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `commit --no-verify -m chore: start the prototype from Riffbook's template in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
@@ -758,11 +768,18 @@ describe("handing the renderer's port from process to process", () => {
     expect(await builder.nextInput()).toMatchObject({
       message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
     });
-    expect(await builder.nextInput()).toMatchObject({
+    const told = await builder.nextInput();
+    expect(told).toMatchObject({
       message: {
         content: expect.stringContaining(
           `Riffbook: write the prototype in ${prototype}, on branch riffbook/${sessionId}`,
         ),
+      },
+    });
+    // With what has merged into main, read with the owner's gh (#37).
+    expect(told).toMatchObject({
+      message: {
+        content: expect.stringContaining("- #8 feat: reminders (https://github.com/owner/plants/pull/8)"),
       },
     });
     // The Interviewer only reads.
@@ -828,6 +845,23 @@ describe("handing the renderer's port from process to process", () => {
     expect(await builder.nextInput()).toMatchObject({
       message: { content: "Your prototype reports an error; fix it:\nRuntime error:\nError: boom" },
     });
+    // "Pull in main": the Conductor's tool rebases the branch onto fresh main with the owner's git,
+    // pushes it in place of the old one, and tells the Job (#37).
+    writeFileSync(logFile, "");
+    expect(await sdk.queries[1]!.tools.pull_in_main!({})).toEqual({
+      content: [{ type: "text", text: "done" }],
+    });
+    await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
+    expect(log()).toBe(
+      `add --all -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `diff --cached --name-only -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `fetch origin main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `rebase --no-verify --autostash origin/main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `push --no-verify --force-with-lease origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
+    );
+    expect(await builder.nextInput()).toMatchObject({
+      message: { content: expect.stringContaining("Riffbook: the owner pulled in `main`") },
+    });
     // Stopping the Job stops its dev server.
     await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
     expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_STOP)).toEqual([
@@ -842,7 +876,7 @@ describe("handing the renderer's port from process to process", () => {
     // Stands in for git, slow to push, which it logs once done.
     writeFileSync(
       path.join(bin, "git"),
-      '#!/bin/sh\ncase "$1" in rev-parse) exit 1;; worktree) mkdir -p "$5";; push) sleep 0.3; echo pushed >> "$HOME/git.log";; esac\n',
+      '#!/bin/sh\ncase "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; push) sleep 0.3; echo pushed >> "$HOME/git.log";; esac\n',
       { mode: 0o755 },
     );
     const shell = path.join(tempDir("riffbook-shell-"), "zsh");

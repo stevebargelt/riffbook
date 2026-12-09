@@ -19,6 +19,7 @@ import type {
   TranscriptEntry,
   TurnEvent,
 } from "./adapters";
+import { MERGED_PULLS } from "./adapters";
 import { azureSpeechKey, azureSpeechKeyStatus, deepgramKey, deepgramKeyStatus } from "./keys";
 import type { Playbook } from "./playbook";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
@@ -744,17 +745,26 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (prototypeSkills.has(skill)) {
       // Recorded before the runner starts it, so a `ready` that comes during `start` is kept.
       let url: string | null = null;
+      // Read while the worktree is made from `main`, to tell the Job what has shipped there.
+      const merged = mergedPulls(record);
+      // Its errors come after it is told where to write.
+      let told: Promise<void> = Promise.resolve();
       const running = prototypes.start(
         { purpose, projectPath: record.projectPath, sessionId: record.id },
         {
           folder(folderPath, branch) {
             if (!live()) return;
             pushedPrototype(record, branch);
-            started.sendTurn(
-              `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
-                "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
-                "Once it runs, your screenshot tool shows it as the Web view does.",
-            );
+            told = merged.then((pulls) => {
+              if (!live()) return;
+              started.sendTurn(
+                `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
+                  "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
+                  "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
+                  "The branch starts from `main` as it was just fetched. Merges that land while you work are not pulled in until the owner says to.\n\n" +
+                  `${specContext(record)}\n\n${pulls}`,
+              );
+            });
           },
           ready(at) {
             if (!live()) return;
@@ -763,8 +773,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             changed();
           },
           error(message) {
-            if (!live()) return;
-            started.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
+            void told.then(() => {
+              if (!live()) return;
+              started.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
+            });
           },
         },
       );
@@ -931,6 +943,55 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       job.events.push(`Could not push the prototype: ${errorText(error)}`);
       changed();
     });
+  };
+
+  /** The Session's Spec, as a prototype's Job is told it. */
+  const specContext = (record: SessionRecord): string => {
+    const spec = filedSpec(record);
+    return spec ? `The Spec, #${spec.number}: ${spec.title}\n\n${spec.body}` : "The Session has no Spec yet.";
+  };
+
+  /** The pull requests merged into the Project's `main`, as a prototype's Job is told them. */
+  const mergedPulls = (record: SessionRecord): Promise<string> =>
+    adapters.issues.mergedPulls(record.projectPath).then(
+      (pulls) =>
+        pulls.length === 0
+          ? "No pull requests are merged into `main` yet."
+          : [
+              `The pull requests merged into \`main\`, newest first${pulls.length === MERGED_PULLS ? ` (the last ${MERGED_PULLS})` : ""}:`,
+              ...pulls.map((p) => `- #${p.number} ${oneLine(p.title)} (${p.url})`),
+            ].join("\n"),
+      (error: unknown) =>
+        `Riffbook could not read the pull requests merged into \`main\`: ${errorText(error)}`,
+    );
+
+  /**
+   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed; the Job is told,
+   * with what is merged now, and the owner hears how it went at the next gap.
+   */
+  const pullInMain = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
+    job.events.push("Pulling in main");
+    changed();
+    let outcome: string;
+    try {
+      await job.prototype!.running.pullInMain();
+      const pulls = await mergedPulls(record);
+      job.events.push("Pulled in main");
+      outcome = `Pulled main into "${job.purpose}".`;
+      if (job.status === "running")
+        job.job.sendTurn(
+          "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
+            `so files outside your prototype folder may have changed.\n\n${pulls}`,
+        );
+    } catch (error) {
+      job.events.push(`Could not pull in main: ${errorText(error)}`);
+      outcome = `Could not pull main into "${job.purpose}": ${errorText(error)}`;
+    }
+    if (openSitting(record) === sitting) {
+      sitting.unsaid.push(outcome);
+      if (sitting.owed && !midTurn && liveWords() === "") sayFinished(record, sitting);
+    }
+    changed();
   };
 
   /** The prototype's worktree is pushed on `branch`: kept in the record, and linked from the Spec. */
@@ -1245,6 +1306,17 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         // A Job that finished since the last gap is announced first, with what it found.
         sayFinished(record, sitting);
         utter(record, sitting, statusLine(sitting));
+        return done();
+      },
+      pullInMain() {
+        if (!live()) return gone;
+        const refused = routing();
+        if (refused) return { ok: false, error: refused };
+        const building = running(sitting).filter((r) => r.prototype);
+        if (building.length === 0)
+          return { ok: false, error: "No prototype is running, so there is no branch to pull main into." };
+        decide(record, "Pull in main");
+        for (const job of building) void pullInMain(record, sitting, job);
         return done();
       },
       text(delta) {
