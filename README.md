@@ -105,6 +105,8 @@ pnpm check      # everything CI runs: typecheck, format check, tests, build
 pnpm format     # fix formatting (Prettier)
 ```
 
+Every test runs as on the owner's Mac, on any machine (`scripts/test-world.ts`): its temp folder is reached through a symlink, as macOS's `/var` is, and `HOME` is a temporary folder whose `~/.config/riffbook/.env` sets every voice key. A test that needs a home makes its own; none reads yours.
+
 ## How it fits together
 
 ```mermaid

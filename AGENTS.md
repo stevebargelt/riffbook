@@ -23,6 +23,7 @@ Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOS
 - `src/main/web-view.test.ts` tests the Web view (the prototype's sandboxed page, its locked navigation, and keeping it loaded while it shows the same prototype, and closing it with its window) through `webView` and `webViewOptions`, with a stand-in `WebContentsView` and window.
 - `src/agent-host/env-file.test.ts` tests reading `~/.config/riffbook/.env` through `parseEnvFile`.
 - `src/agent-host/job-setup.test.ts` tests what every Job starts with: its environment (no API key, auth token or profile, none of the voice keys, and the `PATH` read from between markers in the login shell's output), the `claude` binary a packaged Job runs (`app.asar.unpacked`, not `app.asar`), its plugins, the voice contract and the Conductor's prompt.
+- `scripts/test-world.test.ts` checks the world every test runs in (`scripts/test-world.ts`, Vitest's global setup): a temp folder reached through a symlink, as on macOS, and a temporary `HOME` whose `~/.config/riffbook/.env` sets every voice key, so a test that reads the real home or compares a temp path it has not resolved fails on Linux too.
 - The renderer's drawing, mic capture, the real sandbox and the real adapters against the real vendors have no automated tests; README's "Check the Interviewer live", "Check voice in live", "Check voice out live", "Check the prototype live", "Check the build live" and "Check "Adopt repo…" live" (the real Kit installer) are the manual checks.
 
 ## Commits
