@@ -216,6 +216,82 @@ describe("ghIssueTracker", () => {
     );
   });
 
+  it("lists the pull requests merged into main, the last 30, newest merge first (#37)", async () => {
+    const { gh, calls } = standInGh([
+      JSON.stringify([
+        {
+          number: 70,
+          title: "feat: older",
+          url: "https://github.com/owner/plants/pull/70",
+          mergedAt: "2026-12-01T10:00:00Z",
+        },
+        {
+          number: 69,
+          title: "feat: newest",
+          url: "https://github.com/owner/plants/pull/69",
+          mergedAt: "2026-12-08T10:00:00Z",
+        },
+      ]),
+    ]);
+    const pulls = await ghIssueTracker(gh).mergedPulls(REPO);
+    expect(pulls).toEqual([
+      { number: 69, title: "feat: newest", url: "https://github.com/owner/plants/pull/69" },
+      { number: 70, title: "feat: older", url: "https://github.com/owner/plants/pull/70" },
+    ]);
+    expect(calls).toEqual([
+      {
+        cwd: REPO,
+        args: [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--base",
+          "main",
+          "--search",
+          "sort:updated-desc",
+          "--limit",
+          "100",
+          "--json",
+          "number,title,url,mergedAt",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps the 30 newest merges of those gh lists, however gh orders them (#37)", async () => {
+    const day = (n: number) => `2026-11-${String(n).padStart(2, "0")}T10:00:00Z`;
+    // A pull request opened long ago and merged last, listed after 30 that merged before it.
+    const listed = [
+      ...Array.from({ length: 30 }, (_, i) => ({
+        number: 100 + i,
+        title: `feat: ${i}`,
+        url: `https://github.com/owner/plants/pull/${100 + i}`,
+        mergedAt: day(i + 1),
+      })),
+      {
+        number: 7,
+        title: "feat: long-lived",
+        url: "https://github.com/owner/plants/pull/7",
+        mergedAt: "2026-12-01T10:00:00Z",
+      },
+    ];
+    const { gh } = standInGh([JSON.stringify(listed)]);
+
+    const pulls = await ghIssueTracker(gh).mergedPulls(REPO);
+
+    expect(pulls).toHaveLength(30);
+    expect(pulls[0]!.number).toBe(7);
+    expect(pulls.map((p) => p.number)).not.toContain(100);
+  });
+
+  it("refuses a gh pr list answer that is not a list", async () => {
+    const { gh } = standInGh(["no pull requests match your search\n"]);
+    await expect(ghIssueTracker(gh).mergedPulls(REPO)).rejects.toThrow(
+      /did not list the merged pull requests/,
+    );
+  });
+
   it("passes on why gh failed", async () => {
     const { gh } = standInGh([new Error("HTTP 404: Not Found")]);
     await expect(ghIssueTracker(gh).addSubIssue(REPO, 7, 8)).rejects.toThrow("HTTP 404: Not Found");

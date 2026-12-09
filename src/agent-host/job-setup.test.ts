@@ -164,4 +164,9 @@ describe("the Conductor's prompt", () => {
     expect(CONDUCTOR_PROMPT).toContain("Set by_owner to true only for these.");
     expect(CONDUCTOR_PROMPT).toContain("Most turns are spoken and transcribed");
   });
+
+  it('routes "pull in main" to its pull_in_main tool (#37)', () => {
+    expect(CONDUCTOR_PROMPT).toContain('When they say to pull in main ("pull in main"');
+    expect(CONDUCTOR_PROMPT).toContain("call mcp__riff__pull_in_main");
+  });
 });

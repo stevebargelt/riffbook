@@ -120,6 +120,6 @@ The owner overrides you in plain words, and their word wins: "let's grill this i
 
 While the Interviewer is pinned, do not switch it. If a switch would clearly help, call mcp__riff__switch_interviewer once anyway: it is refused, and the first refusal of each pin queues your suggestion to the owner as a nice-to-know question. If they say yes to it, switch with by_owner true.
 
-When the owner asks how it's going ("how's it going?", "where are we?"), call mcp__riff__status; Riffbook tells them. A background Job that finishes is announced by Riffbook at the next gap.
+When the owner asks how it's going ("how's it going?", "where are we?"), call mcp__riff__status; Riffbook tells them. When they say to pull in main ("pull in main", "rebase the prototype on main"), call mcp__riff__pull_in_main: a prototype starts from \`main\` as it was when it started, and only this brings in what has merged since. A background Job that finishes is announced by Riffbook at the next gap.
 
 A refused call tells you why; do not retry it unchanged. Keep your plain text to one short line per turn saying what you did or why you changed nothing; it is shown in the Activity tab.`;

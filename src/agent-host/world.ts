@@ -38,6 +38,7 @@ import { inspectFolder } from "./project-folders";
 import {
   prototypeWorktree,
   prototypeWorktreeOf,
+  pullInMain,
   savePrototype,
   worktreeQueue,
   type RunGit,
@@ -237,8 +238,8 @@ export function realWorld(
     issues: ghIssueTracker(gh),
     // The Session's worktree, made, started from Riffbook's prototype template, pushed and handed
     // to the Job; then the main process runs its dev server, sandboxed, and shows it in the Web
-    // view, which screenshots it. What the Job writes is committed and pushed, and no two
-    // of these run git in one worktree at once.
+    // view, which screenshots it. What the Job writes is committed and pushed, "pull in main"
+    // rebases it onto `main`, and no two of these run git in one worktree at once.
     prototypes: {
       start(request, calls) {
         let stopped = false;
@@ -261,6 +262,9 @@ export function realWorld(
             return inTurn(where, () =>
               made.then((worktree) => savePrototype(git, worktree, request.purpose)),
             );
+          },
+          pullInMain() {
+            return inTurn(where, () => made.then((worktree) => pullInMain(git, worktree, request.purpose)));
           },
           screenshot() {
             return server ? server.screenshot() : Promise.reject(new Error("its dev server has not started"));
