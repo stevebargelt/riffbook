@@ -439,7 +439,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(await conductor.tools.unpin!({})).toEqual({ content: [{ type: "text", text: "done" }] });
     expect(
       await conductor.tools.switch_interviewer!({
-        skill: "stevieb-kit:wayfinder",
+        skill: "mattpocock-skills:wayfinder",
         line: "Let's map it out.",
         by_owner: true,
       }),
@@ -462,7 +462,7 @@ describe("handing the renderer's port from process to process", () => {
       ["mattpocock-skills:grilling", "stopped"],
       [null, "running"],
       ["mattpocock-skills:research", "stopped"],
-      ["stevieb-kit:wayfinder", "running"],
+      ["mattpocock-skills:wayfinder", "running"],
     ]);
 
     // A background Job's done tool is announced at the next gap; the status tool answers "How's it going?".
