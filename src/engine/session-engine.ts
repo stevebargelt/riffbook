@@ -235,7 +235,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const liveWords = () => join(held, speaking);
 
-  /** The apps in home's `AGENTS.md`, once each, by name. */
+  /** The apps in home's `AGENTS.md`, once per folder, sorted by name. */
   const listProjects = (): ProjectRef[] => {
     const found = new Map<string, ProjectRef>();
     for (const project of projects.apps()) if (!found.has(project.path)) found.set(project.path, project);

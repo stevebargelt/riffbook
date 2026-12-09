@@ -21,9 +21,9 @@ const POINTER = /^\s*[-*]\s+([^:`|(]+?)(?:\s+\([^)]*\))?:\s+`([^`]+)`/;
 const TABLE_ROW = /^\s*\|\s*([^|`]+?)\s*\|\s*`([^`]+)`\s*\|/;
 
 /**
- * The apps in home's `AGENTS.md` (`file`), in its order: each pointer line whose folder (absolute,
- * or under `~/`, read from `homeDir`) exists, named as the line names it. None when there is no
- * such file.
+ * The apps in home's `AGENTS.md` (`file`), in its order: each pointer line in its `## Apps`
+ * section (up to the next heading) whose folder (absolute, or under `~/`, read from `homeDir`)
+ * exists, named as the line names it. None when there is no such file or section.
  */
 export function listApps(file: string, homeDir: string): ProjectRef[] {
   let text: string;
@@ -32,7 +32,11 @@ export function listApps(file: string, homeDir: string): ProjectRef[] {
   } catch {
     return [];
   }
-  return text.split(/\r?\n/).flatMap((line) => {
+  const lines = text.split(/\r?\n/);
+  const heading = lines.findIndex((line) => /^##\s+Apps\s*$/.test(line));
+  if (heading === -1) return [];
+  const next = lines.findIndex((line, i) => i > heading && /^#{1,2}\s/.test(line));
+  return lines.slice(heading + 1, next === -1 ? undefined : next).flatMap((line) => {
     const [, name, where] = line.match(POINTER) ?? line.match(TABLE_ROW) ?? [];
     if (!name || !where) return [];
     const folder = where.startsWith("~/") ? path.join(homeDir, where.slice(2)) : where;

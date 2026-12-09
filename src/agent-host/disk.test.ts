@@ -187,7 +187,7 @@ describe("Projects on disk: home's AGENTS.md", () => {
     expect(readFileSync(path.join(root, "added-folders.json"), "utf8")).toBe(JSON.stringify([side]));
   });
 
-  it("lists each app with a pointer line whose folder exists, named as the line names it, and nothing else", () => {
+  it("lists each app with a pointer line in the Apps list whose folder exists, named as the line names it, and nothing else", () => {
     const home = tempDir();
     for (const name of ["recipes", "ledger", "scratch"])
       mkdirSync(path.join(home, "code", name, ".git"), { recursive: true });
@@ -197,12 +197,18 @@ describe("Projects on disk: home's AGENTS.md", () => {
       [
         "# Home",
         "",
+        "## Apps",
+        "",
         "- recipes (A recipe box): `~/code/recipes`. Clone from git@github.com:owner/recipes.git if missing. Public.",
         "- Ledger app: `~/code/ledger`",
         `* side: \`${path.join(home, "work", "side")}\` (adopted)`,
         "- gone: `~/code/gone`, https://github.com/owner/gone",
         "- notes in `~/code/scratch` are not a pointer line",
         "Run `~/code/scratch` by hand.",
+        "",
+        "## Tools",
+        "",
+        "- scratch: `~/code/scratch`",
         "",
       ].join("\r\n"),
     );
@@ -559,7 +565,7 @@ describe('"Adopt repo…" on disk', () => {
   /** `ADOPT_AGENTS` once `side` is adopted. */
   const ADOPTED = ADOPT_AGENTS.replace(
     "Public.\n",
-    "Public.\n- side: `~/work/side`. Clone from git@github.com:owner/side.git if missing.\n",
+    "Public.\n- side (A side project): `~/work/side`. Clone from git@github.com:owner/side.git if missing. Private.\n",
   );
 
   /**
@@ -591,11 +597,19 @@ describe('"Adopt repo…" on disk', () => {
     };
   }
 
-  /** Stands in for running the installer: records each run, and prints `output` or fails with `fail`. */
-  function standInRun(options: { output?: string; fail?: string } = {}) {
+  /**
+   * Stands in for running `gh` and the installer: records each run. `gh repo view` prints `about`
+   * (a private repo with a description by default) or fails with `ghFail`; the installer prints
+   * `output` or fails with `fail`.
+   */
+  function standInRun(options: { output?: string; fail?: string; about?: string; ghFail?: string } = {}) {
     const runs: Array<{ file: string; args: string[]; cwd: string; env: Record<string, string> }> = [];
     const run: RunTool = async (file, args, { cwd, env }) => {
       runs.push({ file, args, cwd, env });
+      if (file === "gh") {
+        if (options.ghFail) throw new Error(options.ghFail);
+        return options.about ?? '{"description":"A side\\nproject ","visibility":"PRIVATE"}\n';
+      }
       if (options.fail) throw new Error(options.fail);
       return (
         options.output ?? "workflows: https://github.com/owner/side/pull/7\nlabel ready-for-agent: created\n"
@@ -604,7 +618,7 @@ describe('"Adopt repo…" on disk', () => {
     return { run, runs };
   }
 
-  it("adds the pointer line as the last item of home's Apps list, then runs the Kit's installer with AGENT_HELPERS at ~/bin, and returns its PR link", async () => {
+  it("adds the pointer line, with what GitHub says the repo is, as the last item of home's Apps list, then runs the Kit's installer with AGENT_HELPERS at home's bin/, and returns its PR link", async () => {
     const { home, homeRepo, agentsFile, installer, project } = adoptHome();
     const { run, runs } = standInRun();
 
@@ -613,12 +627,18 @@ describe('"Adopt repo…" on disk', () => {
     expect(readFileSync(agentsFile, "utf8")).toBe(ADOPTED);
     expect(runs).toEqual([
       {
+        file: "gh",
+        args: ["repo", "view", REMOTE, "--json", "description,visibility"],
+        cwd: home,
+        env: { GH_PROMPT_DISABLED: "1" },
+      },
+      {
         file: installer,
         args: ["side"],
         cwd: home,
         env: {
           AGENT_CLONE_ROOT: path.join(home, "work"),
-          AGENT_HELPERS: path.join(home, "bin"),
+          AGENT_HELPERS: path.join(homeRepo, "bin"),
           GH_PROMPT_DISABLED: "1",
         },
       },
@@ -652,7 +672,7 @@ describe('"Adopt repo…" on disk', () => {
     await repoAdopter({ homeDir: home, homeRepo, run })(project, REMOTE);
 
     expect(kitClone(home, agentsFile)).toBe(kit);
-    expect(runs.map((r) => r.file)).toEqual([installer]);
+    expect(runs.map((r) => r.file)).toEqual(["gh", installer]);
   });
 
   it("changes nothing when the Kit's installer is missing, and says where it looked", async () => {
@@ -678,7 +698,7 @@ describe('"Adopt repo…" on disk', () => {
       })(project, REMOTE),
     ).rejects.toThrow(
       "added its pointer line to ~/code/home/AGENTS.md, but install-agent-action failed (push of ci/agent-runner failed; nothing opened). To finish, run " +
-        "`AGENT_CLONE_ROOT=~/work AGENT_HELPERS=~/bin ~/code/stevieb-kit/runners/github-actions/bin/install-agent-action side` in a terminal, or try again",
+        "`AGENT_CLONE_ROOT=~/work AGENT_HELPERS=~/code/home/bin ~/code/stevieb-kit/runners/github-actions/bin/install-agent-action side` in a terminal, or try again",
     );
     await repoAdopter({ homeDir: home, homeRepo, run: standInRun().run })(project, REMOTE);
 
@@ -694,7 +714,7 @@ describe('"Adopt repo…" on disk', () => {
     await expect(repoAdopter({ homeDir: home, homeRepo, run })(project, REMOTE)).rejects.toThrow(
       /^could not add its pointer line to ~\/code\/home\/AGENTS.md \(.*\); nothing was installed$/,
     );
-    expect(runs).toEqual([]);
+    expect(runs.map((r) => r.file)).toEqual(["gh"]);
   });
 
   it("writes and runs nothing when home's AGENTS.md is missing or has no Apps list", async () => {
@@ -709,8 +729,50 @@ describe('"Adopt repo…" on disk', () => {
           ? "could not add its pointer line to ~/code/home/AGENTS.md (~/code/home/AGENTS.md is missing); nothing was installed"
           : "could not add its pointer line to ~/code/home/AGENTS.md (~/code/home/AGENTS.md has no `## Apps` list); nothing was installed",
       );
-      expect(runs).toEqual([]);
+      expect(runs.map((r) => r.file)).toEqual(["gh"]);
       if (agents !== null) expect(readFileSync(agentsFile, "utf8")).toBe(agents);
     }
+  });
+
+  it("writes a public repo's line ending in Public., and leaves out what it is when GitHub has no description", async () => {
+    const { home, homeRepo, agentsFile, project } = adoptHome();
+    const { run } = standInRun({ about: '{"description":"","visibility":"PUBLIC"}' });
+
+    await repoAdopter({ homeDir: home, homeRepo, run })(project, REMOTE);
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      ADOPT_AGENTS.replace(
+        "Public.\n",
+        "Public.\n- side: `~/work/side`. Clone from git@github.com:owner/side.git if missing. Public.\n",
+      ),
+    );
+  });
+
+  it("writes and runs nothing more when gh cannot read the repo", async () => {
+    const { home, homeRepo, agentsFile, project } = adoptHome();
+    const { run, runs } = standInRun({ ghFail: "HTTP 404: Not Found" });
+
+    await expect(repoAdopter({ homeDir: home, homeRepo, run })(project, REMOTE)).rejects.toThrow(
+      "gh could not read https://github.com/owner/side (HTTP 404: Not Found); nothing was changed",
+    );
+    expect(runs.map((r) => r.file)).toEqual(["gh"]);
+    expect(readFileSync(agentsFile, "utf8")).toBe(ADOPT_AGENTS);
+  });
+
+  it("installs nothing when the Apps list already names another folder with the clone's name", async () => {
+    const { home, homeRepo, agentsFile, project } = adoptHome();
+    mkdirSync(path.join(home, "code", "side"), { recursive: true });
+    const agents = ADOPT_AGENTS.replace(
+      "Public.\n",
+      "Public.\n- side (Another side): `~/code/side`. Clone from git@github.com:owner/side.git if missing. Public.\n",
+    );
+    writeFileSync(agentsFile, agents);
+    const { run, runs } = standInRun();
+
+    await expect(repoAdopter({ homeDir: home, homeRepo, run })(project, REMOTE)).rejects.toThrow(
+      "~/code/home/AGENTS.md already lists another app named side; nothing was written or installed",
+    );
+    expect(runs.map((r) => r.file)).toEqual(["gh"]);
+    expect(readFileSync(agentsFile, "utf8")).toBe(agents);
   });
 });

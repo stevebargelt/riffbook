@@ -722,8 +722,16 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
       '#!/bin/sh\necho "$1 in $PWD, AGENT_CLONE_ROOT=$AGENT_CLONE_ROOT AGENT_HELPERS=$AGENT_HELPERS" >> "$HOME/installer.log"\necho "workflows: https://github.com/owner/side/pull/3"\n',
       { mode: 0o755 },
     );
+    // Stands in for gh: says what GitHub knows of the repo.
+    const bin = path.join(home, "stand-in-bin");
+    mkdirSync(bin);
+    writeFileSync(
+      path.join(bin, "gh"),
+      `#!/bin/sh\necho "$*" >> "$HOME/gh.log"\necho '{"description":"A side project","visibility":"PUBLIC"}'\n`,
+      { mode: 0o755 },
+    );
     const host = runAgentHost({
-      env: { HOME: home, SHELL: "/nonexistent", PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      env: { HOME: home, SHELL: "/nonexistent", PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` },
     });
     const port = host.rendererPort();
     const screenOf = (message: unknown) => (message as { viewModel: ViewModel }).viewModel.screen;
@@ -752,11 +760,14 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     await adopted;
 
     expect(readFileSync(agents, "utf8")).toBe(
-      "# Home\n\n## Apps\n\n- side: `~/work/side`. Clone from https://github.com/owner/side if missing.\n\n## Rules\n",
+      "# Home\n\n## Apps\n\n- side (A side project): `~/work/side`. Clone from https://github.com/owner/side if missing. Public.\n\n## Rules\n",
+    );
+    expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
+      "repo view https://github.com/owner/side --json description,visibility\n",
     );
     expect(existsSync(path.join(home, "AGENTS.md"))).toBe(false);
     expect(readFileSync(path.join(home, "installer.log"), "utf8")).toBe(
-      `side in ${home}, AGENT_CLONE_ROOT=${path.join(home, "work")} AGENT_HELPERS=${path.join(home, "bin")}\n`,
+      `side in ${home}, AGENT_CLONE_ROOT=${path.join(home, "work")} AGENT_HELPERS=${path.join(home, "code", "home", "bin")}\n`,
     );
     expect(screenOf(port.sent.at(-1))).toMatchObject({
       kind: "adopt",

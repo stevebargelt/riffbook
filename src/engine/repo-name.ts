@@ -3,7 +3,7 @@
 
 /**
  * Letters, digits, `-`, `_` and `.`, at most 100: what GitHub keeps as typed. Not starting with
- * `.` (the `~/code` scan skips dot-folders) or `-` (`gh` would read it as a flag), and not ending
+ * `.` (a hidden folder under `~/code`) or `-` (`gh` would read it as a flag), and not ending
  * in `.git` (GitHub does not keep that suffix, so the clone would land elsewhere).
  */
 const REPO_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
