@@ -135,8 +135,11 @@ export interface JobCalls {
   /**
    * Proposes one settled Ticket: filed as a sub-issue of the Spec and released to the agent runner
    * (`ready-for-agent`) once the owner confirms it on screen. Refused before the Spec is filed.
+   * `prototype` is the purpose of the prototype Job whose area it is in, or null: while that Job
+   * runs, the Ticket is filed held, without `ready-for-agent`, until the Job stops or the owner
+   * releases it.
    */
-  fileTicket(ticket: { title: string; body: string }): RouteResult;
+  fileTicket(ticket: { title: string; body: string; prototype: string | null }): RouteResult;
   /**
    * The Job's turn has ended: a prototype Job's prototype is committed and pushed as it now is.
    */
@@ -208,6 +211,13 @@ export interface ConductorCalls {
   unpin(): RouteResult;
   /** The owner asked how it's going: Riffbook says where the Session's Jobs stand, now. */
   status(): RouteResult;
+  /**
+   * The owner asked to see another running prototype ("show me the settings one"): the Web view
+   * shows the one whose Job has this purpose, and keeps showing it until they switch again.
+   */
+  showPrototype(prototype: { purpose: string }): RouteResult;
+  /** The owner releases a held Ticket by voice: it gets `ready-for-agent` now. */
+  releaseTicket(ticket: { number: number }): RouteResult;
   /** A piece of the Conductor's text output, for the Activity tab. */
   text(delta: string): void;
   /** The Conductor has stopped and will make no more calls. */
@@ -419,6 +429,12 @@ export interface FiledTicket {
    * sub-issue, and on records written before releases were kept: neither is followed in the Build tab.
    */
   released?: true;
+  /**
+   * Held: filed while a prototype Job with this purpose ran, so not yet released. It is released
+   * when that Job stops, when the owner releases it by voice, or when the Session is opened again.
+   * Absent on every other Ticket, and on records written before Tickets were held.
+   */
+  held?: string;
   /** Where it was on GitHub when last read; absent before the first read. */
   build?: TicketBuild;
 }

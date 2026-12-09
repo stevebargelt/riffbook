@@ -585,6 +585,8 @@ describe("handing the renderer's port from process to process", () => {
       "mcp__riff__pin",
       "mcp__riff__unpin",
       "mcp__riff__status",
+      "mcp__riff__show_prototype",
+      "mcp__riff__release_ticket",
     ]);
     expect(Object.keys(conductor.tools)).toEqual([
       "start_job",
@@ -593,6 +595,8 @@ describe("handing the renderer's port from process to process", () => {
       "pin",
       "unpin",
       "status",
+      "show_prototype",
+      "release_ticket",
     ]);
     expect(await conductor.nextInput()).toMatchObject({
       message: { content: expect.stringContaining("The Discovery Playbook.") },
@@ -677,6 +681,17 @@ describe("handing the renderer's port from process to process", () => {
     });
     typeTurn("How's it going?");
     expect(await conductor.tools.status!({})).toEqual({ content: [{ type: "text", text: "done" }] });
+    // The voice switch between prototypes and the voice release of a held Ticket reach the engine.
+    expect(await conductor.tools.show_prototype!({ purpose: "the settings screen" })).toEqual({
+      content: [
+        { type: "text", text: 'No prototype for "the settings screen" is in the Web view. It has: none.' },
+      ],
+      isError: true,
+    });
+    expect(await conductor.tools.release_ticket!({ number: 9 })).toEqual({
+      content: [{ type: "text", text: "Ticket #9 is not held. Held Tickets: none." }],
+      isError: true,
+    });
     await settle();
     const lines = lastViewModel()
       .interview.entries.filter((e) => e.speaker === "agent")
@@ -790,7 +805,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(lastViewModel().web.prototypes).toEqual([]);
     host.parentSends({ type: PROTOTYPE_READY, id: 1, url: "http://127.0.0.1:50123/" });
     expect(lastViewModel().web.prototypes).toEqual([
-      { purpose: "the watering screen", url: "http://127.0.0.1:50123/" },
+      { purpose: "the watering screen", url: "http://127.0.0.1:50123/", shown: true },
     ]);
     // The Job's screenshot comes from the main process, which owns the Web view, as an image.
     const shots = () => host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_SCREENSHOT);
@@ -1178,7 +1193,9 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     port.receive({ type: "confirm", id: spec!.id });
     await until((work) => work.spec !== null);
 
-    expect(await interviewer.tools.ticket!({ title: "Remind me", body: "Daily." })).toMatchObject({
+    expect(
+      await interviewer.tools.ticket!({ title: "Remind me", body: "Daily.", prototype: null }),
+    ).toMatchObject({
       content: [{ text: "waiting on the owner's on-screen confirm" }],
     });
     port.receive({ type: "confirm", id: lastViewModel().work.confirms[0]!.id });
@@ -1199,7 +1216,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
       ].join("\n"),
     );
     expect(lastViewModel().work.spec).toEqual({ number: 1, title: "Plant reminders", body: "Plants die." });
-    expect(lastViewModel().work.tickets).toEqual([{ number: 2, title: "Remind me" }]);
+    expect(lastViewModel().work.tickets).toEqual([{ number: 2, title: "Remind me", held: null }]);
   });
 
   it("the agent host lists the apps in ~/code/home's AGENTS.md on the picker, and no other repo under ~/code", () => {

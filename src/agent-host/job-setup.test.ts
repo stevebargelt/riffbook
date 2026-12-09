@@ -164,4 +164,12 @@ describe("the Conductor's prompt", () => {
     expect(CONDUCTOR_PROMPT).toContain("Set by_owner to true only for these.");
     expect(CONDUCTOR_PROMPT).toContain("Most turns are spoken and transcribed");
   });
+
+  it("switches the Web view's prototype and releases a held Ticket only at the owner's word", () => {
+    expect(CONDUCTOR_PROMPT).toContain(
+      'Switch it only when the owner asks to see another ("show me the settings one"): call mcp__riff__show_prototype',
+    );
+    expect(CONDUCTOR_PROMPT).toContain("Never switch it otherwise.");
+    expect(CONDUCTOR_PROMPT).toContain("call mcp__riff__release_ticket with its number");
+  });
 });

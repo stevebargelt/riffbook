@@ -161,8 +161,11 @@ export type Screen =
         interviewer: { skill: string; pinned: boolean } | null;
         /** The Spec tab, read-only: the Session's Spec issue as filed, or null before it is. */
         spec: FiledSpec | null;
-        /** The Tickets filed under the Spec, oldest first. */
-        tickets: Array<Pick<FiledTicket, "number" | "title">>;
+        /**
+         * The Tickets filed under the Spec, oldest first. `held` names the purpose of the running
+         * prototype a held Ticket waits on; null on any other.
+         */
+        tickets: Array<Pick<FiledTicket, "number" | "title"> & { held: string | null }>;
         /** What waits on the owner's on-screen confirm, oldest first. */
         confirms: ConfirmView[];
         /** The Build tab, read-only: one row per Ticket released to the agent runner, oldest first. */
@@ -172,7 +175,9 @@ export type Screen =
       };
       /**
        * The Web view: the running prototypes whose dev server answers, oldest first. A rail while
-       * there are none; the widest column once there is one.
+       * there are none; the widest column once there is one; a tab strip, by purpose, once there
+       * are two. It shows one of them (`shown`): the first, until the owner switches by click or
+       * by voice. The others keep running.
        */
       web: { prototypes: PrototypeView[] };
     };
@@ -194,6 +199,8 @@ export interface PrototypeView {
   purpose: string;
   /** Where its dev server answers, on this Mac. */
   url: string;
+  /** The Web view shows this one; exactly one is shown while any run. */
+  shown: boolean;
 }
 
 /** Where a key in use comes from: the environment, `~/.config/riffbook/.env`, or Voice settings. */

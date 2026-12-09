@@ -32,7 +32,9 @@ export type RendererMessage =
   /** The owner clicked an on-screen confirm: file the Spec or Ticket it shows. */
   | { type: "confirm"; id: string }
   /** The owner turned an on-screen confirm down. */
-  | { type: "decline"; id: string };
+  | { type: "decline"; id: string }
+  /** The owner clicked a Web view tab: show the prototype whose Job has this purpose. */
+  | { type: "show-prototype"; purpose: string };
 
 /** What the agent host sends the renderer: the view model, and the agent's voice to play. */
 export type HostMessage = { type: "view-model"; viewModel: ViewModel } | SpeechMessage;
@@ -116,6 +118,8 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
       return void engine.confirm(message.id);
     case "decline":
       return engine.decline(message.id);
+    case "show-prototype":
+      return engine.showPrototype(message.purpose);
   }
 }
 
@@ -123,7 +127,7 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, frame, change, key, name, whatItIs, muted, region, line } = message;
+  const { text, path, id, frame, change, key, name, whatItIs, muted, region, line, purpose } = message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
@@ -150,6 +154,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
     case "confirm":
     case "decline":
       return typeof id === "string" ? { type: message.type, id } : undefined;
+    case "show-prototype":
+      return typeof purpose === "string" ? { type: "show-prototype", purpose } : undefined;
     case "name-new-project":
       return typeof name === "string" && typeof whatItIs === "string"
         ? { type: "name-new-project", name, whatItIs }

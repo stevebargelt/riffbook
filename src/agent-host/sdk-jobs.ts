@@ -56,6 +56,8 @@ const CONDUCTOR_TOOLS = [
   "mcp__riff__pin",
   "mcp__riff__unpin",
   "mcp__riff__status",
+  "mcp__riff__show_prototype",
+  "mcp__riff__release_ticket",
 ];
 
 export function sdkJobs(world: JobWorld): Jobs {
@@ -263,7 +265,16 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
     tool(
       "ticket",
       "File ONE settled Ticket under the Spec (a clear question, acceptance criteria, no open decision): its title and body in Markdown. It goes on screen for the owner to confirm; then it is filed as a sub-issue of the Spec, released to the agent runner and announced aloud. Refused until the Spec is filed. A spoken yes never files it.",
-      { title: z.string(), body: z.string() },
+      {
+        title: z.string(),
+        body: z.string(),
+        prototype: z
+          .string()
+          .nullable()
+          .describe(
+            "The purpose of the running prototype Job whose area this Ticket is in (refused, naming them, if none runs with that purpose), or null. While that Job runs, the Ticket is filed held, without ready-for-agent, until it stops or the owner releases it.",
+          ),
+      },
       async (args) => {
         const result = calls.fileTicket(args);
         return result.ok
@@ -365,6 +376,18 @@ function conductorServer(calls: ConductorCalls) {
       'The owner asked how it\'s going ("how\'s it going?", "where are we?"): Riffbook tells them aloud where the Interviewer and each background Job stand.',
       {},
       async () => answer(calls.status()),
+    ),
+    tool(
+      "show_prototype",
+      'The owner asked to see another running prototype ("show me the settings one"): the Web view shows the one whose Job has this purpose, one of those your turn lists under "Web view". It never switches on its own.',
+      { purpose: z.string() },
+      async (args) => answer(calls.showPrototype({ purpose: args.purpose })),
+    ),
+    tool(
+      "release_ticket",
+      'The owner releases a held Ticket ("release ticket 12", "let the agent build the watering one"): it gets ready-for-agent now, though its prototype still runs.',
+      { number: z.number().int() },
+      async (args) => answer(calls.releaseTicket({ number: args.number })),
     ),
   ];
   return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });
