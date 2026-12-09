@@ -69,6 +69,22 @@ describe("a prototype Job's prototype", () => {
     ]);
   });
 
+  it("shows a prototype whose dev server already answers as it starts", () => {
+    const { engine, fakes, conductor } = setUp();
+    const start = fakes.prototypes.start.bind(fakes.prototypes);
+    fakes.prototypes.start = (request, calls) => {
+      const prototype = start(request, calls);
+      calls.ready("http://127.0.0.1:51234/");
+      return prototype;
+    };
+
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+
+    expect(session(engine).web.prototypes).toEqual([
+      { purpose: "the watering screen", url: "http://127.0.0.1:51234/" },
+    ]);
+  });
+
   it("sends a build or runtime error to the Job building the prototype, and to no other", () => {
     const { fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });

@@ -606,12 +606,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       text: "",
     });
     if (prototypeSkills.has(skill)) {
+      // Recorded before the runner starts it, so a `ready` that comes during `start` is kept.
+      let url: string | null = null;
       const running = prototypes.start(
         { purpose, projectPath: record.projectPath, sessionId: record.id },
         {
-          ready(url) {
-            if (!live() || !job.prototype) return;
-            job.prototype.url = url;
+          ready(at) {
+            if (!live()) return;
+            url = at;
+            if (job.prototype) job.prototype.url = at;
             changed();
           },
           error(message) {
@@ -620,7 +623,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           },
         },
       );
-      job.prototype = { running, url: null };
+      job.prototype = { running, url };
     }
     sitting.jobs.push(job);
     if (role === "interviewer") sitting.interviewer = job;
