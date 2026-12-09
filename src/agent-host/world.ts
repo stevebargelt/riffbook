@@ -1,7 +1,8 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
 // agent host that reads the clock, the console, the environment, the network and the
 // owner's files. The issue tracker is not built yet, and the prototype runner only makes the
-// Session's worktree: each does the rest in the ticket that brings it.
+// Session's worktree and starts its prototype from the template: each does the rest in the
+// ticket that brings it.
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -175,12 +176,13 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },
-    // So far only the Session's worktree, made, pushed and handed to the Job: no dev server starts
-    // yet, so `ready` never comes and the Web view stays a rail.
+    // So far only the Session's worktree, made, started from Riffbook's prototype template, pushed
+    // and handed to the Job: no dev server starts yet, so `ready` never comes and the Web view
+    // stays a rail.
     prototypes: {
       start(request, calls) {
-        prototypeWorktree({ worktreesDir, git }, request).then(
-          (worktree) => calls.folder(worktree.path, worktree.branch),
+        prototypeWorktree({ worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git }, request).then(
+          (worktree) => calls.folder(worktree.prototype, worktree.branch),
           (error: unknown) =>
             console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
         );
@@ -190,6 +192,9 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
   };
   return { adapters, speechPlayer: voice };
 }
+
+/** Riffbook's prototype template, which the build copies beside the agent host's bundle. */
+const PROTOTYPE_TEMPLATE_DIR = path.join(__dirname, "prototype-template");
 
 /**
  * Runs the owner's tools (`git`, `gh`, the Kit's installer) on their login shell's PATH, with no
