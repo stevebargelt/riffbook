@@ -126,6 +126,22 @@ describe("the Web view", () => {
     expect(views[2]!.record.loaded).toEqual([other]);
   });
 
+  it("closes the page with its window, whichever prototype it shows, and loads afresh if shown again", () => {
+    const { window, make, views, children } = standInWindow();
+    const web = webView(window, make);
+
+    web.close();
+    web.show(url, bounds);
+    web.hide();
+    web.close();
+    expect(views.map((v) => v.record.closed)).toEqual([true]);
+    expect(children).toEqual([]);
+
+    web.show(url, bounds);
+    expect(views).toHaveLength(2);
+    expect(views[1]!.record.loaded).toEqual([url]);
+  });
+
   it("loads the prototype again when its page failed to load, as when its dev server was not yet answering", async () => {
     const { window, make, views } = standInWindow([Promise.reject(new Error("ERR_CONNECTION_REFUSED"))]);
     const web = webView(window, make);

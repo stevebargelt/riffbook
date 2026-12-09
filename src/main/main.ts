@@ -194,10 +194,11 @@ function startAgentHost(): UtilityProcess {
 function openSessionWindow(): void {
   const window = new BrowserWindow(sessionWindowOptions(path.join(__dirname, "preload.js")));
   const page = window.webContents;
-  webViews.set(
-    page,
-    webView(window, () => new WebContentsView(webViewOptions())),
-  );
+  const web = webView(window, () => new WebContentsView(webViewOptions()));
+  webViews.set(page, web);
+  // Electron leaves a child view's page running when its window closes: close it while the
+  // window is still there to take it off (a close called off leaves the page to load again).
+  window.on("close", () => web.close());
   window.on("closed", () => webViews.delete(page));
   // No page opens a window of Riffbook's: a GitHub link or a Project's dev URL opens in the
   // owner's browser, anything else nowhere.

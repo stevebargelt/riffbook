@@ -1604,6 +1604,44 @@ describe("the Web view shows the running prototype", () => {
     place({ sender: page }, { url, bounds });
     expect(webViews).toHaveLength(1);
   });
+
+  it("the main process closes the prototype's page when the Session window closes, though the prototype runs on", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const printers: Array<(text: string) => void> = [];
+    let url = "";
+    const spawn = (_command: string, args: string[]) => {
+      const viteRun = args.some((arg) => arg.endsWith(path.join(".bin", "vite")));
+      if (viteRun) url = `http://127.0.0.1:${args[args.indexOf("--port") + 1]}/`;
+      return {
+        stdout: {
+          setEncoding: () => {},
+          on: (_: string, handler: (text: string) => void) => viteRun && printers.push(handler),
+        },
+        stderr: { setEncoding: () => {}, on: () => {} },
+        on: () => {},
+        kill: () => {},
+      };
+    };
+    const { forks, ipcHandlers, windowPages, windowEvents, webViews } = await runMain([], {
+      "node:child_process": { spawn },
+    });
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(printers).toHaveLength(1));
+    printers[0]!(`  ➜  Local:   ${url}\n`);
+    const place = ipcHandlers.get(WEB_VIEW)!;
+    place({ sender: windowPages[0] }, { url, bounds: { x: 600, y: 40, width: 680, height: 760 } });
+    expect(webViews.map((view) => view.closed)).toEqual([false]);
+
+    // The owner closes the window (⌘W); on the Mac, Riffbook keeps running.
+    for (const [event, handler] of windowEvents) if (event === "close" || event === "closed") handler();
+
+    expect(webViews.map((view) => view.closed)).toEqual([true]);
+    // The closed window's page asks no more.
+    place({ sender: windowPages[0] }, { url, bounds: { x: 600, y: 40, width: 680, height: 760 } });
+    expect(webViews).toHaveLength(1);
+  });
 });
 
 type FakeFork = {
@@ -1632,6 +1670,8 @@ async function runMain(
   const openHandlers: Array<(details: { url: string }) => { action: string }> = [];
   const ipcHandlers = new Map<string, (event: { sender: unknown }, message: unknown) => void>();
   const windowPages: unknown[] = [];
+  /** The handlers the main process puts on its windows' own events (`close`, `closed`), in order. */
+  const windowEvents: Array<[string, () => void]> = [];
   /** Each WebContentsView made: its options, what it loaded, where it was put and whether it shows. */
   const webViews: Array<{
     options: unknown;
@@ -1746,7 +1786,7 @@ async function runMain(
       static getAllWindows = () => [];
       static getFocusedWindow = () => null;
       contentView = { addChildView: () => {}, removeChildView: () => {} };
-      on = () => {};
+      on = (event: string, handler: () => void) => windowEvents.push([event, handler]);
       constructor() {
         windowPages.push(this.webContents);
       }
@@ -1789,6 +1829,7 @@ async function runMain(
     openHandlers,
     ipcHandlers,
     windowPages,
+    windowEvents,
     webViews,
     partitions,
   };

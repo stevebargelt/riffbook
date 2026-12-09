@@ -49,6 +49,11 @@ export interface WebView {
   hide(): void;
   /** Closes the page if it shows `url`: that prototype stopped. */
   drop(url: string): void;
+  /**
+   * Closes the page, whatever it shows: its window closed. Electron does not close a child
+   * view's page with its window, so without this the prototype would run on, unseen.
+   */
+  close(): void;
 }
 
 /** The Web view of one Session window; `makeView` makes the page, with `webViewOptions()`. */
@@ -95,6 +100,7 @@ export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
     drop(url) {
       if (shown?.url === url) close();
     },
+    close,
   };
 }
 
