@@ -1415,11 +1415,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     withdrawSuggestion(sitting);
     const before = sitting.interviewer;
     if (before) end(sitting, before, "stopped", `Stopped: the Interviewer is now ${shortName(skill)}`);
+    // Restarting the same Skill after it stopped is no switch: the Conductor's line is not said.
+    const switched = skill !== sitting.interviewerSkill;
     sitting.interviewerSkill = skill;
     sitting.notice = null;
     sitting.owed = true;
     const started = startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE);
-    sitting.announcement = { line, for: started.id };
+    sitting.announcement = switched ? { line, for: started.id } : null;
     started.job.sendTurn(`/${skill} The conversation so far:\n${transcript(record)}`);
   };
 

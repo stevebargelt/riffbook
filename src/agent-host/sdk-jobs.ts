@@ -360,7 +360,7 @@ function conductorServer(calls: ConductorCalls) {
     ),
     tool(
       "switch_interviewer",
-      'Make another Playbook interviewer Skill the Interviewer. `line` is the one spoken line that announces it, said before its first question ("Switching to prototype; I\'ll sketch that while we talk"). Refused while the Interviewer is pinned, unless the owner asked.',
+      'Make another Playbook interviewer Skill the Interviewer. `line` is the one spoken line that announces it, said before its first question ("Switching to prototype; I\'ll sketch that while we talk"); restarting the same Skill after it stopped says no line. Refused while the Interviewer is pinned, unless the owner asked.',
       { skill: z.string(), line: z.string(), by_owner: byOwner },
       async (args) =>
         answer(calls.switchInterviewer({ skill: args.skill, line: args.line, byOwner: args.by_owner })),
