@@ -398,14 +398,32 @@ export class FakeIssueTracker implements IssueTracker {
   }
 }
 
-/** A prototype, scripted: the test plays its dev server's `ready` and errors through `calls`. */
+/**
+ * A prototype, scripted: the test plays its dev server's `ready` and errors through `calls`.
+ * `saved` counts its saves and when each came (`stopped` at the time); set `saveFailing` to make
+ * them reject. Like the real one, a screenshot rejects until the test sets `shown`, the PNG the Web
+ * view shows (base64), and a save still works once stopped.
+ */
 export class FakePrototype implements Prototype {
   stopped = false;
+  readonly saved: { stopped: boolean }[] = [];
+  saveFailing: string | null = null;
+  shown: string | null = null;
 
   constructor(
     readonly request: PrototypeRequest,
     readonly calls: PrototypeCalls,
   ) {}
+
+  async save(): Promise<void> {
+    this.saved.push({ stopped: this.stopped });
+    if (this.saveFailing !== null) throw new Error(this.saveFailing);
+  }
+
+  async screenshot(): Promise<string> {
+    if (this.shown === null) throw new Error("the Web view is not showing this prototype");
+    return this.shown;
+  }
 
   stop(): void {
     this.stopped = true;
