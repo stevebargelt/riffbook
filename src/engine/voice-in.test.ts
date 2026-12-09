@@ -480,11 +480,116 @@ describe("Session engine: the Deepgram key", () => {
 
   it("reports a key stored before the Session started", () => {
     const fakes = createFakeAdapters({ startAt: 0 });
-    fakes.keys.setDeepgramKey("from-last-time");
+    fakes.keys.save({ DEEPGRAM_API_KEY: "from-last-time" });
 
     const engine = createSessionEngine(fakes.adapters, DISCOVERY);
 
     expect(engine.viewModel().voice.hasDeepgramKey).toBe(true);
+  });
+});
+
+describe("Session engine: where the voice keys come from", () => {
+  it("prefers the environment over ~/.config/riffbook/.env, and that file over a saved key", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+    const deepgram = () => engine.viewModel().voice.keys.deepgram;
+
+    fakes.keys.save({ DEEPGRAM_API_KEY: "saved" });
+    expect(deepgram()).toEqual({ source: "saved", editable: true, note: "saved" });
+
+    fakes.keys.envFileKeys = { DEEPGRAM_API_KEY: "from-file" };
+    expect(deepgram()).toEqual({
+      source: "env-file",
+      editable: false,
+      note: "from ~/.config/riffbook/.env",
+    });
+
+    fakes.keys.environmentKeys = { DEEPGRAM_API_KEY: "from-env" };
+    expect(deepgram()).toEqual({ source: "environment", editable: false, note: "from the environment" });
+    expect(JSON.stringify(engine.viewModel())).not.toMatch(/saved"|from-file|from-env/);
+  });
+
+  it("takes the Azure Speech key and its region whole from one place, the highest that sets both", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+    fakes.keys.environmentKeys = { AZURE_SPEECH_KEY: "env-key" };
+    fakes.keys.envFileKeys = { AZURE_SPEECH_KEY: "file-key", AZURE_SPEECH_REGION: "westeurope" };
+
+    expect(engine.viewModel().voice.keys.azureSpeech.source).toBe("env-file");
+    expect(engine.viewModel().voice.hasAzureSpeechKey).toBe(true);
+  });
+
+  it("does not save a key Voice settings cannot change, because a higher place sets it", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+    fakes.keys.envFileKeys = { DEEPGRAM_API_KEY: "from-file" };
+    fakes.keys.environmentKeys = { AZURE_SPEECH_KEY: "env-key", AZURE_SPEECH_REGION: "eastus" };
+
+    engine.setDeepgramKey("typed");
+    engine.setAzureSpeechKey("typed", "westus");
+
+    expect(fakes.keys.savedKeys).toEqual({});
+  });
+
+  it("still saves a key no higher place sets, beside one that is overridden", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+    fakes.keys.envFileKeys = { DEEPGRAM_API_KEY: "from-file" };
+
+    engine.setAzureSpeechKey("typed", "westus");
+
+    expect(fakes.keys.azureSpeechKey).toEqual({ key: "typed", region: "westus" });
+    expect(engine.viewModel().voice.keys.azureSpeech).toEqual({
+      source: "saved",
+      editable: true,
+      note: "saved",
+    });
+  });
+
+  it("shows a key as missing again when the store takes back a save that failed", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+    const shown: boolean[] = [];
+    engine.onViewModel((viewModel) => shown.push(viewModel.voice.hasDeepgramKey));
+
+    engine.setDeepgramKey("typed");
+    fakes.keys.savedElsewhere({});
+
+    expect(shown).toEqual([true, false]);
+    expect(engine.viewModel().voice.keys.deepgram).toMatchObject({ source: undefined, editable: true });
+  });
+
+  it("lets no key be entered where nothing can encrypt it, and says so", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    fakes.keys.canSaveKeys = false;
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+
+    engine.setDeepgramKey("typed");
+    engine.setAzureSpeechKey("typed", "westus");
+
+    expect(fakes.keys.savedKeys).toEqual({});
+    expect(engine.viewModel().voice.keys.deepgram).toEqual({
+      source: undefined,
+      editable: false,
+      note: "No Deepgram key: set DEEPGRAM_API_KEY in ~/.config/riffbook/.env or the environment; Riffbook cannot encrypt a key entered here.",
+    });
+    expect(engine.viewModel().voice.keys.azureSpeech.editable).toBe(false);
+  });
+
+  it("names both ways to set a missing key", () => {
+    const fakes = createFakeAdapters({ startAt: 0 });
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+
+    const { deepgram, azureSpeech } = engine.viewModel().voice.keys;
+
+    expect(deepgram).toEqual({
+      source: undefined,
+      editable: true,
+      note: "No Deepgram key: set DEEPGRAM_API_KEY in ~/.config/riffbook/.env or the environment, or enter it here.",
+    });
+    expect(azureSpeech.note).toBe(
+      "No Azure Speech key: set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in ~/.config/riffbook/.env or the environment, or enter them here.",
+    );
   });
 });
 

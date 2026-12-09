@@ -32,6 +32,8 @@ import {
   PROTOTYPE_START,
   PROTOTYPE_STOP,
   RENDERER_PORT,
+  SAVE_KEYS,
+  SAVED_KEYS,
 } from "../src/shared/ports";
 // @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
@@ -43,6 +45,10 @@ const startingVoice = {
   mic: { muted: false, mode: "open", holding: false, live: false },
   hasDeepgramKey: false,
   hasAzureSpeechKey: false,
+  keys: {
+    deepgram: expect.objectContaining({ source: undefined, editable: true }),
+    azureSpeech: expect.objectContaining({ source: undefined, editable: true }),
+  },
   speech: { muted: false, speaking: false },
 };
 
@@ -150,6 +156,8 @@ describe("handing the renderer's port from process to process", () => {
     loadHandlers.forEach((load) => load());
 
     expect(hostPosts).toEqual([
+      // The keys saved in Voice settings come first: there are none yet.
+      [{ type: SAVED_KEYS, keys: {}, canSave: true }],
       [{ type: RENDERER_PORT }, ["host-end-1"]],
       [{ type: RENDERER_PORT }, ["host-end-2"]],
     ]);
@@ -187,7 +195,48 @@ describe("handing the renderer's port from process to process", () => {
     ]);
   });
 
-  it("the agent host stores the Deepgram key in the app data folder the main process names, readable only by the owner", () => {
+  it("the agent host links a port that comes before the saved keys once they come", () => {
+    const host = runAgentHost({ savedKeys: null });
+    const port = host.rendererPort();
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+    expect(port.started).toBe(false);
+
+    host.parentSends({ type: SAVED_KEYS, keys: { DEEPGRAM_API_KEY: "dg-saved" }, canSave: true });
+
+    expect(port.started).toBe(true);
+    const first = port.sent[0] as { viewModel: ViewModel };
+    expect(first.viewModel.voice.keys.deepgram).toMatchObject({ source: "saved", editable: true });
+    expect(JSON.stringify(port.sent)).not.toContain("dg-saved");
+  });
+
+  it("the agent host lets no key be entered in Voice settings when the main process cannot encrypt one", () => {
+    const host = runAgentHost({ savedKeys: null });
+    const port = host.rendererPort();
+    host.parentSends({ type: SAVED_KEYS, keys: {}, canSave: false });
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    expect(host.toParent).toEqual([]);
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.keys.deepgram).toMatchObject({ source: undefined, editable: false });
+    expect(last.viewModel.voice.keys.deepgram.note).toMatch(/cannot encrypt/);
+  });
+
+  it("the agent host lets no key be entered when the saved keys do not say a key can be encrypted", () => {
+    const host = runAgentHost({ savedKeys: null });
+    const port = host.rendererPort();
+    host.parentSends({ type: SAVED_KEYS, keys: {} });
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    expect(host.toParent).toEqual([]);
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.keys.deepgram.editable).toBe(false);
+  });
+
+  it("the agent host hands the Deepgram key the owner enters to the main process to save, and writes no key itself", () => {
     const appData = tempDir("riffbook-appdata-");
     const host = runAgentHost({ appData });
     const port = host.rendererPort();
@@ -195,12 +244,93 @@ describe("handing the renderer's port from process to process", () => {
 
     port.receive({ type: "deepgram-key", key: "dg-secret" });
 
-    const file = path.join(appData, "keys.json");
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ deepgram: "dg-secret" });
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(host.toParent).toEqual([{ type: SAVE_KEYS, keys: { DEEPGRAM_API_KEY: "dg-secret" } }]);
+    expect(existsSync(path.join(appData, "keys.json"))).toBe(false);
     const last = port.sent.at(-1) as { viewModel: ViewModel };
     expect(last.viewModel.voice.hasDeepgramKey).toBe(true);
     expect(JSON.stringify(port.sent)).not.toContain("dg-secret");
+  });
+
+  it("the agent host shows a key as missing again when the main process answers that its save failed", () => {
+    const host = runAgentHost();
+    const port = host.rendererPort();
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    host.parentSends({ type: SAVED_KEYS, keys: {}, canSave: true });
+
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.hasDeepgramKey).toBe(false);
+    expect(last.viewModel.voice.keys.deepgram).toMatchObject({ source: undefined, editable: true });
+  });
+
+  it("the agent host uses the keys in ~/.config/riffbook/.env over saved ones, the environment's over both, and hands Jobs none of them", async () => {
+    const appData = tempDir("riffbook-appdata-");
+    const home = ownerHome();
+    mkdirSync(path.join(home, ".config", "riffbook"), { recursive: true });
+    writeFileSync(
+      path.join(home, ".config", "riffbook", ".env"),
+      "DEEPGRAM_API_KEY=dg-file\nAZURE_SPEECH_KEY=az-file\nAZURE_SPEECH_REGION=westeurope\n",
+    );
+    const requests: string[] = [];
+    const fetch = async (url: string) => {
+      requests.push(url);
+      async function* body() {
+        yield new Uint8Array([1, 0]);
+      }
+      return { ok: true, status: 200, body: body() };
+    };
+    const sdk = standInAgentSdk();
+    const { typeTurn, port, host } = sessionHost(
+      sdk,
+      { HOME: home, SHELL: "/nonexistent/shell", DEEPGRAM_API_KEY: "dg-env" },
+      undefined,
+      {
+        appData,
+        fetch,
+        savedKeys: { AZURE_SPEECH_KEY: "az-saved", AZURE_SPEECH_REGION: "eastus" },
+      },
+    );
+
+    const last = port.sent.findLast((m) => (m as { type: string }).type === "view-model");
+    const { keys } = (last as { viewModel: ViewModel }).viewModel.voice;
+    expect(keys.deepgram).toEqual({ source: "environment", editable: false, note: "from the environment" });
+    expect(keys.azureSpeech).toEqual({
+      source: "env-file",
+      editable: false,
+      note: "from ~/.config/riffbook/.env",
+    });
+    // An overridden key typed in anyway is not saved.
+    port.receive({ type: "azure-key", key: "az-typed", region: "westus" });
+    expect(host.toParent.filter((m) => (m as { type: string }).type === SAVE_KEYS)).toEqual([]);
+
+    typeTurn("A tiny plant-watering app");
+    await sdk.queries[0]!.tools.ask!({
+      spoken: "Who waters them?",
+      tag: "useful",
+      recommended: "Me",
+      long_form: "",
+    });
+    await settle();
+
+    expect(requests).toEqual(["https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1"]);
+    expect(sdk.queries.length).toBeGreaterThan(0);
+    for (const query of sdk.queries) {
+      for (const name of ["DEEPGRAM_API_KEY", "AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION"])
+        expect(query.options.env).not.toHaveProperty(name);
+      // A permission rule's `//` prefix makes its path absolute.
+      expect(query.options.disallowedTools).toEqual(
+        expect.arrayContaining([
+          `Read(/${path.join(home, ".config", "riffbook")}/**)`,
+          `Edit(/${path.join(home, ".config", "riffbook")}/**)`,
+          `Write(/${path.join(home, ".config", "riffbook")}/**)`,
+          `Read(/${appData}/**)`,
+          `Edit(/${appData}/**)`,
+          `Write(/${appData}/**)`,
+        ]),
+      );
+    }
+    expect(JSON.stringify(port.sent)).not.toMatch(/dg-env|az-file|az-saved/);
   });
 
   it("the agent host stores the Azure Speech key, speaks the Interviewer's questions through Azure and streams them to the renderer", async () => {
@@ -214,7 +344,7 @@ describe("handing the renderer's port from process to process", () => {
       return { ok: true, status: 200, body: body() };
     };
     const sdk = standInAgentSdk();
-    const { typeTurn, port } = sessionHost(
+    const { typeTurn, port, host } = sessionHost(
       sdk,
       { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
       undefined,
@@ -225,12 +355,10 @@ describe("handing the renderer's port from process to process", () => {
     );
 
     port.receive({ type: "azure-key", key: "az-secret", region: "westeurope" });
-    const file = path.join(appData, "keys.json");
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
-      azureSpeech: "az-secret",
-      azureRegion: "westeurope",
+    expect(host.toParent).toContainEqual({
+      type: SAVE_KEYS,
+      keys: { AZURE_SPEECH_KEY: "az-secret", AZURE_SPEECH_REGION: "westeurope" },
     });
-    expect(statSync(file).mode & 0o777).toBe(0o600);
 
     typeTurn("A tiny plant-watering app");
     await sdk.queries[0]!.tools.ask!({
@@ -792,6 +920,45 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     expect(forks[0]!.options).toMatchObject({ env: { [APP_DATA_ENV]: "/userData" } });
   });
 
+  it("the main process sends the agent host the keys saved encrypted in userData, moving an earlier plain-JSON file into it, and saves what it is sent, encrypted", async () => {
+    const userData = tempDir("riffbook-userdata-");
+    writeFileSync(path.join(userData, "keys.json"), JSON.stringify({ deepgram: "dg-old" }));
+
+    const { forks } = await runMain([], {}, userData);
+
+    expect(forks[0]!.savedKeys).toEqual([{ DEEPGRAM_API_KEY: "dg-old" }]);
+    expect(existsSync(path.join(userData, "keys.json"))).toBe(false);
+    forks[0]!.emit("message", {
+      type: SAVE_KEYS,
+      keys: { AZURE_SPEECH_KEY: "az-new", AZURE_SPEECH_REGION: "eastus" },
+    });
+    const onDisk = readFileSync(path.join(userData, "keys.enc"), "utf8");
+    expect(onDisk).not.toMatch(/dg-old|az-new/);
+    expect(statSync(path.join(userData, "keys.enc")).mode & 0o777).toBe(0o600);
+    // It answers the save with every key now saved.
+    expect(forks[0]!.savedKeys.at(-1)).toEqual({
+      DEEPGRAM_API_KEY: "dg-old",
+      AZURE_SPEECH_KEY: "az-new",
+      AZURE_SPEECH_REGION: "eastus",
+    });
+
+    const { forks: restarted } = await runMain([], {}, userData);
+    expect(restarted[0]!.savedKeys).toEqual([
+      { DEEPGRAM_API_KEY: "dg-old", AZURE_SPEECH_KEY: "az-new", AZURE_SPEECH_REGION: "eastus" },
+    ]);
+  });
+
+  it("the main process answers a save it could not make with the keys saved before", async () => {
+    const userData = tempDir("riffbook-userdata-");
+    // Not a directory: no key file can be written in it.
+    writeFileSync(path.join(userData, "blocked"), "");
+
+    const { forks } = await runMain([], {}, path.join(userData, "blocked"));
+    forks[0]!.emit("message", { type: SAVE_KEYS, keys: { DEEPGRAM_API_KEY: "dg-new" } });
+
+    expect(forks[0]!.savedKeys).toEqual([{}, {}]);
+  });
+
   it("the agent host keeps Sessions where the main process says, so they outlive a restart", async () => {
     const appData = tempDir("riffbook-appdata-");
     const home = tempDir("riffbook-home-");
@@ -1345,7 +1512,10 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
 
 type FakeFork = {
   options: unknown;
+  /** What the main process posts it, but for the saved keys it sends first. */
   posts: unknown[][];
+  /** The saved keys the main process sent it. */
+  savedKeys: unknown[];
   emit(event: string, message: unknown): void;
 };
 
@@ -1353,6 +1523,8 @@ type FakeFork = {
 async function runMain(
   dialogAnswers: Array<{ canceled: boolean; filePaths: string[] } | Error> = [],
   standIns: Record<string, unknown> = {},
+  /** Electron's userData folder; `/userData`, never written to, by default. */
+  userData = "/userData",
 ) {
   const hostPosts: unknown[][] = [];
   const pagePosts: unknown[][] = [];
@@ -1377,7 +1549,17 @@ async function runMain(
         return Promise.resolve();
       },
     },
-    app: { whenReady: () => Promise.resolve(), on: () => {}, getPath: (name: string) => `/${name}` },
+    app: {
+      whenReady: () => Promise.resolve(),
+      on: () => {},
+      getPath: (name: string) => (name === "userData" ? userData : `/${name}`),
+    },
+    // Stands in for the Keychain-backed encryption: tagged and reversed, so no key is on disk as it was typed.
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (plain: string) => Buffer.from(`enc:${[...plain].reverse().join("")}`),
+      decryptString: (encrypted: Buffer) => [...encrypted.toString().slice(4)].reverse().join(""),
+    },
     dialog: {
       showOpenDialog: (options: { title?: string; properties?: string[] }) => {
         dialogs.push(options);
@@ -1391,10 +1573,13 @@ async function runMain(
         const fork: FakeFork & Record<string, unknown> = {
           options,
           posts: [],
+          savedKeys: [],
           on: (event: string, handler: (message: unknown) => void) => handlers.set(event, handler),
           emit: (event, message) => handlers.get(event)?.(message),
           postMessage: (...args: unknown[]) => {
-            fork.posts.push(args);
+            const [message] = args as [{ type?: unknown; keys?: unknown }];
+            if (message?.type === SAVED_KEYS) fork.savedKeys.push(message.keys);
+            else fork.posts.push(args);
             hostPosts.push(args);
           },
           kill: () => {},
@@ -1527,6 +1712,8 @@ function runAgentHost(
     where?: { filename: string; platform: string; arch: string };
     /** The network, for Azure Speech; absent in most tests. */
     fetch?: unknown;
+    /** The keys the main process sends as saved in Voice settings; none by default, null to send nothing yet. */
+    savedKeys?: Record<string, string> | null;
   } = {},
 ) {
   const appData = options.appData ?? tempDir("riffbook-appdata-");
@@ -1559,11 +1746,15 @@ function runAgentHost(
     },
     options.sdk ? { "@anthropic-ai/claude-agent-sdk": options.sdk.module } : {},
   );
+  const parentSends = (data: unknown, ports: unknown[] = []) =>
+    parentHandlers.forEach((handle) => handle({ data, ports }));
+  // As the main process does, first of all.
+  if (options.savedKeys !== null)
+    parentSends({ type: SAVED_KEYS, keys: options.savedKeys ?? {}, canSave: true });
 
   return {
     toParent,
-    parentSends: (data: unknown, ports: unknown[] = []) =>
-      parentHandlers.forEach((handle) => handle({ data, ports })),
+    parentSends,
     rendererPort() {
       let onMessage: (event: { data: unknown }) => void = () => {};
       const port = {
@@ -1586,7 +1777,7 @@ function sessionHost(
   sdk: ReturnType<typeof standInAgentSdk>,
   env: Record<string, string>,
   where?: { filename: string; platform: string; arch: string },
-  network?: { appData: string; fetch: unknown },
+  network?: { appData: string; fetch: unknown; savedKeys?: Record<string, string> },
 ) {
   const host = runAgentHost({ env, sdk, where, ...network });
   const port = host.rendererPort();

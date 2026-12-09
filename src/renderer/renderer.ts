@@ -7,6 +7,7 @@ import type {
   BuildRow,
   ConfirmView,
   JobView,
+  KeyStatus,
   QuestionView,
   Screen,
   SessionSummary,
@@ -389,8 +390,8 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   stopButton.disabled = screen.session.readOnly;
   voiceMute.setAttribute("aria-pressed", String(voice.speech.muted));
   voiceMute.textContent = voice.speech.muted ? "Unmute voice" : "Mute voice";
-  keyLabel.textContent = hasDeepgramKey ? "Deepgram key (saved)" : "Deepgram key";
-  azureLabel.textContent = voice.hasAzureSpeechKey ? "Azure Speech key (saved)" : "Azure Speech key";
+  showKey(keyForm, keyLabel, "Deepgram key", voice.keys.deepgram);
+  showKey(azureForm, azureLabel, "Azure Speech key", voice.keys.azureSpeech);
   const editing = document.activeElement;
   if (editing !== holdBox) holdBox.value = String(settings.holdMs / 1000);
   if (editing !== thresholdBox) thresholdBox.value = String(settings.eotThreshold);
@@ -618,6 +619,16 @@ window.addEventListener("keyup", (event) => {
 window.addEventListener("blur", () => holding(false));
 
 // ---- settings and the key ----
+
+/**
+ * A key's form: where the key comes from, and read-only when a higher place sets it. A missing
+ * key's note is a whole sentence that names the key, so it stands as the label on its own.
+ */
+function showKey(form: HTMLFormElement, label: HTMLLabelElement, name: string, key: KeyStatus): void {
+  label.textContent = key.source === undefined ? key.note : `${name} (${key.note})`;
+  for (const field of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button"))
+    field.disabled = !key.editable;
+}
 
 keyForm.addEventListener("submit", (event) => {
   event.preventDefault();

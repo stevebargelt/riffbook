@@ -4,12 +4,14 @@
 // from the template, and asks the main process to run its dev server.
 
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { Clock, Keys, ProjectRef, PrototypeCalls, SessionAdapters } from "../engine/adapters";
-import { azureSpeech, type AzureKey, type AzureSpeechWorld } from "./azure-speech";
+import type { Clock, Keys, KeyValues, ProjectRef, PrototypeCalls, SessionAdapters } from "../engine/adapters";
+import { azureSpeechKey, deepgramKey, voiceKeys } from "../engine/keys";
+import { azureSpeech, type AzureSpeechWorld } from "./azure-speech";
+import { parseEnvFile } from "./env-file";
 import type { SpeechPlayer } from "./renderer-link";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
 import {
@@ -21,6 +23,8 @@ import {
   PROTOTYPE_READY,
   PROTOTYPE_START,
   PROTOTYPE_STOP,
+  SAVE_KEYS,
+  SAVED_KEYS,
 } from "../shared/ports";
 import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
@@ -88,38 +92,59 @@ function installedPlugins(): string | null {
   }
 }
 
-/** The owner's keys, in a file only they can read, in Riffbook's app data (never the repo). */
-function fileKeys(
-  file: string,
-): Keys & { deepgramKey(): string | undefined; azureKey(): AzureKey | undefined } {
-  const read = (): Record<string, string> => {
-    try {
-      return JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      return {};
-    }
-  };
-  const write = (change: Record<string, string>) => {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ ...read(), ...change }), { mode: 0o600 });
-    chmodSync(file, 0o600);
-  };
-  const azureKey = (): AzureKey | undefined => {
-    const { azureSpeech: key, azureRegion: region } = read();
-    return key && region ? { key, region } : undefined;
-  };
+/** The keys in `~/.config/riffbook/.env`, read once at start: none when it is missing. */
+function envFileKeys(): KeyValues {
+  try {
+    return voiceKeys(parseEnvFile(readFileSync(path.join(home(), ".config", "riffbook", ".env"), "utf8")));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The owner's keys from the environment, `~/.config/riffbook/.env` and Voice settings, held here
+ * and never put in `process.env`. The main process alone can encrypt saved keys: it sent the
+ * agent host those saved before, and saves each change it is sent.
+ */
+function keyStore(saved: KeyValues, canSave: boolean): Keys {
+  const environment = voiceKeys(process.env);
+  const envFile = envFileKeys();
+  let current = { ...saved };
+  let canSaveNow = canSave;
+  const listeners: Array<() => void> = [];
+  // The main process answers each save with every key then saved: a failed save is taken back.
+  process.parentPort.on("message", (event: { data: unknown }) => {
+    const message = event.data as { type?: unknown; keys?: unknown; canSave?: unknown } | null;
+    if (message?.type !== SAVED_KEYS) return;
+    const keys = typeof message.keys === "object" && message.keys !== null ? message.keys : {};
+    current = voiceKeys(keys as Record<string, string | undefined>);
+    canSaveNow = message.canSave === true;
+    for (const listener of listeners) listener();
+  });
   return {
-    deepgramKey: () => read().deepgram || undefined,
-    hasDeepgramKey: () => Boolean(read().deepgram),
-    setDeepgramKey: (key) => write({ deepgram: key }),
-    azureKey,
-    hasAzureSpeechKey: () => azureKey() !== undefined,
-    setAzureSpeechKey: (key, region) => write({ azureSpeech: key, azureRegion: region }),
+    environment: () => ({ ...environment }),
+    envFile: () => ({ ...envFile }),
+    saved: () => ({ ...current }),
+    canSave: () => canSaveNow,
+    save(change) {
+      current = { ...current, ...change };
+      process.parentPort.postMessage({ type: SAVE_KEYS, keys: change });
+    },
+    onSavedChange(listener) {
+      listeners.push(listener);
+    },
   };
 }
 
-/** App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`. */
-export function realWorld(): {
+/**
+ * App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`.
+ * `savedKeys` are the keys saved in Voice settings, which the main process sends, with whether it
+ * can encrypt (`canSaveKeys`) any more.
+ */
+export function realWorld(
+  savedKeys: KeyValues,
+  canSaveKeys: boolean,
+): {
   adapters: SessionAdapters;
   speechPlayer: SpeechPlayer;
   /** The console, for what the owner never sees. */
@@ -128,7 +153,7 @@ export function realWorld(): {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
-  const storedKeys = fileKeys(path.join(appDataDir, "keys.json"));
+  const storedKeys = keyStore(savedKeys, canSaveKeys);
   const turnEvents = fluxTurnEvents({
     openSocket(url, protocols, on) {
       const socket = new WebSocket(url, protocols);
@@ -139,22 +164,29 @@ export function realWorld(): {
       socket.onerror = () => on.error();
       return socket;
     },
-    deepgramKey: storedKeys.deepgramKey,
+    deepgramKey: () => deepgramKey(storedKeys),
     log: (message) => console.error(message),
     now: () => systemClock.now(),
   });
+  // Flux connects again, at once, whenever the Deepgram key in use changes.
+  let deepgramInUse = deepgramKey(storedKeys);
+  const deepgramMayHaveChanged = () => {
+    const now = deepgramKey(storedKeys);
+    if (now === deepgramInUse) return;
+    deepgramInUse = now;
+    turnEvents.keyChanged();
+  };
+  storedKeys.onSavedChange(deepgramMayHaveChanged);
   const keys: Keys = {
-    hasDeepgramKey: storedKeys.hasDeepgramKey,
-    setDeepgramKey(key) {
-      storedKeys.setDeepgramKey(key);
-      turnEvents.keyChanged();
+    ...storedKeys,
+    save(change) {
+      storedKeys.save(change);
+      deepgramMayHaveChanged();
     },
-    hasAzureSpeechKey: storedKeys.hasAzureSpeechKey,
-    setAzureSpeechKey: storedKeys.setAzureSpeechKey,
   };
   const voice = azureSpeech({
     fetch: (url, init) => fetch(url, init) as unknown as ReturnType<AzureSpeechWorld["fetch"]>,
-    azureKey: storedKeys.azureKey,
+    azureKey: () => azureSpeechKey(storedKeys),
     now: () => systemClock.now(),
     log: (message) => console.error(message),
   });
@@ -188,6 +220,8 @@ export function realWorld(): {
       claudeExecutable: claudeExecutable(),
       cwd: home(),
       prototypesDir: worktreesDir,
+      // The owner's keys: their `.env` and Riffbook's app data, where the saved ones are.
+      hiddenDirs: [path.join(home(), ".config", "riffbook"), appDataDir],
     }),
     // The Spec and its Tickets, in the Project's repo, through the owner's `gh`.
     issues: ghIssueTracker(gh),

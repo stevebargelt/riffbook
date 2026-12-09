@@ -31,6 +31,15 @@ describe("a Job's environment", () => {
     expect(env).toMatchObject({ HOME: "/Users/owner", ANTHROPIC_MODEL: "sonnet" });
   });
 
+  it("removes the owner's voice keys, even when they came from the real environment", () => {
+    const env = jobEnv(
+      { HOME: "/Users/owner", DEEPGRAM_API_KEY: "dg", AZURE_SPEECH_KEY: "az", AZURE_SPEECH_REGION: "eastus" },
+      undefined,
+    );
+
+    expect(env).toEqual({ HOME: "/Users/owner" });
+  });
+
   it("uses the login shell's PATH when it could be read, and keeps its own otherwise", () => {
     expect(jobEnv({ PATH: "/usr/bin:/bin" }, "/opt/homebrew/bin:/usr/bin:/bin").PATH).toBe(
       "/opt/homebrew/bin:/usr/bin:/bin",

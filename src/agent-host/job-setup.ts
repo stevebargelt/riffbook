@@ -1,6 +1,8 @@
 // What every Job's Agent SDK query is started with: its environment, the plugins it
 // loads and the voice contract. Plain functions of what world.ts reads, so they are tested.
 
+import { KEY_NAMES } from "../engine/keys";
+
 /** Removed from a Job's environment so the `claude` subprocess uses the owner's login. */
 export const LOGIN_OVERRIDES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"] as const;
 
@@ -9,7 +11,8 @@ export const JOB_PLUGINS = ["stevieb-kit", "mattpocock-skills", "pstack"] as con
 
 /**
  * The environment for a Job's `claude` subprocess: the agent host's own, without any API
- * key, auth token or profile that would replace the owner's login, and with the login
+ * key, auth token or profile that would replace the owner's login, without the owner's voice
+ * keys (`DEEPGRAM_API_KEY`, `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`), and with the login
  * shell's PATH (an app opened from the Finder gets a bare one) when it could be read.
  */
 export function jobEnv(
@@ -17,7 +20,7 @@ export function jobEnv(
   loginShellPath: string | undefined,
 ): Record<string, string | undefined> {
   const clean = { ...env };
-  for (const name of LOGIN_OVERRIDES) delete clean[name];
+  for (const name of [...LOGIN_OVERRIDES, ...KEY_NAMES]) delete clean[name];
   if (loginShellPath) clean.PATH = loginShellPath;
   return clean;
 }

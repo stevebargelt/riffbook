@@ -196,16 +196,31 @@ export interface PrototypeView {
   url: string;
 }
 
+/** Where a key in use comes from: the environment, `~/.config/riffbook/.env`, or Voice settings. */
+export type KeySource = "environment" | "env-file" | "saved";
+
+/** One vendor key as Voice settings shows it. */
+export interface KeyStatus {
+  /** Where the key in use comes from; undefined when it is set nowhere. */
+  source: KeySource | undefined;
+  /** It can be entered in Voice settings: no higher place sets it. */
+  editable: boolean;
+  /** Where it comes from, or, when it is missing, the ways to set it. */
+  note: string;
+}
+
 export interface ViewModel {
   screen: Screen;
   /** The voice front, the same on every screen. */
   voice: {
     settings: VoiceSettings;
     mic: MicState;
-    /** Whether a Deepgram key is stored. The key itself never leaves the agent host. */
+    /** Whether a Deepgram key is set anywhere (see `keys`). The key itself never leaves the agent host. */
     hasDeepgramKey: boolean;
-    /** Whether an Azure Speech key and region are stored; the key never leaves the agent host. */
+    /** Whether an Azure Speech key and region are set together anywhere; the key never leaves the agent host. */
     hasAzureSpeechKey: boolean;
+    /** Where each key comes from, for Voice settings. */
+    keys: { deepgram: KeyStatus; azureSpeech: KeyStatus };
     /** The agent's voice. */
     speech: {
       /** Its lines are shown, never spoken: a Session runs by text. */

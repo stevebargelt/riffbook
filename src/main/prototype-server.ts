@@ -162,7 +162,7 @@ export function startPrototypeServer(
 
 /**
  * The sandbox a prototype's processes run in: they read what the owner can, except their keys and
- * credentials, Riffbook's own (in `appData`) among them; they write only in `folder`; they reach only `network` (and, on macOS, local ports,
+ * credentials, Riffbook's own (in `~/.config/riffbook` and `appData`) among them; they write only in `folder`; they reach only `network` (and, on macOS, local ports,
  * so the dev server can listen).
  */
 export function sandboxRules(folder: string, network: string[], appData: string): SandboxRules {
@@ -177,6 +177,8 @@ export function sandboxRules(folder: string, network: string[], appData: string)
         "~/.npmrc",
         "~/.netrc",
         "~/.git-credentials",
+        // The owner's voice keys, in their `.env`.
+        "~/.config/riffbook",
         appData,
       ],
       allowWrite: [folder],

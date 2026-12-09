@@ -1,6 +1,7 @@
 // The main process: owns windows and dialogs, and joins each renderer to the agent host with
 // a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
-// app data lives (Electron's userData folder, which also holds the owner's keys), shows the
+// app data lives (Electron's userData folder, which also holds the owner's saved keys, which it
+// alone can decrypt and hands the agent host over its port), shows the
 // "Adopt repo…" folder dialog for it, runs the prototypes' dev servers it asks for, each sandboxed,
 // shows the build's notices as macOS notifications, and opens the Build tab's links (GitHub's, and
 // the Projects' dev URLs the agent host names) in the browser.
@@ -11,6 +12,7 @@ import {
   dialog,
   MessageChannelMain,
   Notification,
+  safeStorage,
   shell,
   utilityProcess,
   type UtilityProcess,
@@ -18,6 +20,7 @@ import {
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
+import type { KeyValues } from "../engine/adapters";
 import {
   APP_DATA_ENV,
   BUILD_NOTICE,
@@ -30,15 +33,19 @@ import {
   PROTOTYPE_START,
   PROTOTYPE_STOP,
   RENDERER_PORT,
+  SAVE_KEYS,
+  SAVED_KEYS,
 } from "../shared/ports";
 import { startPrototypeServer } from "./prototype-server";
 import { sandboxWorld } from "./sandbox";
+import { savedKeys } from "./saved-keys";
 import { opensInBrowser, sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
 
 /** A message from the agent host, any of whose fields may be missing. */
-type FromHost = { [field in "type" | "id" | "folder" | "PATH" | "title" | "body" | "urls"]?: unknown } | null;
+type FromHost =
+  { [field in "type" | "id" | "folder" | "PATH" | "title" | "body" | "keys" | "urls"]?: unknown } | null;
 
 /** The Projects' dev URLs, as the agent host last named them: the Build tab may open these. */
 let devUrls: ReadonlySet<string> = new Set();
@@ -82,7 +89,26 @@ function startAgentHost(): UtilityProcess {
     serviceName: "Riffbook agent host",
     env: { ...process.env, [APP_DATA_ENV]: app.getPath("userData") },
   });
+  const keys = savedKeys(app.getPath("userData"), safeStorage);
+  let saved: KeyValues = {};
+  try {
+    saved = keys.read();
+  } catch (error) {
+    console.error("Riffbook could not read its saved keys", error);
+  }
+  // First, before anything else: the agent host waits for it.
+  host.postMessage({ type: SAVED_KEYS, keys: saved, canSave: keys.canSave() });
   host.on("message", (message: FromHost) => {
+    if (message?.type === SAVE_KEYS && typeof message.keys === "object" && message.keys !== null) {
+      try {
+        saved = keys.save(message.keys as Record<string, string>);
+      } catch (error) {
+        console.error("Riffbook could not save the keys", error);
+      }
+      // Always answer with what is saved, so a save that failed does not show as saved.
+      host.postMessage({ type: SAVED_KEYS, keys: saved, canSave: keys.canSave() });
+      return;
+    }
     if (message?.type === BUILD_NOTICE && typeof message.title === "string") {
       const body = typeof message.body === "string" ? message.body : "";
       if (Notification.isSupported()) new Notification({ title: message.title, body }).show();
