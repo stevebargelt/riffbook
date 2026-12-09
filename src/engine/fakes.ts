@@ -14,6 +14,7 @@ import type {
   JobSpec,
   Keys,
   KeyValues,
+  MergedPull,
   NewIssue,
   ProjectRef,
   ProjectSource,
@@ -28,6 +29,7 @@ import type {
   TurnEvent,
   TurnEvents,
 } from "./adapters";
+import { MERGED_PULLS } from "./adapters";
 import { voiceKeys } from "./keys";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 
@@ -386,6 +388,20 @@ export class FakeIssueTracker implements IssueTracker {
     return `https://github.com/owner/${name}/tree/${branch}`;
   }
 
+  /**
+   * The pull requests merged into each repo's `main`, by the repo's folder, oldest first: tests
+   * merge them here. Like `gh pr list`, `mergedPulls` gives the newest `MERGED_PULLS`, newest first.
+   */
+  readonly merged: Record<string, MergedPull[]> = {};
+
+  async mergedPulls(repo: string): Promise<MergedPull[]> {
+    this.check();
+    return (this.merged[repo] ?? [])
+      .slice(-MERGED_PULLS)
+      .reverse()
+      .map((p) => ({ ...p }));
+  }
+
   private check(): void {
     if (this.failing !== null) throw new Error(this.failing);
   }
@@ -398,14 +414,40 @@ export class FakeIssueTracker implements IssueTracker {
   }
 }
 
-/** A prototype, scripted: the test plays its dev server's `ready` and errors through `calls`. */
+/**
+ * A prototype, scripted: the test plays its dev server's `ready` and errors through `calls`.
+ * `saved` counts its saves and when each came (`stopped` at the time); set `saveFailing` to make
+ * them reject. Like the real one, a screenshot rejects until the test sets `shown`, the PNG the Web
+ * view shows (base64), and a save still works once stopped. `pulledIn` counts its pulls of `main`;
+ * set `pullFailing` to make them reject.
+ */
 export class FakePrototype implements Prototype {
   stopped = false;
+  readonly saved: { stopped: boolean }[] = [];
+  saveFailing: string | null = null;
+  shown: string | null = null;
+  pulledIn = 0;
+  pullFailing: string | null = null;
 
   constructor(
     readonly request: PrototypeRequest,
     readonly calls: PrototypeCalls,
   ) {}
+
+  async save(): Promise<void> {
+    this.saved.push({ stopped: this.stopped });
+    if (this.saveFailing !== null) throw new Error(this.saveFailing);
+  }
+
+  async screenshot(): Promise<string> {
+    if (this.shown === null) throw new Error("the Web view is not showing this prototype");
+    return this.shown;
+  }
+
+  async pullInMain(): Promise<void> {
+    this.pulledIn++;
+    if (this.pullFailing !== null) throw new Error(this.pullFailing);
+  }
 
   stop(): void {
     this.stopped = true;

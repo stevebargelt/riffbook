@@ -4,6 +4,8 @@ import { PROTOTYPE_PARTITION, webView, webViewOptions, type ViewLike } from "./w
 
 /** Stands in for Electron's WebContentsView: records what is done to it. */
 function standInView(loads: Promise<void> = Promise.resolve()) {
+  /** What the page has drawn: a PNG's bytes, or nothing yet. */
+  let drawn = Buffer.from("the page's PNG");
   const listeners = new Map<string, (event: { url: string; preventDefault(): void }) => void>();
   let loaded: (() => void) | undefined;
   let openHandler: ((details: { url: string }) => { action: string }) | undefined;
@@ -23,6 +25,7 @@ function standInView(loads: Promise<void> = Promise.resolve()) {
       return !prevented;
     },
     opens: (url: string) => openHandler!({ url }),
+    drawNothing: () => (drawn = Buffer.alloc(0)),
   };
   const view: ViewLike = {
     setBounds: (bounds) => record.bounds.push(bounds),
@@ -42,6 +45,7 @@ function standInView(loads: Promise<void> = Promise.resolve()) {
         return Promise.resolve();
       },
       close: () => (record.closed = true),
+      capturePage: async () => ({ toPNG: () => drawn, isEmpty: () => drawn.length === 0 }),
     },
   };
   return { view, record };
@@ -187,5 +191,37 @@ describe("the Web view", () => {
 
     record.finishLoad();
     expect(record.ran).toHaveLength(3);
+  });
+
+  it("takes a screenshot of the prototype it shows, as a base64 PNG", async () => {
+    const { window, make } = standInWindow();
+    const web = webView(window, make);
+    web.show(url, bounds, false);
+
+    expect(await web.capture(url)).toBe(Buffer.from("the page's PNG").toString("base64"));
+  });
+
+  it("takes no screenshot of a prototype it does not show, or while hidden", () => {
+    const { window, make } = standInWindow();
+    const web = webView(window, make);
+    expect(web.capture(url)).toBeUndefined();
+
+    web.show(url, bounds, false);
+    expect(web.capture("http://127.0.0.1:5200/")).toBeUndefined();
+
+    web.hide();
+    expect(web.capture(url)).toBeUndefined();
+
+    web.show(url, bounds, false);
+    expect(web.capture(url)).toBeDefined();
+  });
+
+  it("says so when the page has drawn nothing yet", async () => {
+    const { window, make, views } = standInWindow();
+    const web = webView(window, make);
+    web.show(url, bounds, false);
+    views[0]!.record.drawNothing();
+
+    await expect(web.capture(url)).rejects.toThrow("the prototype's page has drawn nothing yet");
   });
 });

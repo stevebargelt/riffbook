@@ -32,6 +32,8 @@ import {
   PROTOTYPE_ERROR,
   PROTOTYPE_PICK,
   PROTOTYPE_READY,
+  PROTOTYPE_SCREENSHOT,
+  PROTOTYPE_SCREENSHOT_TAKEN,
   PROTOTYPE_START,
   PROTOTYPE_STOP,
   RENDERER_PORT,
@@ -588,6 +590,9 @@ describe("handing the renderer's port from process to process", () => {
       "mcp__riff__pin",
       "mcp__riff__unpin",
       "mcp__riff__status",
+      "mcp__riff__show_prototype",
+      "mcp__riff__release_ticket",
+      "mcp__riff__pull_in_main",
     ]);
     expect(Object.keys(conductor.tools)).toEqual([
       "start_job",
@@ -596,6 +601,9 @@ describe("handing the renderer's port from process to process", () => {
       "pin",
       "unpin",
       "status",
+      "show_prototype",
+      "release_ticket",
+      "pull_in_main",
     ]);
     expect(await conductor.nextInput()).toMatchObject({
       message: { content: expect.stringContaining("The Discovery Playbook.") },
@@ -680,6 +688,17 @@ describe("handing the renderer's port from process to process", () => {
     });
     typeTurn("How's it going?");
     expect(await conductor.tools.status!({})).toEqual({ content: [{ type: "text", text: "done" }] });
+    // The voice switch between prototypes and the voice release of a held Ticket reach the engine.
+    expect(await conductor.tools.show_prototype!({ purpose: "the settings screen" })).toEqual({
+      content: [
+        { type: "text", text: 'No prototype for "the settings screen" is in the Web view. It has: none.' },
+      ],
+      isError: true,
+    });
+    expect(await conductor.tools.release_ticket!({ number: 9 })).toEqual({
+      content: [{ type: "text", text: "Ticket #9 is not held. Held Tickets: none." }],
+      isError: true,
+    });
     await settle();
     const lines = lastViewModel()
       .interview.entries.filter((e) => e.speaker === "agent")
@@ -698,7 +717,13 @@ describe("handing the renderer's port from process to process", () => {
     writeFileSync(
       path.join(bin, "git"),
       '#!/bin/sh\necho "$* in $PWD, GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$HOME/git.log"\n' +
-        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$5";; esac\n',
+        'case "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; esac\n',
+      { mode: 0o755 },
+    );
+    // Stands in for gh: one pull request merged into main.
+    writeFileSync(
+      path.join(bin, "gh"),
+      `#!/bin/sh\ncase "$1 $2" in "pr list") echo '[{"number":8,"title":"feat: reminders","url":"https://github.com/owner/plants/pull/8","mergedAt":"2026-12-08T10:00:00Z"}]';; *) exit 1;; esac\n`,
       { mode: 0o755 },
     );
     // Stands in for the owner's login shell: only its PATH has git, as for an app opened from the Finder.
@@ -726,12 +751,14 @@ describe("handing the renderer's port from process to process", () => {
 
     const project = path.join(home, "code", "plants");
     const worktree = path.join(home, "code", "worktrees", "plants", `riffbook-${sessionId}`);
-    const log = () =>
-      existsSync(path.join(home, "git.log")) ? readFileSync(path.join(home, "git.log"), "utf8") : "";
+    const logFile = path.join(home, "git.log");
+    const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8") : "");
     await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
     expect(log()).toBe(
       `rev-parse --verify --quiet refs/heads/riffbook/${sessionId} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
-        `worktree add -b riffbook/${sessionId} ${worktree} in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        // Started from main as it is on GitHub now (#37).
+        `fetch origin main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
+        `worktree add --no-track -b riffbook/${sessionId} ${worktree} origin/main in ${project}, GIT_TERMINAL_PROMPT=0\n` +
         `ls-tree --name-only HEAD -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `add -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `commit --no-verify -m chore: start the prototype from Riffbook's template in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
@@ -752,15 +779,27 @@ describe("handing the renderer's port from process to process", () => {
       `Edit(/${prototype}/**)`,
       `Write(/${prototype}/**)`,
     ]);
+    // It alone has the screenshot tool.
+    expect(builderTools).toContain("mcp__riff__screenshot");
+    expect(Object.keys(builder.tools)).toContain("screenshot");
+    expect(sdk.queries[0]!.options.allowedTools).not.toContain("mcp__riff__screenshot");
+    expect(Object.keys(sdk.queries[0]!.tools)).not.toContain("screenshot");
     expect(builder.options.additionalDirectories).toEqual([path.join(home, "code", "worktrees")]);
     expect(await builder.nextInput()).toMatchObject({
       message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
     });
-    expect(await builder.nextInput()).toMatchObject({
+    const told = await builder.nextInput();
+    expect(told).toMatchObject({
       message: {
         content: expect.stringContaining(
           `Riffbook: write the prototype in ${prototype}, on branch riffbook/${sessionId}`,
         ),
+      },
+    });
+    // With what has merged into main, read with the owner's gh (#37).
+    expect(told).toMatchObject({
+      message: {
+        content: expect.stringContaining("- #8 feat: reminders (https://github.com/owner/plants/pull/8)"),
       },
     });
     // The Interviewer only reads.
@@ -774,12 +813,53 @@ describe("handing the renderer's port from process to process", () => {
     expect(starts()).toEqual([
       { type: PROTOTYPE_START, id: 1, folder: prototype, PATH: `${bin}:/usr/bin:/bin` },
     ]);
+    // Before the dev server answers, there is nothing to take a screenshot of.
+    expect(await builder.tools.screenshot!({})).toEqual({
+      content: [
+        {
+          type: "text",
+          text: "No prototype is running in the Web view yet, so there is nothing to take a screenshot of.",
+        },
+      ],
+      isError: true,
+    });
     // Once the dev server answers, the Web view opens on it.
     expect(lastViewModel().web.prototypes).toEqual([]);
     host.parentSends({ type: PROTOTYPE_READY, id: 1, url: "http://127.0.0.1:50123/" });
     expect(lastViewModel().web.prototypes).toEqual([
-      { purpose: "the watering screen", url: "http://127.0.0.1:50123/" },
+      { purpose: "the watering screen", url: "http://127.0.0.1:50123/", shown: true },
     ]);
+    // The Job's screenshot comes from the main process, which owns the Web view, as an image.
+    const shots = () => host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_SCREENSHOT);
+    const shot = builder.tools.screenshot!({});
+    await vi.waitFor(() => expect(shots()).toEqual([{ type: PROTOTYPE_SCREENSHOT, id: 1, shot: 1 }]));
+    host.parentSends({ type: PROTOTYPE_SCREENSHOT_TAKEN, id: 1, shot: 1, png: "iVBORw0KGgo=" });
+    expect(await shot).toEqual({ content: [{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }] });
+    const refused = builder.tools.screenshot!({});
+    await vi.waitFor(() => expect(shots()).toHaveLength(2));
+    host.parentSends({
+      type: PROTOTYPE_SCREENSHOT_TAKEN,
+      id: 1,
+      shot: 2,
+      error: "the Web view is not showing this prototype now",
+    });
+    expect(await refused).toMatchObject({
+      content: [
+        {
+          text: "Could not take a screenshot of the prototype: the Web view is not showing this prototype now",
+        },
+      ],
+      isError: true,
+    });
+    // At the end of each of its turns, what it wrote is committed and pushed.
+    writeFileSync(logFile, "");
+    builder.emit({ type: "result", subtype: "success", is_error: false, result: "", permission_denials: [] });
+    await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
+    expect(log()).toBe(
+      `add --all -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `diff --cached --name-only -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `push --no-verify origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
+    );
     // Its errors go to the Job building it.
     host.parentSends({ type: PROTOTYPE_ERROR, id: 1, message: "Runtime error:\nError: boom" });
     expect(await builder.nextInput()).toMatchObject({
@@ -798,6 +878,28 @@ describe("handing the renderer's port from process to process", () => {
       picking: false,
       chip: { kind: "prototype", purpose: "the watering screen", ...element },
     });
+    // "Pull in main": the Conductor's tool rebases the branch onto fresh main with the owner's git,
+    // pushes it in place of the old one, and tells the Job (#37). It waits for the Job's turns to
+    // end (the engine's tests show the waiting), so they end first here.
+    writeFileSync(logFile, "");
+    builder.emit({ type: "result", subtype: "success", is_error: false, result: "", permission_denials: [] });
+    builder.emit({ type: "result", subtype: "success", is_error: false, result: "", permission_denials: [] });
+    await vi.waitFor(() => expect(log().match(/^push /gm)).toHaveLength(2), { timeout: 10_000 });
+    writeFileSync(logFile, "");
+    expect(await sdk.queries[1]!.tools.pull_in_main!({})).toEqual({
+      content: [{ type: "text", text: "done" }],
+    });
+    await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
+    expect(log()).toBe(
+      `add --all -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `diff --cached --name-only -- prototype in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `fetch origin main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `rebase --no-verify --autostash origin/main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `push --no-verify --force-with-lease origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
+    );
+    expect(await builder.nextInput()).toMatchObject({
+      message: { content: expect.stringContaining("Riffbook: the owner pulled in `main`") },
+    });
     // Stopping the Job stops its dev server.
     await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
     expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_STOP)).toEqual([
@@ -812,7 +914,7 @@ describe("handing the renderer's port from process to process", () => {
     // Stands in for git, slow to push, which it logs once done.
     writeFileSync(
       path.join(bin, "git"),
-      '#!/bin/sh\ncase "$1" in rev-parse) exit 1;; worktree) mkdir -p "$5";; push) sleep 0.3; echo pushed >> "$HOME/git.log";; esac\n',
+      '#!/bin/sh\ncase "$1" in rev-parse) exit 1;; worktree) mkdir -p "$6";; push) sleep 0.3; echo pushed >> "$HOME/git.log";; esac\n',
       { mode: 0o755 },
     );
     const shell = path.join(tempDir("riffbook-shell-"), "zsh");
@@ -1148,7 +1250,9 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     port.receive({ type: "confirm", id: spec!.id });
     await until((work) => work.spec !== null);
 
-    expect(await interviewer.tools.ticket!({ title: "Remind me", body: "Daily." })).toMatchObject({
+    expect(
+      await interviewer.tools.ticket!({ title: "Remind me", body: "Daily.", prototype: null }),
+    ).toMatchObject({
       content: [{ text: "waiting on the owner's on-screen confirm" }],
     });
     port.receive({ type: "confirm", id: lastViewModel().work.confirms[0]!.id });
@@ -1169,7 +1273,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
       ].join("\n"),
     );
     expect(lastViewModel().work.spec).toEqual({ number: 1, title: "Plant reminders", body: "Plants die." });
-    expect(lastViewModel().work.tickets).toEqual([{ number: 2, title: "Remind me" }]);
+    expect(lastViewModel().work.tickets).toEqual([{ number: 2, title: "Remind me", held: null }]);
   });
 
   it("the agent host lists the apps in ~/code/home's AGENTS.md on the picker, and no other repo under ~/code", () => {
@@ -1638,6 +1742,66 @@ describe("the Web view shows the running prototype", () => {
     expect(webViews).toHaveLength(1);
   });
 
+  it("the main process answers the agent host's screenshot of a prototype with its page in the Web view, or says why there is none", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const printers: Array<(text: string) => void> = [];
+    let url = "";
+    const spawn = (_command: string, args: string[]) => {
+      const viteRun = args.some((arg) => arg.endsWith(path.join(".bin", "vite")));
+      if (viteRun) url = `http://127.0.0.1:${args[args.indexOf("--port") + 1]}/`;
+      return {
+        stdout: {
+          setEncoding: () => {},
+          on: (_: string, handler: (text: string) => void) => viteRun && printers.push(handler),
+        },
+        stderr: { setEncoding: () => {}, on: () => {} },
+        on: () => {},
+        kill: () => {},
+      };
+    };
+    const { forks, ipcHandlers, windowPages } = await runMain([], { "node:child_process": { spawn } });
+    const host = forks[0]!;
+    const taken = () =>
+      host.posts.flat().filter((m) => (m as { type: string }).type === PROTOTYPE_SCREENSHOT_TAKEN);
+    host.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(printers).toHaveLength(1));
+    printers[0]!(`  ➜  Local:   ${url}\n`);
+
+    // Running, but not in the Web view yet.
+    host.emit("message", { type: PROTOTYPE_SCREENSHOT, id: 3, shot: 1 });
+    ipcHandlers.get(WEB_VIEW)!(
+      { sender: windowPages[0] },
+      { url, bounds: { x: 600, y: 40, width: 680, height: 760 } },
+    );
+    host.emit("message", { type: PROTOTYPE_SCREENSHOT, id: 3, shot: 2 });
+    // A prototype it does not run.
+    host.emit("message", { type: PROTOTYPE_SCREENSHOT, id: 4, shot: 3 });
+    await vi.waitFor(() => expect(taken()).toHaveLength(3));
+
+    expect(taken()).toEqual([
+      {
+        type: PROTOTYPE_SCREENSHOT_TAKEN,
+        id: 3,
+        shot: 1,
+        error: "the Web view is not showing this prototype now",
+      },
+      {
+        type: PROTOTYPE_SCREENSHOT_TAKEN,
+        id: 4,
+        shot: 3,
+        error: "the Web view is not showing this prototype now",
+      },
+      {
+        type: PROTOTYPE_SCREENSHOT_TAKEN,
+        id: 3,
+        shot: 2,
+        png: Buffer.from(`PNG of ${url}`).toString("base64"),
+      },
+    ]);
+  });
+
   it("the main process closes the prototype's page when the Session window closes, though the prototype runs on", async () => {
     const folder = tempDir("riffbook-prototype-");
     mkdirSync(path.join(folder, "node_modules"));
@@ -1763,6 +1927,11 @@ async function runMain(
         close: () => {
           this.record.closed = true;
         },
+        // The page as drawn: a PNG of the URL it loaded.
+        capturePage: async () => ({
+          isEmpty: () => false,
+          toPNG: () => Buffer.from(`PNG of ${this.record.loaded.at(-1)}`),
+        }),
       };
     },
     Notification: class {

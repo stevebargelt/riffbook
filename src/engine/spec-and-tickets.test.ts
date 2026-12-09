@@ -13,6 +13,8 @@ const DISCOVERY = parsePlaybook(discovery);
 const PLANTS = "/Users/owner/code/plants";
 const SPEC = { title: "Plant reminders", body: "## Problem\n\nPlants die." };
 const TICKET = { title: "Remind me to water", body: "## What to build\n\nA daily reminder." };
+/** The Ticket as a Job proposes it: in no prototype's area. */
+const PROPOSED = { ...TICKET, prototype: null };
 /** 2026-12-09, 15:00 UTC. */
 const START = Date.UTC(2026, 11, 9, 15);
 
@@ -50,7 +52,7 @@ describe("the Spec", () => {
 
     expect(interviewer().calls.writeSpec(SPEC)).toEqual({ ok: true });
     expect(issues()).toEqual([]);
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC }]);
+    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC, prototype: null }]);
 
     await click("spec");
 
@@ -109,7 +111,13 @@ describe("the Spec", () => {
     interviewer().calls.writeSpec({ ...SPEC, body: "## Problem\n\nPlants die. Often." });
 
     expect(confirms()).toEqual([
-      { id: expect.any(String), kind: "spec", ...SPEC, body: "## Problem\n\nPlants die. Often." },
+      {
+        id: expect.any(String),
+        kind: "spec",
+        ...SPEC,
+        body: "## Problem\n\nPlants die. Often.",
+        prototype: null,
+      },
     ]);
     await click("spec");
     expect(issues()).toHaveLength(1);
@@ -236,7 +244,7 @@ describe("the Spec", () => {
     await click("spec");
     expect(issues()).toEqual([]);
     expect(session(engine).interview.notice).toBe("Could not create the Spec: HTTP 404: Not Found");
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC }]);
+    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC, prototype: null }]);
 
     fakes.issues.failing = null;
     await click("spec");
@@ -256,7 +264,7 @@ describe("Tickets", () => {
   it("are refused before the Spec is filed", () => {
     const { interviewer, confirms } = setUp();
     interviewer().calls.writeSpec(SPEC);
-    expect(interviewer().calls.fileTicket(TICKET)).toMatchObject({
+    expect(interviewer().calls.fileTicket(PROPOSED)).toMatchObject({
       ok: false,
       // It names the Job's real tool for writing the Spec (`spec`), so the Job can do as it says.
       error: expect.stringContaining("with the spec tool"),
@@ -267,17 +275,17 @@ describe("Tickets", () => {
   it("are filed as sub-issues of the Spec, labelled ready-for-agent, only on the owner's on-screen confirm", async () => {
     const { engine, interviewer, confirms, issues, click } = await withSpec();
 
-    expect(interviewer().calls.fileTicket(TICKET)).toEqual({ ok: true });
+    expect(interviewer().calls.fileTicket(PROPOSED)).toEqual({ ok: true });
     engine.typedTurn("yes");
     await settle();
     expect(issues()).toHaveLength(1);
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "ticket", ...TICKET }]);
+    expect(confirms()).toEqual([{ id: expect.any(String), kind: "ticket", ...TICKET, prototype: null }]);
 
     await click("ticket");
 
     expect(issues()[1]).toMatchObject({ number: 2, ...TICKET, labels: ["ready-for-agent"] });
     expect(issues()[0]!.subIssues).toEqual([2]);
-    expect(session(engine).work.tickets).toEqual([{ number: 2, title: TICKET.title }]);
+    expect(session(engine).work.tickets).toEqual([{ number: 2, title: TICKET.title, held: null }]);
   });
 
   it("a background Job's Ticket is filed under the same Spec", async () => {
@@ -287,7 +295,7 @@ describe("Tickets", () => {
       .calls.startJob({ skill: "mattpocock-skills:wayfinder", purpose: "slice Tickets", byOwner: false });
     const slicer = fakes.jobs.running().find((job) => job.spec.purpose === "slice Tickets")!;
 
-    expect(slicer.calls.fileTicket(TICKET)).toEqual({ ok: true });
+    expect(slicer.calls.fileTicket(PROPOSED)).toEqual({ ok: true });
     await click("ticket");
 
     expect(issues()[0]!.subIssues).toEqual([2]);
@@ -302,7 +310,7 @@ describe("Tickets", () => {
       recommended: "daily",
       longForm: "",
     });
-    interviewer().calls.fileTicket(TICKET);
+    interviewer().calls.fileTicket(PROPOSED);
     await click("ticket");
     expect(agentLines()).not.toContain("Filed Ticket 2: Remind me to water.");
 
@@ -314,13 +322,13 @@ describe("Tickets", () => {
 
   it("is not released when GitHub refuses to make it a sub-issue, and the Interview pane says why", async () => {
     const { engine, fakes, interviewer, click, issues } = await withSpec();
-    interviewer().calls.fileTicket(TICKET);
+    interviewer().calls.fileTicket(PROPOSED);
     fakes.issues.addSubIssue = () => Promise.reject(new Error("sub-issues are not enabled"));
     await click("ticket");
 
     expect(issues()[1]!.labels).toEqual([]);
     // It was made on GitHub, so the Spec tab still lists it rather than losing track of it.
-    expect(session(engine).work.tickets).toEqual([{ number: 2, title: "Remind me to water" }]);
+    expect(session(engine).work.tickets).toEqual([{ number: 2, title: "Remind me to water", held: null }]);
     expect(session(engine).work.confirms).toEqual([]);
     expect(session(engine).interview.notice).toBe(
       "Could not file the Ticket #2 (Remind me to water): sub-issues are not enabled",
@@ -329,7 +337,7 @@ describe("Tickets", () => {
 
   it("waiting on a confirm are dropped, unfiled, when the owner leaves the Session", async () => {
     const { engine, interviewer, issues } = await withSpec();
-    interviewer().calls.fileTicket(TICKET);
+    interviewer().calls.fileTicket(PROPOSED);
     const id = session(engine).work.confirms[0]!.id;
     engine.showProjectHome();
     await engine.confirm(id);
@@ -338,7 +346,7 @@ describe("Tickets", () => {
 
   it("and the Spec are kept in the Session's record in app data", async () => {
     const { engine, fakes, interviewer, click } = await withSpec();
-    interviewer().calls.fileTicket(TICKET);
+    interviewer().calls.fileTicket(PROPOSED);
     await click("ticket");
     const kept = fakes.appData.sessions(PLANTS).find((s) => s.id === session(engine).session.id)!;
     expect(kept.spec).toEqual({ number: 1, ...SPEC });

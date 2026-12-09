@@ -38,6 +38,7 @@ export interface ViewLike {
     on(event: "did-finish-load", listener: () => void): void;
     executeJavaScript(code: string): Promise<unknown>;
     close(): void;
+    capturePage(): Promise<{ toPNG(): Buffer; isEmpty(): boolean }>;
   };
 }
 
@@ -54,6 +55,11 @@ export interface WebView {
   show(url: string, bounds: Rectangle, picking: boolean): void;
   /** Hides the Web view, keeping its page as it is. */
   hide(): void;
+  /**
+   * A screenshot of the page, a base64 PNG, if the Web view is showing `url` now; undefined when
+   * it is not. Rejects when the page has drawn nothing yet.
+   */
+  capture(url: string): Promise<string> | undefined;
   /** Closes the page if it shows `url`: that prototype stopped. */
   drop(url: string): void;
   /**
@@ -66,6 +72,7 @@ export interface WebView {
 /** The Web view of one Session window; `makeView` makes the page, with `webViewOptions()`. */
 export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
   let shown: { view: ViewLike; url: string; picking: boolean } | undefined;
+  let visible = false;
 
   /** Tells the page's pick overlay whether pick mode is on. */
   function sendPicking(view: ViewLike, on: boolean): void {
@@ -116,9 +123,18 @@ export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
         shown.picking = picking;
         sendPicking(shown.view, picking);
       }
+      visible = true;
     },
     hide() {
       shown?.view.setVisible(false);
+      visible = false;
+    },
+    capture(url) {
+      if (!shown || shown.url !== url || !visible) return undefined;
+      return shown.view.webContents.capturePage().then((image) => {
+        if (image.isEmpty()) throw new Error("the prototype's page has drawn nothing yet");
+        return image.toPNG().toString("base64");
+      });
     },
     drop(url) {
       if (shown?.url === url) close();

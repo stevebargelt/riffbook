@@ -16,7 +16,14 @@ import { fileAppData } from "./app-data";
 import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
-import { prototypeWorktree, TEMPLATE_COMMIT, type RunGit } from "./prototype-worktree";
+import {
+  prototypeWorktree,
+  pullInMain,
+  savePrototype,
+  TEMPLATE_COMMIT,
+  worktreeQueue,
+  type RunGit,
+} from "./prototype-worktree";
 
 /** Riffbook's prototype template, as the build ships it. */
 const PROTOTYPE_TEMPLATE = path.join(__dirname, "..", "prototype-template");
@@ -890,6 +897,28 @@ describe("a Session's prototype worktree", () => {
     );
   });
 
+  it("starts the branch from origin's main, freshly fetched, not the Project's stale checkout (#37)", async () => {
+    const { root, remote, project, worktreesDir, templateDir } = await plantsRepo();
+    // A pull request merged on GitHub since the Project's folder last pulled.
+    const elsewhere = path.join(root, "elsewhere");
+    await git(["clone", remote, elsewhere], root);
+    writeFileSync(path.join(elsewhere, "CHANGELOG.md"), "merged\n");
+    await git(["add", "CHANGELOG.md"], elsewhere);
+    await git(["commit", "-m", "feat: merged on GitHub (#3)"], elsewhere);
+    await git(["push", "origin", "main"], elsewhere);
+    const merged = (await git(["rev-parse", "HEAD"], elsewhere)).trim();
+
+    const made = await prototypeWorktree(
+      { worktreesDir, templateDir, git },
+      { purpose: "the watering screen", projectPath: project, sessionId: "7" },
+    );
+
+    expect((await git(["rev-parse", "HEAD~1"], made.path)).trim()).toBe(merged);
+    expect((await git(["--git-dir", remote, "rev-parse", "riffbook/7~1"], project)).trim()).toBe(merged);
+    // The Project's own checkout is left as it was.
+    expect((await git(["log", "-1", "--format=%s", "main"], project)).trim()).toBe("init");
+  });
+
   it("starts the prototype from Riffbook's template, in the worktree's prototype folder, committed and pushed", async () => {
     const { remote, project, worktreesDir, templateDir } = await plantsRepo();
 
@@ -1001,5 +1030,216 @@ describe("a Session's prototype worktree", () => {
         { purpose: "p", projectPath: project, sessionId: "7" },
       ),
     ).rejects.toThrow(/origin/);
+  });
+});
+
+describe("saving a Session's prototype", () => {
+  const identity = {
+    GIT_AUTHOR_NAME: "Owner",
+    GIT_AUTHOR_EMAIL: "owner@example.com",
+    GIT_COMMITTER_NAME: "Owner",
+    GIT_COMMITTER_EMAIL: "owner@example.com",
+  };
+  const git: RunGit = (args, cwd) =>
+    new Promise((resolve, reject) =>
+      execFile("git", args, { cwd, env: { ...process.env, ...identity } }, (error, stdout, stderr) =>
+        error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout),
+      ),
+    );
+
+  /** ~/code/plants pushed to a bare `origin`, with Session 7's prototype worktree made. */
+  async function prototypeMade() {
+    const root = tempDir();
+    const remote = path.join(root, "plants.git");
+    const project = path.join(root, "code", "plants");
+    mkdirSync(project, { recursive: true });
+    await git(["init", "--bare", "--initial-branch=main", remote], root);
+    await git(["init", "--initial-branch=main"], project);
+    writeFileSync(path.join(project, "README.md"), "# plants\n");
+    await git(["add", "README.md"], project);
+    await git(["commit", "-m", "init"], project);
+    await git(["remote", "add", "origin", remote], project);
+    await git(["push", "origin", "main"], project);
+    const worktree = await prototypeWorktree(
+      { worktreesDir: path.join(root, "code", "worktrees"), templateDir: PROTOTYPE_TEMPLATE, git },
+      { purpose: "the watering screen", projectPath: project, sessionId: "7" },
+    );
+    const onOrigin = async (args: string[]) => (await git(["--git-dir", remote, ...args], project)).trim();
+    return { worktree, onOrigin };
+  }
+
+  it("commits what the Job wrote in the prototype folder, past the Project's hooks, and pushes the branch", async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    writeFileSync(
+      path.join(worktree.prototype, "src", "App.tsx"),
+      "export function App() { return <p>Water</p>; }\n",
+    );
+    mkdirSync(path.join(worktree.prototype, "src", "screens"));
+    writeFileSync(path.join(worktree.prototype, "src", "screens", "Watering.tsx"), "export {};\n");
+    // Installed packages are not the prototype: the template ignores them.
+    mkdirSync(path.join(worktree.prototype, "node_modules", "react"), { recursive: true });
+    writeFileSync(path.join(worktree.prototype, "node_modules", "react", "index.js"), "");
+    const hooks = path.join(worktree.path, "..", "hooks");
+    mkdirSync(hooks);
+    writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(path.join(hooks, "pre-push"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await git(["config", "core.hooksPath", hooks], worktree.path);
+
+    await savePrototype(git, worktree, "the watering screen");
+
+    expect(await onOrigin(["log", "-1", "--format=%s", "riffbook/7"])).toBe(
+      "chore: the watering screen, as the prototype's Job wrote it",
+    );
+    expect(await onOrigin(["show", "riffbook/7:prototype/src/App.tsx"])).toBe(
+      "export function App() { return <p>Water</p>; }",
+    );
+    const files = (await onOrigin(["ls-tree", "-r", "--name-only", "riffbook/7"])).split("\n");
+    expect(files).toContain("prototype/src/screens/Watering.tsx");
+    expect(files.filter((f) => f.includes("node_modules"))).toEqual([]);
+    expect((await git(["status", "--porcelain"], worktree.path)).trim()).toBe("");
+  });
+
+  it("commits a file the Job deleted as deleted", async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    rmSync(path.join(worktree.prototype, "src", "App.tsx"));
+
+    await savePrototype(git, worktree, "the watering screen");
+
+    const files = (await onOrigin(["ls-tree", "-r", "--name-only", "riffbook/7"])).split("\n");
+    expect(files).not.toContain("prototype/src/App.tsx");
+  });
+
+  it("makes no commit when the Job wrote nothing new, and pushes what an earlier save could not", async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    writeFileSync(
+      path.join(worktree.prototype, "src", "App.tsx"),
+      "export function App() { return null; }\n",
+    );
+    const offline: RunGit = (args, cwd) =>
+      args[0] === "push" ? Promise.reject(new Error("Could not resolve host: github.com")) : git(args, cwd);
+    await expect(savePrototype(offline, worktree, "the watering screen")).rejects.toThrow(
+      "Could not resolve host: github.com",
+    );
+    expect(await onOrigin(["log", "-1", "--format=%s", "riffbook/7"])).toBe(TEMPLATE_COMMIT);
+
+    await savePrototype(git, worktree, "the watering screen");
+
+    expect((await git(["log", "--format=%s"], worktree.path)).trim().split("\n").slice(0, 2)).toEqual([
+      "chore: the watering screen, as the prototype's Job wrote it",
+      TEMPLATE_COMMIT,
+    ]);
+    expect(await onOrigin(["rev-parse", "riffbook/7"])).toBe(
+      (await git(["rev-parse", "HEAD"], worktree.path)).trim(),
+    );
+  });
+
+  it("runs a stopped Job's last save and the worktree made again for the next one after each other, not at once", async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    const project = path.join(worktree.path, "..", "..", "..", "plants");
+    writeFileSync(
+      path.join(worktree.prototype, "src", "App.tsx"),
+      "export function App() { return <p>Water</p>; }\n",
+    );
+    // Like git's index lock: a second git in the worktree while one runs there fails.
+    const busy = new Set<string>();
+    const locking: RunGit = async (args, cwd) => {
+      if (busy.has(cwd)) throw new Error(`fatal: Unable to create '${cwd}/.git/index.lock': File exists.`);
+      busy.add(cwd);
+      try {
+        return await git(args, cwd);
+      } finally {
+        busy.delete(cwd);
+      }
+    };
+    const inTurn = worktreeQueue();
+
+    await Promise.all([
+      inTurn(worktree.path, () => savePrototype(locking, worktree, "the watering screen")),
+      inTurn(worktree.path, () =>
+        prototypeWorktree(
+          {
+            worktreesDir: path.dirname(path.dirname(worktree.path)),
+            templateDir: PROTOTYPE_TEMPLATE,
+            git: locking,
+          },
+          { purpose: "the watering screen again", projectPath: project, sessionId: "7" },
+        ),
+      ),
+      inTurn(worktree.path, () => savePrototype(locking, worktree, "the watering screen again")),
+    ]);
+
+    expect(await onOrigin(["show", "riffbook/7:prototype/src/App.tsx"])).toBe(
+      "export function App() { return <p>Water</p>; }",
+    );
+  });
+
+  /** A commit on origin's main, from another clone, as a merged pull request lands there. */
+  const mergeOnGitHub = async (remote: string, file: string, text: string, subject: string) => {
+    const elsewhere = path.join(tempDir(), "elsewhere");
+    await git(["clone", remote, elsewhere], path.dirname(elsewhere));
+    mkdirSync(path.dirname(path.join(elsewhere, file)), { recursive: true });
+    writeFileSync(path.join(elsewhere, file), text);
+    await git(["add", file], elsewhere);
+    await git(["commit", "-m", subject], elsewhere);
+    await git(["push", "origin", "main"], elsewhere);
+    return (await git(["rev-parse", "HEAD"], elsewhere)).trim();
+  };
+
+  it('"pull in main" commits what the Job wrote, rebases the branch onto fresh main, past the hooks, and pushes it (#37)', async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    const remote = (await git(["remote", "get-url", "origin"], worktree.path)).trim();
+    const merged = await mergeOnGitHub(remote, "src/reminders.ts", "export {};\n", "feat: reminders (#8)");
+    writeFileSync(
+      path.join(worktree.prototype, "src", "App.tsx"),
+      "export function App() { return <p>Water</p>; }\n",
+    );
+    const hooks = path.join(worktree.path, "..", "hooks");
+    mkdirSync(hooks);
+    for (const hook of ["pre-commit", "pre-push", "pre-rebase"])
+      writeFileSync(path.join(hooks, hook), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await git(["config", "core.hooksPath", hooks], worktree.path);
+
+    await pullInMain(git, worktree, "the watering screen");
+
+    expect(await onOrigin(["log", "--format=%s", "riffbook/7"])).toBe(
+      [
+        "chore: the watering screen, as the prototype's Job wrote it",
+        TEMPLATE_COMMIT,
+        "feat: reminders (#8)",
+        "init",
+      ].join("\n"),
+    );
+    expect(await onOrigin(["rev-parse", "riffbook/7~2"])).toBe(merged);
+    expect(readFileSync(path.join(worktree.path, "src", "reminders.ts"), "utf8")).toBe("export {};\n");
+    expect((await git(["status", "--porcelain"], worktree.path)).trim()).toBe("");
+  });
+
+  it('"pull in main" leaves the branch as it was, and says so, when main conflicts with it (#37)', async () => {
+    const { worktree, onOrigin } = await prototypeMade();
+    const remote = (await git(["remote", "get-url", "origin"], worktree.path)).trim();
+    await mergeOnGitHub(remote, "prototype/src/App.tsx", "export const App = () => null;\n", "feat: clash");
+    writeFileSync(path.join(worktree.prototype, "src", "App.tsx"), "export const App = () => <p>Mine</p>;\n");
+    await savePrototype(git, worktree, "the watering screen");
+    const before = await onOrigin(["rev-parse", "riffbook/7"]);
+
+    await expect(pullInMain(git, worktree, "the watering screen")).rejects.toThrow(
+      /could not rebase the prototype's branch riffbook\/7 onto main, so it is left as it was/,
+    );
+
+    expect((await git(["rev-parse", "HEAD"], worktree.path)).trim()).toBe(before);
+    expect(await onOrigin(["rev-parse", "riffbook/7"])).toBe(before);
+    expect(readFileSync(path.join(worktree.prototype, "src", "App.tsx"), "utf8")).toBe(
+      "export const App = () => <p>Mine</p>;\n",
+    );
+    expect((await git(["status", "--porcelain"], worktree.path)).trim()).toBe("");
+  });
+
+  it("goes on with a worktree's next git work after one fails", async () => {
+    const inTurn = worktreeQueue();
+    const failed = inTurn("/w", () => Promise.reject(new Error("push rejected")));
+    const next = inTurn("/w", async () => "saved");
+
+    await expect(failed).rejects.toThrow("push rejected");
+    expect(await next).toBe("saved");
   });
 });

@@ -33,7 +33,7 @@ async function followed() {
   };
   interviewer.calls.writeSpec({ title: "Plant reminders", body: "Plants die." });
   await confirmFirst();
-  interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily." });
+  interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily.", prototype: null });
   await confirmFirst();
 
   let reads = 0;
@@ -126,7 +126,7 @@ describe("following the build", () => {
     };
     interviewer.calls.writeSpec({ title: "Plant reminders", body: "Plants die." });
     await confirmFirst();
-    interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily." });
+    interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily.", prototype: null });
     await confirmFirst();
     await settle();
 
@@ -201,7 +201,7 @@ describe("following the build", () => {
       return engine.confirm(screen.work.confirms[0]!.id);
     };
     await confirmFirst();
-    interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily." });
+    interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily.", prototype: null });
     await confirmFirst();
     await settle();
     const beforeLeaving = checks;
@@ -231,7 +231,7 @@ describe("following the build", () => {
     };
     interviewer.calls.writeSpec({ title: "Plant reminders", body: "Plants die." });
     await confirmFirst();
-    interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily." });
+    interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily.", prototype: null });
     let checks = 0;
     const checkBuild = engine.checkBuild.bind(engine);
     followBuild({

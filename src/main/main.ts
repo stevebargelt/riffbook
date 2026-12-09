@@ -37,6 +37,8 @@ import {
   PROTOTYPE_ERROR,
   PROTOTYPE_PICK,
   PROTOTYPE_READY,
+  PROTOTYPE_SCREENSHOT,
+  PROTOTYPE_SCREENSHOT_TAKEN,
   PROTOTYPE_START,
   PROTOTYPE_STOP,
   RENDERER_PORT,
@@ -54,7 +56,8 @@ let agentHost: UtilityProcess | undefined;
 
 /** A message from the agent host, any of whose fields may be missing. */
 type FromHost =
-  { [field in "type" | "id" | "folder" | "PATH" | "title" | "body" | "keys" | "urls"]?: unknown } | null;
+  | { [field in "type" | "id" | "shot" | "folder" | "PATH" | "title" | "body" | "keys" | "urls"]?: unknown }
+  | null;
 
 /** The Projects' dev URLs, as the agent host last named them: the Build tab may open these. */
 let devUrls: ReadonlySet<string> = new Set();
@@ -94,6 +97,20 @@ function isBounds(value: unknown): value is Rectangle {
   if (typeof value !== "object" || value === null) return false;
   const { x, y, width, height } = value as Record<string, unknown>;
   return [x, y, width, height].every((n) => typeof n === "number" && Number.isFinite(n));
+}
+
+/** Answers the agent host with a screenshot of the prototype `id` as a Session window's Web view shows it. */
+function screenshotPrototype(host: UtilityProcess, id: unknown, shot: unknown): void {
+  const url = prototypeUrls.get(id);
+  const taking =
+    url === undefined ? undefined : [...webViews.values()].map((web) => web.capture(url)).find(Boolean);
+  const answer = (said: { png: string } | { error: string }) =>
+    host.postMessage({ type: PROTOTYPE_SCREENSHOT_TAKEN, id, shot, ...said });
+  if (!taking) return answer({ error: "the Web view is not showing this prototype now" });
+  taking.then(
+    (png) => answer({ png }),
+    (error: unknown) => answer({ error: error instanceof Error ? error.message : String(error) }),
+  );
 }
 
 /** Starts the dev server the agent host asks for, and tells it when it answers and what goes wrong. */
@@ -162,6 +179,10 @@ function startAgentHost(): UtilityProcess {
     }
     if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
       startPrototype(host, message.id, message.folder, typeof message.PATH === "string" ? message.PATH : "");
+      return;
+    }
+    if (message?.type === PROTOTYPE_SCREENSHOT) {
+      screenshotPrototype(host, message.id, message.shot);
       return;
     }
     if (message?.type === PROTOTYPE_STOP) {

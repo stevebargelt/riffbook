@@ -135,11 +135,26 @@ export interface JobCalls {
   /**
    * Proposes one settled Ticket: filed as a sub-issue of the Spec and released to the agent runner
    * (`ready-for-agent`) once the owner confirms it on screen. Refused before the Spec is filed.
+   * `prototype` is the purpose of the prototype Job whose area it is in, or null: while that Job
+   * runs, the Ticket is filed held, without `ready-for-agent`, until the Job stops or the owner
+   * releases it.
    */
-  fileTicket(ticket: { title: string; body: string }): RouteResult;
+  fileTicket(ticket: { title: string; body: string; prototype: string | null }): RouteResult;
+  /**
+   * The Job's turn has ended: a prototype Job's prototype is committed and pushed as it now is.
+   */
+  turnEnded(): void;
+  /**
+   * A prototype Job's `screenshot` tool: its prototype as the Web view shows it, a PNG, or why
+   * there is none (no prototype running yet, or not a prototype Job).
+   */
+  screenshot(): Promise<Screenshot>;
   /** The Job has stopped and will make no more calls. */
   failed(failure: JobFailure): void;
 }
+
+/** A screenshot of a prototype: its PNG, base64-encoded, or why there is none. */
+export type Screenshot = { ok: true; png: string } | { ok: false; error: string };
 
 /** What to start a Job on. */
 export interface JobSpec {
@@ -196,6 +211,18 @@ export interface ConductorCalls {
   unpin(): RouteResult;
   /** The owner asked how it's going: Riffbook says where the Session's Jobs stand, now. */
   status(): RouteResult;
+  /**
+   * The owner asked to see another running prototype ("show me the settings one"): the Web view
+   * shows the one whose Job has this purpose, and keeps showing it until they switch again.
+   */
+  showPrototype(prototype: { purpose: string }): RouteResult;
+  /** The owner releases a held Ticket by voice: it gets `ready-for-agent` now. */
+  releaseTicket(ticket: { number: number }): RouteResult;
+  /**
+   * The owner said "pull in main": each running prototype's branch is rebased onto freshly fetched
+   * `main`, and its Job told. Refused while no prototype runs.
+   */
+  pullInMain(): RouteResult;
   /** A piece of the Conductor's text output, for the Activity tab. */
   text(delta: string): void;
   /** The Conductor has stopped and will make no more calls. */
@@ -234,6 +261,18 @@ export interface IssueTracker {
   closeIssue(repo: string, number: number): Promise<void>;
   /** The web address of the repo's branch `branch` on GitHub. */
   branchUrl(repo: string, branch: string): Promise<string>;
+  /** The pull requests merged into the repo's `main`, newest first: the last `MERGED_PULLS` of them. */
+  mergedPulls(repo: string): Promise<MergedPull[]>;
+}
+
+/** How many of the newest pull requests merged into `main` a prototype's Job is told of. */
+export const MERGED_PULLS = 30;
+
+/** A pull request merged into `main`. */
+export interface MergedPull {
+  number: number;
+  title: string;
+  url: string;
 }
 
 /** An issue as GitHub has it now. */
@@ -296,6 +335,21 @@ export type Picked =
 
 /** One running prototype. */
 export interface Prototype {
+  /**
+   * Commits what its Job has written in the prototype folder, if anything, and pushes its branch.
+   * Rejects with an Error saying why when that fails. Still works once stopped.
+   */
+  save(): Promise<void>;
+  /**
+   * Its page as the Web view shows it, a PNG, base64-encoded. Rejects with an Error saying why when
+   * the Web view does not show it.
+   */
+  screenshot(): Promise<string>;
+  /**
+   * Commits what its Job has written, rebases its branch onto freshly fetched `main` and pushes it.
+   * Rejects with an Error saying why when that fails (a conflict leaves the branch as it was).
+   */
+  pullInMain(): Promise<void>;
   /** Stops its dev server; it makes no more calls. */
   stop(): void;
 }
@@ -419,6 +473,12 @@ export interface FiledTicket {
    * sub-issue, and on records written before releases were kept: neither is followed in the Build tab.
    */
   released?: true;
+  /**
+   * Held: filed while a prototype Job with this purpose ran, so not yet released. It is released
+   * when that Job stops, when the owner releases it by voice, or when the Session is opened again.
+   * Absent on every other Ticket, and on records written before Tickets were held.
+   */
+  held?: string;
   /** Where it was on GitHub when last read; absent before the first read. */
   build?: TicketBuild;
 }

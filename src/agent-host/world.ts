@@ -30,6 +30,8 @@ import {
   PROTOTYPE_ERROR,
   PROTOTYPE_PICK,
   PROTOTYPE_READY,
+  PROTOTYPE_SCREENSHOT,
+  PROTOTYPE_SCREENSHOT_TAKEN,
   PROTOTYPE_START,
   PROTOTYPE_STOP,
   SAVE_KEYS,
@@ -42,7 +44,14 @@ import { ghIssueTracker } from "./gh-issues";
 import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
-import { prototypeWorktree, type RunGit } from "./prototype-worktree";
+import {
+  prototypeWorktree,
+  prototypeWorktreeOf,
+  pullInMain,
+  savePrototype,
+  worktreeQueue,
+  type RunGit,
+} from "./prototype-worktree";
 import { sdkJobs } from "./sdk-jobs";
 
 const systemClock: Clock = {
@@ -202,6 +211,8 @@ export function realWorld(
   // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
   const homeRepo = path.join(codeDir, "home");
   const worktreesDir = path.join(codeDir, "worktrees");
+  // Git work on a Session's worktree, one at a time: its Jobs' saves and making it again.
+  const inTurn = worktreeQueue();
   const devServers = prototypeServers();
   const tellDevUrls = devUrlTeller();
   const adapters: SessionAdapters = {
@@ -235,12 +246,18 @@ export function realWorld(
     // The Spec and its Tickets, in the Project's repo, through the owner's `gh`.
     issues: ghIssueTracker(gh),
     // The Session's worktree, made, started from Riffbook's prototype template, pushed and handed
-    // to the Job; then the main process runs its dev server, sandboxed.
+    // to the Job; then the main process runs its dev server, sandboxed, and shows it in the Web
+    // view, which screenshots it. What the Job writes is committed and pushed, "pull in main"
+    // rebases it onto `main`, and no two of these run git in one worktree at once.
     prototypes: {
       start(request, calls) {
         let stopped = false;
-        let server: { stop(): void } | undefined;
-        prototypeWorktree({ worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git }, request).then(
+        let server: DevServer | undefined;
+        const where = prototypeWorktreeOf(worktreesDir, request).path;
+        const made = inTurn(where, () =>
+          prototypeWorktree({ worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git }, request),
+        );
+        made.then(
           (worktree) => {
             if (stopped) return;
             calls.folder(worktree.prototype, worktree.branch);
@@ -250,6 +267,17 @@ export function realWorld(
             console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
         );
         return {
+          save() {
+            return inTurn(where, () =>
+              made.then((worktree) => savePrototype(git, worktree, request.purpose)),
+            );
+          },
+          pullInMain() {
+            return inTurn(where, () => made.then((worktree) => pullInMain(git, worktree, request.purpose)));
+          },
+          screenshot() {
+            return server ? server.screenshot() : Promise.reject(new Error("its dev server has not started"));
+          },
           stop() {
             stopped = true;
             server?.stop();
@@ -290,27 +318,41 @@ const gh: RunGh = (args, cwd) =>
 /** The owner's `git`, never prompting: it fails instead. */
 const git: RunGit = (args, cwd) => run(120_000)("git", args, { cwd, env: { GIT_TERMINAL_PROMPT: "0" } });
 
+/** A prototype's dev server the main process runs: a screenshot of its page in the Web view, and its end. */
+interface DevServer {
+  /** A base64 PNG of the page as the Web view shows it; rejects with why there is none. */
+  screenshot(): Promise<string>;
+  stop(): void;
+}
+
 /**
  * Asks the main process, which owns the prototype runners, to run a prototype's dev server in
  * `folder` with the owner's `PATH`, and passes on what it says about it until it is stopped.
  */
 function prototypeServers(): {
-  start(
-    folder: string,
-    PATH: string,
-    calls: Pick<PrototypeCalls, "ready" | "error" | "pick">,
-  ): { stop(): void };
+  start(folder: string, PATH: string, calls: Pick<PrototypeCalls, "ready" | "error" | "pick">): DevServer;
 } {
   const running = new Map<number, Pick<PrototypeCalls, "ready" | "error" | "pick">>();
+  /** The screenshots asked for and not yet answered, by `shot`. */
+  const shots = new Map<number, { id: number; answer(said: { png?: unknown; error?: unknown }): void }>();
   let nextId = 0;
+  let nextShot = 0;
   process.parentPort.on("message", (event: { data: unknown }) => {
     const said = event.data as {
       type?: unknown;
       id?: unknown;
+      shot?: unknown;
       url?: unknown;
       message?: unknown;
       element?: unknown;
+      png?: unknown;
+      error?: unknown;
     } | null;
+    if (said?.type === PROTOTYPE_SCREENSHOT_TAKEN && typeof said.shot === "number") {
+      shots.get(said.shot)?.answer(said);
+      shots.delete(said.shot);
+      return;
+    }
     const calls = typeof said?.id === "number" ? running.get(said.id) : undefined;
     if (!calls) return;
     if (said?.type === PROTOTYPE_READY && typeof said.url === "string") calls.ready(said.url);
@@ -325,9 +367,27 @@ function prototypeServers(): {
       running.set(id, calls);
       process.parentPort.postMessage({ type: PROTOTYPE_START, id, folder, PATH });
       return {
+        screenshot() {
+          if (!running.has(id)) return Promise.reject(new Error("the prototype has stopped"));
+          const shot = ++nextShot;
+          return new Promise<string>((resolve, reject) => {
+            shots.set(shot, {
+              id,
+              answer: ({ png, error }) =>
+                typeof png === "string" ? resolve(png) : reject(new Error(String(error ?? "no screenshot"))),
+            });
+            process.parentPort.postMessage({ type: PROTOTYPE_SCREENSHOT, id, shot });
+          });
+        },
         stop() {
           if (!running.delete(id)) return;
           process.parentPort.postMessage({ type: PROTOTYPE_STOP, id });
+          // A screenshot still waiting gets no answer now: say so, so its Job is not left waiting.
+          for (const [shot, waiting] of shots)
+            if (waiting.id === id) {
+              shots.delete(shot);
+              waiting.answer({ error: "the prototype has stopped" });
+            }
         },
       };
     },

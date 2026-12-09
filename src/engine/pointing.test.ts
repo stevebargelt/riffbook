@@ -44,7 +44,7 @@ async function setUp(spec = SPEC) {
     engine.confirm(session(engine).work.confirms.find((c) => c.kind === kind)!.id);
   interviewer().calls.writeSpec(spec);
   await confirm("spec");
-  interviewer().calls.fileTicket(TICKET);
+  interviewer().calls.fileTicket({ ...TICKET, prototype: null });
   await confirm("ticket");
   const pointing = () => session(engine).interview.pointing;
   const lastTurn = (job: { turns: string[] }) => job.turns[job.turns.length - 1];

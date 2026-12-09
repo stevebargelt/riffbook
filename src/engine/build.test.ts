@@ -14,8 +14,8 @@ import type { Screen } from "./view-model";
 const DISCOVERY = parsePlaybook(discovery);
 const PLANTS = "/Users/owner/code/plants";
 const SPEC = { title: "Plant reminders", body: "## Problem\n\nPlants die." };
-const WATER = { title: "Remind me to water", body: "## What to build\n\nA daily reminder." };
-const FEED = { title: "Remind me to feed", body: "## What to build\n\nA monthly reminder." };
+const WATER = { title: "Remind me to water", body: "## What to build\n\nA daily reminder.", prototype: null };
+const FEED = { title: "Remind me to feed", body: "## What to build\n\nA monthly reminder.", prototype: null };
 /** 2026-12-09, 15:00 UTC. */
 const START = Date.UTC(2026, 11, 9, 15);
 
@@ -98,7 +98,7 @@ describe("a Session", () => {
 
   it("is Building when a Ticket released as the owner left lands after they have gone", async () => {
     const { engine, fakes, interviewer, record } = await withTickets();
-    interviewer.calls.fileTicket({ title: "Remind me to repot", body: "Yearly." });
+    interviewer.calls.fileTicket({ title: "Remind me to repot", body: "Yearly.", prototype: null });
     const filing = engine.confirm(session(engine).work.confirms[0]!.id);
     engine.showProjectHome();
     // That sitting had already released Tickets: it is Building; the late one joins them.
@@ -153,7 +153,7 @@ describe("a Session", () => {
     engine.pickProject(PLANTS);
     engine.openSession("4");
     expect(session(engine).work.build).toEqual([]);
-    expect(session(engine).work.tickets).toEqual([{ number: 2, title: WATER.title }]);
+    expect(session(engine).work.tickets).toEqual([{ number: 2, title: WATER.title, held: null }]);
 
     engine.showProjectHome();
 

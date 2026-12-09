@@ -56,6 +56,9 @@ const CONDUCTOR_TOOLS = [
   "mcp__riff__pin",
   "mcp__riff__unpin",
   "mcp__riff__status",
+  "mcp__riff__show_prototype",
+  "mcp__riff__release_ticket",
+  "mcp__riff__pull_in_main",
 ];
 
 export function sdkJobs(world: JobWorld): Jobs {
@@ -102,9 +105,12 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
   const folder =
     spec.writesPrototypeOf && prototypeWorktreeOf(world.prototypesDir, spec.writesPrototypeOf).prototype;
   const writes = folder
-    ? { tools: [`Edit(/${folder}/**)`, `Write(/${folder}/**)`], dirs: [world.prototypesDir] }
+    ? {
+        tools: [`Edit(/${folder}/**)`, `Write(/${folder}/**)`, "mcp__riff__screenshot"],
+        dirs: [world.prototypesDir],
+      }
     : { tools: [], dirs: undefined };
-  return runQuery(world, calls, {
+  return runQuery(world, calls, () => calls.turnEnded(), {
     plugins: jobPlugins(installedPlugins),
     systemPrompt: spec.interviewer
       ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
@@ -126,7 +132,7 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
 
 /** The Conductor runs no Skill and loads no plugins: it only routes, through its tools. */
 function startConductorQuery(world: JobWorld, calls: ConductorCalls): Job {
-  return runQuery(world, calls, {
+  return runQuery(world, calls, () => {}, {
     plugins: [],
     systemPrompt: CONDUCTOR_PROMPT,
     mcpServers: { riff: conductorServer(calls) },
@@ -137,9 +143,11 @@ function startConductorQuery(world: JobWorld, calls: ConductorCalls): Job {
 
 type QueryOptions = NonNullable<Parameters<typeof query>[0]["options"]>;
 
+/** Runs one query; `turnEnded` is called each time one of its turns ends without failing. */
 function runQuery(
   world: JobWorld,
   calls: Pick<JobCalls, "text" | "failed">,
+  turnEnded: () => void,
   options: Pick<
     QueryOptions,
     "plugins" | "systemPrompt" | "mcpServers" | "allowedTools" | "skills" | "additionalDirectories"
@@ -174,6 +182,7 @@ function runQuery(
         if (closed) break;
         const failure = turnFailure(message);
         if (failure) return fail(failure);
+        if (message.type === "result") turnEnded();
         const delta = textDelta(message);
         if (delta === undefined || (delta === BLOCK_BREAK && !wroteText)) continue;
         wroteText = true;
@@ -256,8 +265,17 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
     ),
     tool(
       "ticket",
-      "File ONE settled Ticket under the Spec (a clear question, acceptance criteria, no open decision): its title and body in Markdown. It goes on screen for the owner to confirm; then it is filed as a sub-issue of the Spec, released to the agent runner and announced aloud. Refused until the Spec is filed. A spoken yes never files it.",
-      { title: z.string(), body: z.string() },
+      "File ONE settled Ticket under the Spec (a clear question, acceptance criteria, no open decision): its title and body in Markdown. It goes on screen for the owner to confirm; then it is filed as a sub-issue of the Spec, released to the agent runner (or held, when it is in a running prototype's area) and announced aloud. Refused until the Spec is filed. A spoken yes never files it.",
+      {
+        title: z.string(),
+        body: z.string(),
+        prototype: z
+          .string()
+          .nullable()
+          .describe(
+            "The purpose of the running prototype Job whose area this Ticket is in (refused, naming them, if none runs with that purpose), or null. While that Job runs, the Ticket is filed held, without ready-for-agent, until it stops or the owner releases it.",
+          ),
+      },
       async (args) => {
         const result = calls.fileTicket(args);
         return result.ok
@@ -266,6 +284,21 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
       },
     ),
   ];
+  if (spec.writesPrototypeOf) {
+    tools.push(
+      tool(
+        "screenshot",
+        "See your prototype as the owner sees it in Riffbook's Web view: returns a PNG of its page now. Take one after your edits have had a moment to load.",
+        {},
+        async () => {
+          const shot = await calls.screenshot();
+          return shot.ok
+            ? { content: [{ type: "image" as const, data: shot.png, mimeType: "image/png" }] }
+            : { ...said(shot.error), isError: true };
+        },
+      ) as unknown as (typeof tools)[number],
+    );
+  }
   if (spec.interviewer) {
     tools.push(
       tool(
@@ -344,6 +377,24 @@ function conductorServer(calls: ConductorCalls) {
       'The owner asked how it\'s going ("how\'s it going?", "where are we?"): Riffbook tells them aloud where the Interviewer and each background Job stand.',
       {},
       async () => answer(calls.status()),
+    ),
+    tool(
+      "show_prototype",
+      'The owner asked to see another running prototype ("show me the settings one"): the Web view shows the one whose Job has this purpose, one of those your turn lists under "Web view". It never switches on its own.',
+      { purpose: z.string() },
+      async (args) => answer(calls.showPrototype({ purpose: args.purpose })),
+    ),
+    tool(
+      "release_ticket",
+      'The owner releases a held Ticket ("release ticket 12", "let the agent build the watering one"): it gets ready-for-agent now, though its prototype still runs.',
+      { number: z.number().int() },
+      async (args) => answer(calls.releaseTicket({ number: args.number })),
+    ),
+    tool(
+      "pull_in_main",
+      'The owner said to pull in main ("pull in main", "rebase on main"): Riffbook rebases each running prototype\'s branch onto `main` as it is now and tells the owner how it went. Refused while no prototype runs.',
+      {},
+      async () => answer(calls.pullInMain()),
     ),
   ];
   return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });

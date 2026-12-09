@@ -1,13 +1,13 @@
 // The issue tracker for real: GitHub issues in a Project's repo, through the owner's `gh`, run in
 // the Project's folder so that `gh` finds the repo from its git remote.
 
-import type { IssueTracker } from "../engine/adapters";
+import { MERGED_PULLS, type IssueTracker, type MergedPull } from "../engine/adapters";
 import type { RunGh } from "./new-project";
 
 /**
  * Issues with `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close` and
- * `gh issue view` (with `gh pr view` for each pull request that closes it), and a branch's address with
- * `gh browse --no-browser --branch`; a native sub-issue with
+ * `gh issue view` (with `gh pr view` for each pull request that closes it), a branch's address with
+ * `gh browse --no-browser --branch`, the pull requests merged into `main` with `gh pr list`; a native sub-issue with
  * GitHub's sub-issues REST API (`gh api`), which takes the child's id, not its number. `{owner}`
  * and `{repo}` in a `gh api` path are filled in by `gh` from the folder's repo.
  */
@@ -94,6 +94,36 @@ export function ghIssueTracker(gh: RunGh): IssueTracker {
         throw new Error(`gh did not say where branch ${branch} is (it said ${JSON.stringify(url)})`);
       return url;
     },
+    async mergedPulls(repo) {
+      const out = await gh(
+        [
+          "pr",
+          "list",
+          "--state",
+          "merged",
+          "--base",
+          "main",
+          // gh lists by when a pull request was opened, so a long-open one merged today would fall
+          // past the last 30; a merge updates it, so the newest merges are among those updated last.
+          "--search",
+          "sort:updated-desc",
+          "--limit",
+          String(MERGED_PULLS_READ),
+          "--json",
+          "number,title,url,mergedAt",
+        ],
+        repo,
+      );
+      const pulls = parse(out);
+      if (!Array.isArray(pulls))
+        throw new Error(`gh did not list the merged pull requests (it said ${JSON.stringify(out.trim())})`);
+      // Newest merge first, whatever order gh lists them in.
+      return (pulls as GhMergedPull[])
+        .filter((p) => typeof p?.number === "number" && typeof p.url === "string")
+        .sort((a, b) => String(b.mergedAt ?? "").localeCompare(String(a.mergedAt ?? "")))
+        .slice(0, MERGED_PULLS)
+        .map((p): MergedPull => ({ number: p.number, title: String(p.title ?? ""), url: p.url }));
+    },
   };
 }
 
@@ -110,6 +140,16 @@ interface GhPull {
   url: string;
   isDraft?: boolean;
   state: string;
+}
+
+/** How many recently updated merged pull requests are read to find the newest `MERGED_PULLS` merges. */
+const MERGED_PULLS_READ = 100;
+
+interface GhMergedPull {
+  number: number;
+  title?: string;
+  url: string;
+  mergedAt?: string;
 }
 
 function parse(out: string): unknown {
