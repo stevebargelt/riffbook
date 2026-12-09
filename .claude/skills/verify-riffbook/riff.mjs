@@ -3,7 +3,12 @@
 // and screenshot through the Chrome DevTools Protocol, then tear down only what was started.
 // No dependencies: Node 24's fetch and WebSocket. Run from anywhere inside the riffbook checkout.
 //
-//   riff.mjs launch [--port 9333]      build, start Electron with its own userData, wait for the picker
+//   riff.mjs launch [--port 9333] [--app Riffbook.app] [--audio said.wav] [--home dir]
+//                                      build, start Electron with its own userData, wait for the picker;
+//                                      --app runs a packaged build, --audio plays a WAV as the mic once,
+//                                      --home gives the app another home folder (no ~/.config/riffbook),
+//                                      --seed copies a folder into the fresh userData first
+//   add --web to click/type/key/wait/text/eval/shot to drive the Web view's page (the prototype)
 //   riff.mjs doctor                    is the instance up, ours, on this checkout, and logged in?
 //   riff.mjs click <css> [--text s]    real mouse click at the centre of the first match (containing s)
 //   riff.mjs type <css> <text>         click the element, then insert text
@@ -18,7 +23,7 @@
 // ~/.cache/riffbook-verify/<run>/evidence/ and survives `stop`.
 
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, openSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -26,7 +31,7 @@ const ROOT = path.join(homedir(), ".cache", "riffbook-verify");
 const CURRENT = path.join(ROOT, "current.json");
 const [cmd, ...rest] = process.argv.slice(2);
 // Flags that take a value, and flags that don't; everything else is a positional argument.
-const VALUED = new Set(["port", "text", "timeout"]);
+const VALUED = new Set(["port", "text", "timeout", "audio", "home", "app", "seed"]);
 const opts = {};
 const args = [];
 for (let i = 0; i < rest.length; i++) {
@@ -63,10 +68,13 @@ const alive = (pid) => {
   }
 };
 
-async function pageTarget(port) {
+// Riffbook's own window, or with --web the Web view's page (the running prototype, served over http).
+async function pageTarget(port, web = has("web")) {
   const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const page = list.find((t) => t.type === "page" && t.url.endsWith("/renderer/index.html"));
-  if (!page) throw new Error(`no Riffbook window among ${list.length} targets`);
+  const page = web
+    ? list.find((t) => t.type === "page" && /^https?:/.test(t.url))
+    : list.find((t) => t.type === "page" && t.url.endsWith("/renderer/index.html"));
+  if (!page) throw new Error(`no ${web ? "Web view page" : "Riffbook window"} among ${list.length} targets`);
   return page;
 }
 
@@ -146,16 +154,28 @@ async function main() {
     const evidence = path.join(dir, "evidence");
     mkdirSync(data, { recursive: true });
     mkdirSync(evidence, { recursive: true });
+    // --seed dir: copied into the fresh userData first, as an earlier Riffbook would have left it.
+    if (flag("seed")) cpSync(path.resolve(flag("seed")), data, { recursive: true });
     writeFileSync(path.join(dir, "launched"), run); // a fixed mtime for "written since launch" checks
     const log = openSync(path.join(evidence, "app.log"), "a");
-    console.log("building…");
-    try {
-      execFileSync("pnpm", ["build"], { cwd: repo, stdio: ["ignore", log, log] });
-    } catch {
-      die(`pnpm build failed; see ${path.join(evidence, "app.log")}`);
+    const app = flag("app") && path.resolve(flag("app"));
+    let electron;
+    if (app) {
+      electron = path.join(app, "Contents", "MacOS", "Riffbook");
+      if (!existsSync(electron)) die(`no ${electron}: run \`pnpm package\` first`);
+    } else {
+      console.log("building…");
+      try {
+        execFileSync("pnpm", ["build"], { cwd: repo, stdio: ["ignore", log, log] });
+      } catch {
+        die(`pnpm build failed; see ${path.join(evidence, "app.log")}`);
+      }
+      electron = path.join(repo, "node_modules", ".bin", "electron");
+      if (!existsSync(electron)) die("no node_modules: run `pnpm install` in the checkout");
     }
-    const electron = path.join(repo, "node_modules", ".bin", "electron");
-    if (!existsSync(electron)) die("no node_modules: run `pnpm install` in the checkout");
+    const audio = flag("audio") && path.resolve(flag("audio"));
+    if (audio && !existsSync(audio)) die(`no ${audio}`);
+    const home = flag("home") && path.resolve(flag("home"));
     const child = spawn(
       electron,
       [
@@ -164,12 +184,25 @@ async function main() {
         // A fake mic and no permission prompt: the real mic and Deepgram never hear the room.
         "--use-fake-ui-for-media-stream",
         "--use-fake-device-for-media-stream",
-        ".",
+        // A WAV played once as the mic, so Deepgram hears real speech: `--audio said.wav`.
+        // The audio service's own sandbox cannot read the file, so it alone is turned off.
+        ...(audio
+          ? [`--use-file-for-fake-audio-capture=${audio}%noloop`, "--disable-features=AudioServiceSandbox"]
+          : []),
+        ...(app ? [] : ["."]),
       ],
-      { cwd: repo, detached: true, stdio: ["ignore", log, log] },
+      {
+        cwd: repo,
+        detached: true,
+        stdio: ["ignore", log, log],
+        env: home ? { ...process.env, HOME: home } : process.env,
+      },
     );
     child.unref();
-    writeFileSync(CURRENT, JSON.stringify({ pid: child.pid, port, repo, dir, data, evidence, run }, null, 2));
+    writeFileSync(
+      CURRENT,
+      JSON.stringify({ pid: child.pid, port, repo, dir, data, evidence, run, app }, null, 2),
+    );
     for (let i = 0; i < 60; i++) {
       await sleep(500);
       if (!alive(child.pid)) die(`Electron exited at start; see ${path.join(evidence, "app.log")}`);
@@ -199,8 +232,8 @@ async function main() {
       ok(false, `CDP on port ${s.port}: ${e.message}`);
     }
     if (page) {
-      const fromHere = decodeURIComponent(page.url).startsWith(`file://${s.repo}/dist/`);
-      ok(fromHere, `window loads ${s.repo}/dist (not another checkout)`);
+      const want = s.app ? `file://${s.app}/` : `file://${s.repo}/dist/`;
+      ok(decodeURIComponent(page.url).startsWith(want), `window loads ${want} (not another build)`);
       const screen = await cdp(s.port, (send) =>
         evaluate(
           send,
