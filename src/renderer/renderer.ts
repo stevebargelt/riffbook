@@ -199,8 +199,8 @@ function voicePlayer() {
 function render(viewModel: ViewModel): void {
   current = viewModel;
   const { screen } = viewModel;
-  // The Web view shows the newest running prototype, laid over its pane once this draw is done.
-  webUrl = screen.kind === "session" ? (screen.web.prototypes.at(-1)?.url ?? null) : null;
+  // The Web view shows the prototype the engine says is shown, laid over its pane once this draw is done.
+  webUrl = screen.kind === "session" ? (screen.web.prototypes.find((p) => p.shown)?.url ?? null) : null;
   queueMicrotask(placeWebView);
   for (const [kind, element] of Object.entries(screens)) element.hidden = kind !== screen.kind;
   renderCrumbs(screen);
@@ -383,10 +383,24 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   if (atBottom) transcript.scrollTop = transcript.scrollHeight;
   // The Web view: a rail until a prototype's dev server answers, then the widest column.
   sessionScreen.classList.toggle("web-open", screen.web.prototypes.length > 0);
+  // With two or more, a tab strip by purpose: a click switches; the others keep running.
+  const { prototypes } = screen.web;
+  prototypeList.classList.toggle("tabs", prototypes.length > 1);
   prototypeList.replaceChildren(
-    ...screen.web.prototypes.map((prototype) => {
+    ...prototypes.map((prototype) => {
       const item = document.createElement("li");
-      item.textContent = `${prototype.purpose}: ${prototype.url}`;
+      if (prototypes.length === 1) {
+        item.textContent = `${prototype.purpose}: ${prototype.url}`;
+        return item;
+      }
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "prototype-tab";
+      tab.textContent = prototype.purpose;
+      tab.title = prototype.url;
+      tab.setAttribute("aria-pressed", String(prototype.shown));
+      tab.addEventListener("click", () => send({ type: "show-prototype", purpose: prototype.purpose }));
+      item.append(tab);
       return item;
     }),
   );
@@ -458,6 +472,12 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
     ...tickets.map((ticket) => {
       const item = document.createElement("li");
       item.textContent = `#${ticket.number} ${ticket.title}`;
+      if (ticket.held !== null) {
+        const held = document.createElement("span");
+        held.className = "ticket-held";
+        held.textContent = ` held while the prototype for "${ticket.held}" runs`;
+        item.append(held);
+      }
       return item;
     }),
   );
@@ -512,13 +532,20 @@ function confirmItem(confirm: ConfirmView): HTMLLIElement {
   head.textContent =
     confirm.kind === "spec"
       ? `Create the Spec issue on GitHub: ${confirm.title}`
-      : `File this Ticket under the Spec and release it to the agent runner (ready-for-agent): ${confirm.title}`;
+      : confirm.prototype !== null
+        ? `File this Ticket under the Spec and hold it, without ready-for-agent, while the prototype for "${confirm.prototype}" runs: ${confirm.title}`
+        : `File this Ticket under the Spec and release it to the agent runner (ready-for-agent): ${confirm.title}`;
   const body = document.createElement("pre");
   body.className = "send-off-body";
   body.textContent = confirm.body;
   const yes = document.createElement("button");
   yes.type = "button";
-  yes.textContent = confirm.kind === "spec" ? "Create Spec" : "File and release";
+  yes.textContent =
+    confirm.kind === "spec"
+      ? "Create Spec"
+      : confirm.prototype !== null
+        ? "File and hold"
+        : "File and release";
   yes.addEventListener("click", () => send({ type: "confirm", id: confirm.id }));
   const no = document.createElement("button");
   no.type = "button";

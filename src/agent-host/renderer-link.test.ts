@@ -376,4 +376,28 @@ describe("agent host ↔ renderer link", () => {
     await until((work) => work.spec !== null);
     expect(fakes.issues.issues).toMatchObject([{ number: 1, title: "Recipes", body: "Cook things." }]);
   });
+
+  it("shows the prototype whose Web view tab the owner clicked, and ignores a tab with no purpose", async () => {
+    const { engine, fakes, rendererSide, received, nextMessages } = setUp();
+    const shown = () => {
+      const screen = received.at(-1)?.viewModel.screen;
+      return screen?.kind === "session"
+        ? screen.web.prototypes.filter((p) => p.shown).map((p) => p.purpose)
+        : [];
+    };
+    engine.typedTurn("A recipe app");
+    const conductor = fakes.jobs.conductor().calls;
+    const prototype = "mattpocock-skills:prototype";
+    conductor.startJob({ skill: prototype, purpose: "the recipe list", byOwner: false });
+    conductor.startJob({ skill: prototype, purpose: "the shopping list", byOwner: false });
+    const [list, shopping] = fakes.prototypes.running();
+    list!.calls.ready("http://127.0.0.1:51234/");
+    shopping!.calls.ready("http://127.0.0.1:51235/");
+    await nextMessages(received.length + 1);
+
+    rendererSide.postMessage({ type: "show-prototype" });
+    rendererSide.postMessage({ type: "show-prototype", purpose: "the shopping list" });
+    while (shown()[0] !== "the shopping list") await nextMessages(received.length + 1);
+    expect(shown()).toEqual(["the shopping list"]);
+  });
 });

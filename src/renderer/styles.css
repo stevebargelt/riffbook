@@ -419,6 +419,27 @@ body {
   font-size: 12px;
 }
 
+/* Two or more prototypes: a tab strip, labelled by each Job's purpose. */
+.prototypes.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.prototype-tab {
+  font-size: 12px;
+}
+
+.prototype-tab[aria-pressed="true"] {
+  font-weight: 600;
+  border-color: var(--text);
+}
+
+.ticket-held {
+  color: var(--muted);
+  font-style: italic;
+}
+
 .layout:not(.web-open) .prototypes,
 .layout:not(.web-open) .web-frame {
   display: none;

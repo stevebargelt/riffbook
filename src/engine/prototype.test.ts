@@ -162,7 +162,7 @@ describe("a prototype Job's prototype", () => {
     fakes.prototypes.running()[0]!.calls.ready("http://127.0.0.1:51234/");
 
     expect(session(engine).web.prototypes).toEqual([
-      { purpose: "the watering screen", url: "http://127.0.0.1:51234/" },
+      { purpose: "the watering screen", url: "http://127.0.0.1:51234/", shown: true },
     ]);
   });
 
@@ -178,7 +178,7 @@ describe("a prototype Job's prototype", () => {
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
     expect(session(engine).web.prototypes).toEqual([
-      { purpose: "the watering screen", url: "http://127.0.0.1:51234/" },
+      { purpose: "the watering screen", url: "http://127.0.0.1:51234/", shown: true },
     ]);
   });
 
@@ -430,6 +430,320 @@ describe("what a prototype Job writes, and its screenshot", () => {
       ok: false,
       error: "Only a prototype's Job can take a screenshot of it.",
     });
+  });
+});
+
+describe("several prototypes in the Web view", () => {
+  const WATERING = "http://127.0.0.1:51234/";
+  const SETTINGS = "http://127.0.0.1:51235/";
+  /** Two prototype Jobs, the watering screen started first; each dev server answers when told. */
+  function twoPrototypes() {
+    const it = setUp();
+    it.conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    it.conductor().startJob({ skill: PROTOTYPE, purpose: "the settings screen", byOwner: false });
+    const [watering, settings] = it.fakes.prototypes.running();
+    const shown = () =>
+      session(it.engine)
+        .web.prototypes.filter((p) => p.shown)
+        .map((p) => p.purpose);
+    return { ...it, watering: watering!, settings: settings!, shown };
+  }
+
+  it("lists each by its Job's purpose, oldest first, and shows the first", () => {
+    const { engine, watering, settings } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+
+    expect(session(engine).web.prototypes).toEqual([
+      { purpose: "the watering screen", url: WATERING, shown: true },
+      { purpose: "the settings screen", url: SETTINGS, shown: false },
+    ]);
+  });
+
+  it("keeps showing the first to answer when an older one answers after it", () => {
+    const { watering, settings, shown } = twoPrototypes();
+    settings.calls.ready(SETTINGS);
+    watering.calls.ready(WATERING);
+    expect(shown()).toEqual(["the settings screen"]);
+  });
+
+  it("switches when the owner clicks a tab, and never again on its own after edits", () => {
+    const { engine, jobFor, watering, settings, shown } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+
+    engine.showPrototype("the settings screen");
+    expect(shown()).toEqual(["the settings screen"]);
+
+    // The watering screen's Job edits it, its dev server reloads, and it reports an error.
+    jobFor(PROTOTYPE).calls.turnEnded();
+    watering.calls.ready(WATERING);
+    watering.calls.error("src/App.tsx:1:1 oops");
+    expect(shown()).toEqual(["the settings screen"]);
+  });
+
+  it("switches when the owner asks by voice, through the Conductor", () => {
+    const { conductor, watering, settings, shown } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+
+    expect(conductor().showPrototype({ purpose: "The settings screen." })).toEqual({ ok: true });
+    expect(shown()).toEqual(["the settings screen"]);
+  });
+
+  it("refuses to show by voice a prototype that is not in the Web view, naming those that are", () => {
+    const { conductor, watering, shown } = twoPrototypes();
+    watering.calls.ready(WATERING);
+
+    expect(conductor().showPrototype({ purpose: "the settings screen" })).toEqual({
+      ok: false,
+      error: 'No prototype for "the settings screen" is in the Web view. It has: "the watering screen".',
+    });
+    expect(shown()).toEqual(["the watering screen"]);
+  });
+
+  it("ignores a click on a prototype that is not in the Web view", () => {
+    const { engine, watering, shown } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    engine.showPrototype("the settings screen");
+    expect(shown()).toEqual(["the watering screen"]);
+  });
+
+  it("shows the oldest left when the one shown stops, and keeps it when a newer one answers", () => {
+    const { conductor, fakes, watering, settings, shown } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+    conductor().showPrototype({ purpose: "the settings screen" });
+
+    conductor().stopJob({ purpose: "the settings screen", byOwner: true });
+    expect(shown()).toEqual(["the watering screen"]);
+
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the history screen", byOwner: false });
+    fakes.prototypes.running().at(-1)!.calls.ready("http://127.0.0.1:51236/");
+    expect(shown()).toEqual(["the watering screen"]);
+  });
+
+  it("keeps a hidden prototype running, its errors going to its own Job", async () => {
+    const { engine, fakes, watering, settings } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+    await settle();
+    const settingsJob = fakes.jobs.running().find((job) => job.spec.purpose === "the settings screen")!;
+    const before = settingsJob.turns.length;
+
+    settings.calls.error("src/Settings.tsx:2:3 Cannot find name 'tme'");
+    await settle();
+
+    expect(settings.stopped).toBe(false);
+    expect(session(engine).web.prototypes.find((p) => p.purpose === "the settings screen")?.shown).toBe(
+      false,
+    );
+    expect(settingsJob.turns.slice(before)).toEqual([
+      "Your prototype reports an error; fix it:\nsrc/Settings.tsx:2:3 Cannot find name 'tme'",
+    ]);
+  });
+
+  it("tells the Conductor which prototypes the Web view has, and which it shows", () => {
+    const { engine, fakes, watering, settings } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+
+    engine.typedTurn("Show me the settings one");
+
+    expect(fakes.jobs.conductor().turns.at(-1)).toContain(
+      'Web view: "the watering screen" (shown); "the settings screen"',
+    );
+  });
+});
+
+describe("a Ticket held while its prototype runs", () => {
+  const TICKET = { title: "Remind me to water", body: "## What to build\n\nA daily reminder." };
+  /** A prototype Job for the watering screen, and a filed Spec (#1). */
+  async function withPrototypeAndSpec() {
+    const it = setUp();
+    it.conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const interviewer = () => it.fakes.jobs.running().find((job) => job.spec.interviewer)!;
+    interviewer().calls.writeSpec(SPEC);
+    await it.engine.confirm(session(it.engine).work.confirms.find((c) => c.kind === "spec")!.id);
+    await settle();
+    /** The Interviewer proposes the Ticket, in the area of `prototype`, and the owner confirms it. */
+    const file = async (prototype: string | null) => {
+      interviewer().calls.fileTicket({ ...TICKET, prototype });
+      await it.engine.confirm(session(it.engine).work.confirms.find((c) => c.kind === "ticket")!.id);
+      await settle();
+    };
+    const ticket = () => it.fakes.issues.issues.find((i) => i.number === 2)!;
+    const kept = () => it.fakes.appData.sessions(PLANTS).find((r) => r.id === it.sessionId)!;
+    return { ...it, interviewer, file, ticket, kept };
+  }
+
+  it("is filed under the Spec without ready-for-agent while a prototype Job on its purpose runs", async () => {
+    const { engine, fakes, file, ticket, kept } = await withPrototypeAndSpec();
+
+    await file("The watering screen");
+
+    expect(ticket().labels).toEqual([]);
+    expect(fakes.issues.issues[0]!.subIssues).toEqual([2]);
+    expect(engine.viewModel().screen).toMatchObject({
+      work: { tickets: [{ number: 2, title: TICKET.title, held: "the watering screen" }], build: [] },
+    });
+    expect(kept().tickets).toEqual([{ number: 2, title: TICKET.title, held: "the watering screen" }]);
+  });
+
+  it("gets ready-for-agent when that prototype Job stops", async () => {
+    const { engine, conductor, file, ticket, kept } = await withPrototypeAndSpec();
+    await file("the watering screen");
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    await settle();
+
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+    expect(kept().tickets).toEqual([{ number: 2, title: TICKET.title, released: true }]);
+    expect(session(engine).work.tickets).toEqual([{ number: 2, title: TICKET.title, held: null }]);
+    expect(session(engine).work.build.map((row) => row.number)).toEqual([2]);
+  });
+
+  it("gets ready-for-agent when the owner releases it by voice, while the prototype runs on", async () => {
+    const { engine, fakes, conductor, file, ticket } = await withPrototypeAndSpec();
+    await file("the watering screen");
+
+    expect(conductor().releaseTicket({ number: 2 })).toEqual({ ok: true });
+    await settle();
+
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+    expect(session(engine).work.decisions.map((d) => d.text)).toContain(
+      "Release Ticket #2: Remind me to water",
+    );
+    expect(fakes.prototypes.running()).toHaveLength(1);
+  });
+
+  it("refuses to release by voice a Ticket that is not held", async () => {
+    const { conductor, file } = await withPrototypeAndSpec();
+    await file(null);
+    expect(conductor().releaseTicket({ number: 2 })).toEqual({
+      ok: false,
+      error: "Ticket #2 is not held. Held Tickets: none.",
+    });
+  });
+
+  it("is refused for a prototype that is not running, naming those that are", async () => {
+    const { interviewer } = await withPrototypeAndSpec();
+    expect(interviewer().calls.fileTicket({ ...TICKET, prototype: "the settings screen" })).toEqual({
+      ok: false,
+      error:
+        'No prototype for "the settings screen" is running. Running prototypes: "the watering screen". Give one of them, or null when the Ticket is in none of their areas.',
+    });
+  });
+
+  it("is released at once when its prototype stopped before the owner confirmed it", async () => {
+    const { engine, conductor, interviewer, ticket } = await withPrototypeAndSpec();
+    interviewer().calls.fileTicket({ ...TICKET, prototype: "the watering screen" });
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+
+    await engine.confirm(session(engine).work.confirms.find((c) => c.kind === "ticket")!.id);
+    await settle();
+
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+  });
+
+  it("is released when the owner leaves the Session, which is then Building", async () => {
+    const { engine, file, ticket, kept } = await withPrototypeAndSpec();
+    await file("the watering screen");
+
+    engine.showProjectHome();
+    await settle();
+
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+    expect(kept()).toMatchObject({ state: "Building", tickets: [{ number: 2, released: true }] });
+  });
+
+  it("stays held when GitHub refuses its label, says why, and is released when the Session opens again", async () => {
+    const { engine, fakes, conductor, file, ticket, kept, sessionId } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    const addLabels = fakes.issues.addLabels.bind(fakes.issues);
+    fakes.issues.addLabels = () => Promise.reject(new Error("HTTP 502"));
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    await settle();
+    expect(ticket().labels).toEqual([]);
+    expect(kept().tickets).toEqual([{ number: 2, title: TICKET.title, held: "the watering screen" }]);
+    expect(session(engine).interview.notice).toBe(
+      "Could not release the Ticket #2 (Remind me to water): HTTP 502",
+    );
+
+    fakes.issues.addLabels = addLabels;
+    engine.showProjectHome();
+    engine.openSession(sessionId);
+    await settle();
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+  });
+
+  it("says on its confirm which prototype it waits on, and no longer once that Job stops", async () => {
+    const { engine, conductor, interviewer } = await withPrototypeAndSpec();
+    interviewer().calls.fileTicket({ ...TICKET, prototype: "The watering screen." });
+    const confirm = () => session(engine).work.confirms.find((c) => c.kind === "ticket");
+    expect(confirm()).toMatchObject({ prototype: "the watering screen" });
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    expect(confirm()).toMatchObject({ prototype: null });
+  });
+
+  it("is released at the next build check when Riffbook quit while its prototype ran", async () => {
+    const { fakes, file, ticket, kept } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    // Riffbook quits: its Jobs end with the agent host, and a new engine starts on the same app data.
+    const restarted = createSessionEngine(fakes.adapters, DISCOVERY);
+    expect(ticket().labels).toEqual([]);
+
+    const check = await restarted.checkBuild();
+
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+    expect(kept()).toMatchObject({ state: "Building", tickets: [{ number: 2, released: true }] });
+    expect(check.building).toBe(true);
+  });
+
+  it("is released at the next build check when GitHub refused its label as its prototype stopped", async () => {
+    const { engine, fakes, conductor, file, ticket } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    const addLabels = fakes.issues.addLabels.bind(fakes.issues);
+    fakes.issues.addLabels = () => Promise.reject(new Error("HTTP 502"));
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    await settle();
+
+    // Still refused: the check says to look again, and the Ticket stays held.
+    expect(await engine.checkBuild()).toMatchObject({ building: true });
+    expect(ticket().labels).toEqual([]);
+
+    fakes.issues.addLabels = addLabels;
+    await engine.checkBuild();
+    expect(ticket().labels).toEqual(["ready-for-agent"]);
+  });
+
+  it("stays held through a build check while its prototype runs", async () => {
+    const { engine, file, ticket } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    await engine.checkBuild();
+    expect(ticket().labels).toEqual([]);
+  });
+
+  it("is said aloud when it is released", async () => {
+    const { engine, fakes, conductor, file } = await withPrototypeAndSpec();
+    await file("the watering screen");
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    await settle();
+
+    fakes.speech.finish();
+    engine.typedTurn("Good.");
+    expect(
+      session(engine)
+        .interview.entries.filter((e) => e.speaker === "agent")
+        .map((e) => e.text),
+    ).toEqual(
+      expect.arrayContaining([
+        'Filed Ticket 2: Remind me to water, held while the prototype for "the watering screen" runs.',
+        "Released Ticket 2: Remind me to water.",
+      ]),
+    );
   });
 });
 

@@ -136,10 +136,16 @@ export interface SessionEngine {
   setDeepgramKey(key: string): void;
   /**
    * The owner clicked an on-screen confirm in the open Session: creates the Spec issue, or files a
-   * Ticket as a sub-issue of the Spec and releases it (`ready-for-agent`). The only way anything a
+   * Ticket as a sub-issue of the Spec and releases it (`ready-for-agent`), or holds it while a
+   * prototype Job on its area runs. The only way anything a
    * Job proposes leaves the Mac; a spoken or typed "yes" never does it. Any other id is ignored.
    */
   confirm(id: string): Promise<void>;
+  /**
+   * The owner clicked a tab of the Web view: it shows the prototype whose Job has this purpose,
+   * until they switch again. A purpose the Web view does not have is ignored.
+   */
+  showPrototype(purpose: string): void;
   /** The owner turned down an on-screen confirm: nothing is filed. */
   decline(id: string): void;
   /**
@@ -216,6 +222,11 @@ interface Sitting {
   halted: boolean;
   /** What Jobs want filed, waiting on the owner's on-screen confirm; dropped when they leave. */
   confirms: ConfirmView[];
+  /**
+   * The id of the Job whose prototype the Web view shows: the first to answer, until the owner
+   * switches. When it stops, the oldest prototype left is shown.
+   */
+  shownPrototype: number | null;
 }
 
 /** A Session's Spec work, kept apart from its sitting so that leaving does not lose it. */
@@ -248,6 +259,7 @@ interface JobRecord {
   prototype?: {
     running: Prototype;
     url: string | null;
+    session: SessionRecord;
     /** Runs `then` once the Job has no turn open: now, or when its last one ends. */
     whenIdle(then: () => void): void;
   };
@@ -302,6 +314,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     cueing: false,
     halted: false,
     confirms: [],
+    shownPrototype: null,
   });
 
   let settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS, keyterms: [] };
@@ -406,17 +419,21 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             interviewer:
               sitting.jobs.length === 0 ? null : { skill: sitting.interviewerSkill, pinned: sitting.pinned },
             spec: record.spec ?? null,
-            tickets: (record.tickets ?? []).map(({ number, title }) => ({ number, title })),
+            tickets: (record.tickets ?? []).map(({ number, title, held }) => ({
+              number,
+              title,
+              held: held ?? null,
+            })),
             confirms: sitting.confirms,
             build: buildRows(record),
             devUrl: place.project.devUrl ?? null,
           },
           web: {
-            prototypes: sitting.jobs.flatMap((r) =>
-              r.status === "running" && r.prototype?.url
-                ? [{ purpose: r.purpose, url: r.prototype.url }]
-                : [],
-            ),
+            prototypes: inWebView(sitting).map((r) => ({
+              purpose: r.purpose,
+              url: r.prototype!.url!,
+              shown: r === shownPrototype(sitting),
+            })),
           },
         };
       }
@@ -559,6 +576,25 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const running = (sitting: Sitting) => sitting.jobs.filter((r) => r.status === "running");
 
+  /** The running prototype Job with this purpose, if there is one. */
+  const prototypeRuns = (sitting: Sitting, purpose: string): JobRecord | undefined =>
+    running(sitting).find((r) => r.prototype && samePurpose(r.purpose, purpose));
+  /** The running prototypes whose dev server answers, oldest first: the Web view's tabs. */
+  const inWebView = (sitting: Sitting) => running(sitting).filter((r) => r.prototype?.url);
+  /** The prototype the Web view shows: the owner's pick, or the oldest left once it stops. */
+  const shownPrototype = (sitting: Sitting): JobRecord | undefined => {
+    const tabs = inWebView(sitting);
+    return tabs.find((r) => r.id === sitting.shownPrototype) ?? tabs[0];
+  };
+  /** Shows the prototype whose Job has `purpose`, if the Web view has it; says whether it does. */
+  const showPrototype = (sitting: Sitting, purpose: string): boolean => {
+    const tab = inWebView(sitting).find((r) => samePurpose(r.purpose, purpose));
+    if (!tab) return false;
+    sitting.shownPrototype = tab.id;
+    changed();
+    return true;
+  };
+
   /** Ends a Job: closes it and drops its questions. */
   const end = (
     sitting: Sitting,
@@ -574,6 +610,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       // What the Job wrote before it stopped lands on the branch too.
       savePrototype(job);
       job.prototype.running.stop();
+      // Its held Tickets wait on it no more, and a Ticket confirmed from now on is not held.
+      const { purpose } = job;
+      void releaseHeld(job.prototype.session, (t) => samePurpose(t.held!, purpose));
+      sitting.confirms = sitting.confirms.map((c) =>
+        c.prototype !== null && samePurpose(c.prototype, purpose) ? { ...c, prototype: null } : c,
+      );
     }
     const unheard = sitting.questions.some(
       (q) => q.id === sitting.suggestion && q.owner === job.id && !q.asked,
@@ -682,7 +724,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (!live()) return { ok: false, error: "This Job has stopped." };
         return writeSpec(record, sitting, title, body);
       },
-      fileTicket({ title, body }) {
+      fileTicket({ title, body, prototype }) {
         if (!live()) return { ok: false, error: "This Job has stopped." };
         if (!filedSpec(record))
           return {
@@ -693,7 +735,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         const ticket = { title: oneLine(title), body: body.trim() };
         if (ticket.title === "" || ticket.body === "")
           return { ok: false, error: "A Ticket needs a title and a body." };
-        sitting.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "ticket", ...ticket });
+        const named = prototype?.trim() || null;
+        const prototypesNow = running(sitting).filter((r) => r.prototype);
+        const area = named === null ? null : prototypesNow.find((r) => samePurpose(r.purpose, named));
+        if (area === undefined) {
+          const list = prototypesNow.map((r) => `"${r.purpose}"`).join(", ") || "none";
+          return {
+            ok: false,
+            error: `No prototype for "${named}" is running. Running prototypes: ${list}. Give one of them, or null when the Ticket is in none of their areas.`,
+          };
+        }
+        sitting.confirms.push({
+          id: `confirm-${++confirmSeq}`,
+          kind: "ticket",
+          ...ticket,
+          prototype: area?.purpose ?? null,
+        });
         changed();
         return { ok: true };
       },
@@ -789,6 +846,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           },
           ready(at) {
             if (!live()) return;
+            // The first prototype to answer is shown; a later one never takes its place by itself.
+            if (!shownPrototype(sitting)) sitting.shownPrototype = id;
             url = at;
             if (job.prototype) job.prototype.url = at;
             changed();
@@ -804,6 +863,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       job.prototype = {
         running,
         url,
+        session: record,
         whenIdle(then) {
           if (turnsOpen === 0) then();
           else afterTurns.push(then);
@@ -827,6 +887,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       background.length === 0
         ? "Background Jobs: none"
         : `Background Jobs: ${background.map((r) => `${r.skill} for "${r.purpose}"`).join("; ")}`,
+      ...(inWebView(sitting).length > 0
+        ? [
+            `Web view: ${inWebView(sitting)
+              .map((r) => `"${r.purpose}"${r === shownPrototype(sitting) ? " (shown)" : ""}`)
+              .join("; ")}`,
+          ]
+        : []),
       ...(sitting.suggestion
         ? [
             `Your suggestion to the owner: ${sitting.questions.find((q) => q.id === sitting.suggestion)!.spoken}`,
@@ -896,7 +963,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
     const waiting = sitting.confirms.find((c) => c.kind === "spec");
     if (waiting) Object.assign(waiting, spec);
-    else sitting.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "spec", ...spec });
+    else sitting.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "spec", ...spec, prototype: null });
     changed();
     return { ok: true };
   };
@@ -954,7 +1021,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       work.draft = null;
       const sitting = openSitting(record);
       if (sitting && !sitting.confirms.some((c) => c.kind === "spec"))
-        sitting.confirms.unshift({ id: `confirm-${++confirmSeq}`, kind: "spec", ...latest });
+        sitting.confirms.unshift({ id: `confirm-${++confirmSeq}`, kind: "spec", ...latest, prototype: null });
       report(record, `Could not create the Spec: ${errorText(error)}`);
     } finally {
       work.busy = false;
@@ -1073,8 +1140,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
   };
 
-  /** Files a Ticket under the Spec, then releases it; announced at the next gap. */
-  const fileTicket = async (record: SessionRecord, ticket: { title: string; body: string }) => {
+  /**
+   * Files a Ticket under the Spec, then releases it; announced at the next gap. A Ticket in the
+   * area of a prototype Job still running in the open sitting is held instead: filed without
+   * `ready-for-agent` until that Job stops or the owner releases it.
+   */
+  const fileTicket = async (
+    record: SessionRecord,
+    ticket: { title: string; body: string },
+    area: string | null,
+  ) => {
     const spec = filedSpec(record);
     if (!spec) return;
     const { projectPath } = record;
@@ -1083,39 +1158,90 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       ({ number } = await adapters.issues.createIssue(projectPath, { ...ticket, labels: [] }));
     } catch (error) {
       // Nothing was made: the confirm comes back, for the owner to try again.
-      openSitting(record)?.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "ticket", ...ticket });
+      const sitting = openSitting(record);
+      sitting?.confirms.push({
+        id: `confirm-${++confirmSeq}`,
+        kind: "ticket",
+        ...ticket,
+        prototype: area !== null && prototypeRuns(sitting, area) ? area : null,
+      });
       report(record, `Could not file the Ticket "${ticket.title}": ${errorText(error)}`);
       return;
     }
     // Made on GitHub: kept in the record whether or not it can be released, so that the Spec tab
     // never loses track of it. A Ticket already made is never offered twice.
-    const keep = (release: boolean) => {
+    const keep = (as: { released: true } | { held: string } | null) => {
       const now = current(record);
-      (now.tickets ??= []).push({
-        number,
-        title: ticket.title,
-        ...(release ? { released: true as const } : {}),
-      });
+      (now.tickets ??= []).push({ number, title: ticket.title, ...as });
       // Released after the owner left the sitting: that sitting ended with a Ticket released.
-      if (release && !openSitting(record) && now.state === "Talking") now.state = "Building";
+      if (as && "released" in as && !openSitting(record) && now.state === "Talking") now.state = "Building";
       appData.saveSession(now);
       return now;
     };
+    let held: JobRecord | undefined;
     try {
       await adapters.issues.addSubIssue(projectPath, spec.number, number);
-      await adapters.issues.addLabels(projectPath, number, [READY_FOR_AGENT]);
+      const sitting = openSitting(record);
+      held = area === null || !sitting ? undefined : prototypeRuns(sitting, area);
+      if (!held) await adapters.issues.addLabels(projectPath, number, [READY_FOR_AGENT]);
     } catch (error) {
-      keep(false);
+      keep(null);
       report(record, `Could not file the Ticket #${number} (${ticket.title}): ${errorText(error)}`);
       return;
     }
-    const now = keep(true);
+    const now = keep(held ? { held: held.purpose } : { released: true });
+    announce(
+      now,
+      held
+        ? `Filed Ticket ${number}: ${ticket.title}, held while the prototype for "${held.purpose}" runs.`
+        : `Filed Ticket ${number}: ${ticket.title}.`,
+    );
+  };
+
+  /** A Ticket's news, said at the gap after the owner's turn when the Session is open. */
+  const announce = (record: SessionRecord, line: string) => {
     const sitting = openSitting(record);
     if (sitting) {
-      sitting.unsaid.push(`Filed Ticket ${number}: ${ticket.title}.`);
-      if (sitting.owed && !midTurn && liveWords() === "") sayFinished(now, sitting);
+      sitting.unsaid.push(line);
+      if (sitting.owed && !midTurn && liveWords() === "") sayFinished(record, sitting);
     }
     changed();
+  };
+
+  /** Held Tickets being released now, by `sessionKey` and number: each is labelled once. */
+  const releasing = new Set<string>();
+
+  /**
+   * Releases the Session's held Tickets that `which` picks: each gets `ready-for-agent` and is
+   * then followed in the Build tab. One GitHub refuses stays held, and the Interview pane says why.
+   */
+  const releaseHeld = async (record: SessionRecord, which: (ticket: FiledTicket) => boolean) => {
+    const picked = (current(record).tickets ?? []).filter(
+      (t) => t.held !== undefined && which(t) && !releasing.has(`${sessionKey(record)}#${t.number}`),
+    );
+    await Promise.all(
+      picked.map(async ({ number, title }) => {
+        const key = `${sessionKey(record)}#${number}`;
+        releasing.add(key);
+        try {
+          await adapters.issues.addLabels(record.projectPath, number, [READY_FOR_AGENT]);
+        } catch (error) {
+          report(record, `Could not release the Ticket #${number} (${title}): ${errorText(error)}`);
+          return;
+        } finally {
+          releasing.delete(key);
+        }
+        const now = current(record);
+        const ticket = now.tickets?.find((t) => t.number === number);
+        if (!ticket) return;
+        delete ticket.held;
+        ticket.released = true;
+        // Released after the owner left the sitting: that sitting ended with a Ticket released.
+        if (!openSitting(record) && now.state === "Talking") now.state = "Building";
+        appData.saveSession(now);
+        announce(now, `Released Ticket ${number}: ${title}.`);
+      }),
+    );
   };
 
   const routing = (): string | null => (midTurn ? MID_TURN : null);
@@ -1185,10 +1311,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   let checking: Promise<BuildCheck> | undefined;
   const checkBuild = async (): Promise<BuildCheck> => {
     const open = place.kind === "session" ? place.record : undefined;
-    const followed = listProjects()
-      .flatMap((project) => appData.sessions(project.path).map((record) => ({ project, record })))
-      .map((it) => (open && sessionKey(open) === sessionKey(it.record) ? { ...it, record: open } : it))
-      .filter(({ record }) => record.state !== "Done" && released(record).length > 0);
+    const sessions = () =>
+      listProjects()
+        .flatMap((project) => appData.sessions(project.path).map((record) => ({ project, record })))
+        .map((it) => (open && sessionKey(open) === sessionKey(it.record) ? { ...it, record: open } : it));
+    // A held Ticket whose prototype no longer runs (Riffbook quit while it ran, or GitHub refused
+    // its label when its Job stopped) is released now; one GitHub refuses again waits for the next check.
+    const stranded = (record: SessionRecord) => {
+      const sitting = openSitting(record);
+      return (t: FiledTicket) => t.held !== undefined && !(sitting && prototypeRuns(sitting, t.held));
+    };
+    const strandedIn = () =>
+      sessions().filter(({ record }) => (current(record).tickets ?? []).some(stranded(record)));
+    await Promise.all(strandedIn().map(({ record }) => releaseHeld(record, stranded(record))));
+    const followed = sessions().filter(
+      ({ record }) => record.state !== "Done" && released(record).length > 0,
+    );
     const notices: BuildNotice[] = [];
     const after = await Promise.all(
       followed.map(async ({ project, record }) => {
@@ -1204,7 +1342,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     );
     for (const { own } of after) notices.push(...own);
     changed();
-    return { building: after.some(({ following }) => following), notices };
+    return {
+      building: after.some(({ following }) => following) || strandedIn().length > 0,
+      notices,
+    };
   };
 
   /**
@@ -1340,6 +1481,31 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         // A Job that finished since the last gap is announced first, with what it found.
         sayFinished(record, sitting);
         utter(record, sitting, statusLine(sitting));
+        return done();
+      },
+      showPrototype({ purpose }) {
+        if (!live()) return gone;
+        const refused = routing();
+        if (refused) return { ok: false, error: refused };
+        if (showPrototype(sitting, purpose)) return done();
+        const tabs = inWebView(sitting).map((r) => `"${r.purpose}"`);
+        return {
+          ok: false,
+          error: `No prototype for "${purpose.trim()}" is in the Web view. It has: ${tabs.join(", ") || "none"}.`,
+        };
+      },
+      releaseTicket({ number }) {
+        if (!live()) return gone;
+        const refused = routing();
+        if (refused) return { ok: false, error: refused };
+        const held = (current(record).tickets ?? []).filter((t) => t.held !== undefined);
+        const ticket = held.find((t) => t.number === number);
+        if (!ticket) {
+          const list = held.map((t) => `#${t.number} (for "${t.held}")`).join(", ") || "none";
+          return { ok: false, error: `Ticket #${number} is not held. Held Tickets: ${list}.` };
+        }
+        decide(record, `Release Ticket #${number}: ${ticket.title}`);
+        void releaseHeld(record, (t) => t.number === number);
         return done();
       },
       pullInMain() {
@@ -1642,6 +1808,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       go({ kind: "session", project: place.project, record, sitting: newSitting() });
       // A prototype's branch whose link from the Spec failed in an earlier sitting is tried again.
       void linkPrototype(record);
+      // No prototype runs in a new sitting: a Ticket still held from an earlier one is released.
+      void releaseHeld(record, () => true);
     },
     typedTurn(text) {
       if (!talking() || text.trim() === "") return;
@@ -1743,7 +1911,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       changed();
       const { title, body } = confirm;
       if (confirm.kind === "spec") await createSpec(open.record, { title, body });
-      else await fileTicket(open.record, { title, body });
+      else await fileTicket(open.record, { title, body }, confirm.prototype);
     },
     checkBuild() {
       checking ??= checkBuild().finally(() => {
@@ -1756,6 +1924,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       if (!open || !open.sitting.confirms.some((c) => c.id === id)) return;
       open.sitting.confirms = open.sitting.confirms.filter((c) => c.id !== id);
       changed();
+    },
+    showPrototype(purpose) {
+      const open = talking();
+      if (open) showPrototype(open.sitting, purpose);
     },
     viewModel,
     onViewModel(listener) {

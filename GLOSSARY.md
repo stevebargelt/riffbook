@@ -37,11 +37,11 @@ _Avoid_: orchestrator, router
 
 **Spec**: what a **Session** decides should be built: one issue in the **Project**'s tracker, rewritten as the Session goes.
 
-**Ticket**: one buildable slice of a **Spec**, filed under it as soon as it is settled. It is released to the agent runner once nothing in its area is still being prototyped.
+**Ticket**: one buildable slice of a **Spec**, filed under it as soon as it is settled. It is released to the agent runner once nothing in its area is still being prototyped, or when the owner releases it; one filed while its area's prototype runs is held until then.
 
 **Interview pane**: the live transcript of a **Session**, both sides, with the controls for talking and typing.
 
 **Work pane**: the tabs where a **Session**'s output takes shape, each opened by the **Skill** that needs it.
 _Avoid_: agent pane
 
-**Web view**: the pane that shows the running prototype.
+**Web view**: the pane that shows the running prototype. With two or more, a tab strip by each Job's purpose; it shows one at a time, switched only by the owner, by click or voice, and the others keep running.
