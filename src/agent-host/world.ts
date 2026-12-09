@@ -1,7 +1,7 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
 // agent host that reads the clock, the console, the environment, the network and the
-// owner's files. The issue tracker and the prototype runner are not built yet: each does
-// nothing until the ticket that brings it.
+// owner's files. The issue tracker is not built yet, and the prototype runner only makes the
+// Session's worktree: each does the rest in the ticket that brings it.
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,6 +19,7 @@ import { fluxTurnEvents } from "./flux";
 import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
+import { prototypeWorktree, type RunGit } from "./prototype-worktree";
 import { sdkJobs } from "./sdk-jobs";
 
 const systemClock: Clock = {
@@ -171,7 +172,17 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },
-    prototypes: { start: () => {}, stop: () => {} },
+    // So far only the Session's worktree, made and pushed: no dev server starts yet, so `ready`
+    // never comes and the Web view stays a rail.
+    prototypes: {
+      start(request) {
+        prototypeWorktree({ worktreesDir: path.join(codeDir, "worktrees"), git }, request).catch(
+          (error: unknown) =>
+            console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
+        );
+        return { stop: () => {} };
+      },
+    },
   };
   return { adapters, speechPlayer: voice };
 }
@@ -198,6 +209,9 @@ const gh: RunGh = (args, cwd) =>
   run(120_000)("gh", args, { cwd, env: { GH_PROMPT_DISABLED: "1" } }).catch((error: Error) => {
     throw error.message === "gh is not installed" ? new Error("the GitHub CLI (gh) is not installed") : error;
   });
+
+/** The owner's `git`, never prompting: it fails instead. */
+const git: RunGit = (args, cwd) => run(120_000)("git", args, { cwd, env: { GIT_TERMINAL_PROMPT: "0" } });
 
 /** Asks the main process to show the folder dialog, and waits for its answer. */
 function folderDialog(): () => Promise<string | undefined> {

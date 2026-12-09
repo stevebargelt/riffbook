@@ -449,6 +449,7 @@ describe("Session engine: creating a Session", () => {
       session: { id: "1", title: "New Session", state: "Talking", startedAt: 7_000, readOnly: false },
       interview: { entries: [], live: "", notice: null },
       work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
+      web: { prototypes: [] },
     });
   });
 

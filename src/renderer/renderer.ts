@@ -49,6 +49,8 @@ const newProjectName = byId<HTMLInputElement>("new-project-name");
 const newProjectWhat = byId<HTMLInputElement>("new-project-what");
 const createButton = byId<HTMLButtonElement>("new-project-create");
 const changeNameButton = byId<HTMLButtonElement>("new-project-back");
+const sessionScreen = byId("session-screen");
+const prototypeList = byId<HTMLOListElement>("prototype-list");
 const tabs = [
   { tab: byId("tab-questions"), panel: byId("questions") },
   { tab: byId("tab-decisions"), panel: byId("decisions") },
@@ -326,6 +328,15 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
     }),
   );
   if (atBottom) transcript.scrollTop = transcript.scrollHeight;
+  // The Web view: a rail until a prototype's dev server answers, then the widest column.
+  sessionScreen.classList.toggle("web-open", screen.web.prototypes.length > 0);
+  prototypeList.replaceChildren(
+    ...screen.web.prototypes.map((prototype) => {
+      const item = document.createElement("li");
+      item.textContent = `${prototype.purpose}: ${prototype.url}`;
+      return item;
+    }),
+  );
   liveLine.textContent = screen.interview.live;
   textBox.disabled = sendButton.disabled = screen.session.readOnly;
   textBox.placeholder = screen.session.readOnly
