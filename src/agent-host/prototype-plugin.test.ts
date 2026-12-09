@@ -204,6 +204,7 @@ describe("the pick overlay", () => {
     closest(selector: string): StandInElement | null;
     getBoundingClientRect(): { x: number; y: number; width: number; height: number };
     appendChild(child: StandInElement): void;
+    removeChild(child: StandInElement): void;
   }
 
   function element(tag: string, attrs: Record<string, string> = {}, children: StandInElement[] = []) {
@@ -230,6 +231,10 @@ describe("the pick overlay", () => {
         child.parentElement = made;
         made.children.push(child);
       },
+      removeChild: (child) => {
+        child.parentElement = null;
+        made.children.splice(made.children.indexOf(child), 1);
+      },
     };
     for (const child of children) child.parentElement = made;
     return made;
@@ -255,6 +260,8 @@ describe("the pick overlay", () => {
     const listeners = new Map<string, (event: unknown) => void>();
     const window = {
       document,
+      // As the browser's for "md:flex": each character a selector reads as syntax, escaped.
+      CSS: { escape: (name: string) => name.replace(/[:/.]/g, (c) => "\\" + c) },
       addEventListener: (event: string, listener: (e: unknown) => void) => listeners.set(event, listener),
     };
     const sent: { event: string; data: unknown }[] = [];
@@ -366,6 +373,59 @@ describe("the pick overlay", () => {
     pickMode(false);
     expect(box.style.display).toBe("none");
     expect(click(page.water)).toBe(true);
+  });
+
+  it("escapes ids and classes, such as Tailwind's, so the selector is a valid one", () => {
+    const { page, pickMode, click, deliver } = runOverlay();
+    page.main.attrs.class = "md:flex w-1/2";
+    delete page.main.attrs["data-rb-loc"];
+    page.water.id = "go.now";
+    pickMode(true);
+
+    click(page.skip);
+    click(page.water);
+
+    const [skip, water] = deliver().map((line) => JSON.parse(line.slice(PICK_LINE.length + 1)));
+    expect(skip.selector).toBe("main.md\\:flex.w-1\\/2 > button.water:nth-of-type(2)");
+    expect(water.selector).toBe("button#go\\.now");
+  });
+
+  it("keeps its outline out of the HTML of a picked element that holds it", () => {
+    const { page, pickMode, click, deliver } = runOverlay();
+    Object.defineProperty(page.body, "outerHTML", {
+      get: () => `<body>${page.body.children.map((c) => `<${c.tagName.toLowerCase()}>`).join("")}</body>`,
+    });
+    pickMode(true);
+    page.listeners.get("mouseover")!({ target: page.body });
+
+    click(page.body);
+
+    expect(JSON.parse(deliver()[0]!.slice(PICK_LINE.length + 1)).html).toBe("<body><main></body>");
+    expect(page.body.children).toHaveLength(2);
+  });
+
+  it("swallows presses in pick mode, so a page's own mousedown or drag never acts", () => {
+    const { page, pickMode } = runOverlay();
+    /** Whether the page's own handlers would still get a press. */
+    const press = (type: string) => {
+      let acted = true;
+      page.listeners.get(type)!({
+        target: page.water,
+        preventDefault: () => (acted = false),
+        stopPropagation: () => {},
+      });
+      return acted;
+    };
+    expect(press("mousedown")).toBe(true);
+
+    pickMode(true);
+
+    expect(["pointerdown", "mousedown", "pointerup", "mouseup"].map(press)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it("takes pick mode only from a message the page's own window posts", () => {

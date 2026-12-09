@@ -528,7 +528,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     record: SessionRecord,
     speaker: TranscriptEntry["speaker"],
     text: string,
-    pick: Picked | null = null,
+    pick: Picked | null,
   ) => {
     const entry: TranscriptEntry = {
       id: `entry-${record.transcript.length + 1}`,
@@ -562,13 +562,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    * With the voice muted, or after Stop halted the turn, it is only shown.
    */
   const utter = (record: SessionRecord, sitting: Sitting, text: string) => {
-    if (voiceMuted || sitting.halted) return say(record, "agent", text);
+    if (voiceMuted || sitting.halted) return say(record, "agent", text, null);
     if (sitting.playing) return void sitting.lineup.push(text);
     play(record, sitting, text);
   };
 
   const play = (record: SessionRecord, sitting: Sitting, text: string) => {
-    say(record, "agent", text);
+    say(record, "agent", text, null);
     const entry = record.transcript[record.transcript.length - 1]!;
     sitting.playing = entry;
     sitting.cueing = false;
@@ -603,7 +603,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       entry.cut = true;
       appData.saveSession(record);
     }
-    for (const line of sitting.lineup.splice(0)) say(record, "agent", line);
+    for (const line of sitting.lineup.splice(0)) say(record, "agent", line, null);
   };
 
   const announceBefore = (record: SessionRecord, sitting: Sitting, jobId: number) => {
@@ -913,7 +913,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             });
           },
           pick(element) {
-            if (!live()) return;
+            // Only the prototype the open Session's Web view shows is told pick mode is on.
+            if (!live() || talking()?.sitting !== sitting || shownPrototype(sitting)?.id !== id) return;
             takePick({ kind: "prototype", purpose, ...element });
           },
         },

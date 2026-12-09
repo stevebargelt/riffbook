@@ -392,15 +392,29 @@ describe("agent host ↔ renderer link", () => {
     const job = fakes.jobs.running().find((j) => j.spec.interviewer)!;
     job.calls.writeSpec({ title: "Recipes", body: "## Problem\n\nNo recipes." });
     const screen = engine.viewModel().screen;
-    if (screen.kind === "session") await engine.confirm(screen.work.confirms[0]!.id);
+    if (screen.kind !== "session") throw new Error("no Session open");
+    await engine.confirm(screen.work.confirms[0]!.id);
 
-    rendererSide.postMessage({ type: "set-picking", on: "yes" });
+    // A pick whose place is not a whole number is not passed on: pick mode stays on, with no chip.
+    rendererSide.postMessage({ type: "set-picking", on: true });
+    await until((p) => p.picking === true);
     rendererSide.postMessage({
       type: "pick",
       target: { kind: "spec-section", index: "0", heading: "Problem" },
     });
+    rendererSide.postMessage({ type: "set-picking", on: false });
+    await until((p) => p.picking === false);
+    expect(received.at(-1)!.viewModel.screen).toMatchObject({ interview: { pointing: { chip: null } } });
+    // Nor is pick mode that is not true or false: the pick after it finds pick mode off.
+    rendererSide.postMessage({ type: "set-picking", on: "yes" });
+    rendererSide.postMessage({
+      type: "pick",
+      target: { kind: "spec-section", index: 0, heading: "Problem" },
+    });
     rendererSide.postMessage({ type: "set-picking", on: true });
-    await until((p) => p.picking);
+    await until((p) => p.picking === true);
+    expect(received.at(-1)!.viewModel.screen).toMatchObject({ interview: { pointing: { chip: null } } });
+
     rendererSide.postMessage({
       type: "pick",
       target: { kind: "spec-section", index: 0, heading: "Problem" },

@@ -6,6 +6,9 @@
 
 import * as path from "node:path";
 import type { PickedElement } from "../engine/adapters";
+// What Riffbook's Vite plugin prints before each error's and pick's JSON, and the most of a
+// picked element's HTML it sends (with its "…"), read from the plugin itself.
+import { ERROR_LINE, PICK_HTML_LIMIT, PICK_LINE } from "../prototype-template/riffbook-plugin.js";
 
 /** What the sandbox lets a command do: the settings `srt` reads. */
 export interface SandboxRules {
@@ -56,15 +59,6 @@ function installed(world: PrototypeServerWorld, folder: string): boolean {
   const wanted = world.modified(path.join(folder, "package.json"));
   return finished !== undefined && (wanted === undefined || wanted <= finished);
 }
-
-/** What Riffbook's Vite plugin prints before each error's JSON. Kept in step with `riffbook-plugin.js`. */
-const ERROR_LINE = "riffbook:error";
-
-/** What Riffbook's Vite plugin prints before each pick's JSON. Kept in step with `riffbook-plugin.js`. */
-const PICK_LINE = "riffbook:pick";
-
-/** The most of a picked element's HTML passed on, as the plugin trims it: `PICK_HTML_LIMIT` and its "…". */
-const PICK_HTML_LIMIT = 2000;
 
 /**
  * The most of a picked element's source location and selector passed on. The plugin's are far

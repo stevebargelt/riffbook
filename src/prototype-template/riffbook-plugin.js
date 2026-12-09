@@ -64,17 +64,19 @@ if (import.meta.hot) {
     if (!node || typeof node.closest !== "function") return null;
     return node.closest("[data-rb-loc]") || node;
   };
+  // An id or class such as Tailwind's "md:flex" or "w-1/2" is escaped, so the selector stays valid.
+  const escape = (name) => (window.CSS && typeof window.CSS.escape === "function" ? window.CSS.escape(name) : name);
   const selectorOf = (element) => {
     const doc = window.document;
     const parts = [];
     for (let e = element; e && e.tagName && e !== doc.body && e !== doc.documentElement; e = e.parentElement) {
       let part = e.tagName.toLowerCase();
       if (e.id) {
-        parts.unshift(part + "#" + e.id);
+        parts.unshift(part + "#" + escape(e.id));
         break;
       }
       const classes = String(e.getAttribute("class") || "").trim().split(/\\s+/).filter(Boolean).slice(0, 2);
-      if (classes.length) part += "." + classes.join(".");
+      if (classes.length) part += "." + classes.map(escape).join(".");
       const parent = e.parentElement;
       if (parent) {
         const same = Array.from(parent.children).filter((c) => c.tagName === e.tagName);
@@ -114,13 +116,25 @@ if (import.meta.hot) {
   window.addEventListener("mouseover", (event) => {
     if (picking) outline(picked(event.target));
   }, true);
+  // In pick mode the press itself is the overlay's too, so a page's onMouseDown or drag never acts.
+  for (const press of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+    window.addEventListener(press, (event) => {
+      if (!picking) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
   window.addEventListener("click", (event) => {
     if (!picking) return;
     const element = picked(event.target);
     if (!element) return;
     event.preventDefault();
     event.stopPropagation();
+    // The outline is the overlay's, not the page's: out of the HTML of an element that holds it.
+    const holder = box && box.parentElement;
+    if (holder) holder.removeChild(box);
     const html = String(element.outerHTML);
+    if (holder) holder.appendChild(box);
     const r = element.getBoundingClientRect();
     hot.send(${JSON.stringify(PICK_EVENT)}, {
       loc: element.getAttribute("data-rb-loc"),

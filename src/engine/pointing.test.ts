@@ -162,6 +162,24 @@ describe("pointing", () => {
     );
   });
 
+  it("takes a pick only from the prototype the Web view shows", async () => {
+    const { engine, fakes, pointing } = await setUp();
+    const conductor = fakes.jobs.conductor();
+    conductor.calls.startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    conductor.calls.startJob({ skill: PROTOTYPE, purpose: "the plant list", byOwner: false });
+    const [watering, list] = fakes.prototypes.running();
+    watering!.calls.ready("http://127.0.0.1:5199/");
+    list!.calls.ready("http://127.0.0.1:5200/");
+    engine.setPicking(true);
+
+    list!.calls.pick(ELEMENT);
+    expect(pointing()).toEqual({ picking: true, chip: null });
+
+    engine.showPrototype("the plant list");
+    list!.calls.pick(ELEMENT);
+    expect(pointing().chip).toMatchObject({ kind: "prototype", purpose: "the plant list" });
+  });
+
   it("takes no pick while pick mode is off, and none of a Spec section or Ticket that is not there", async () => {
     const { engine, fakes, pointing } = await setUp();
     fakes.jobs
