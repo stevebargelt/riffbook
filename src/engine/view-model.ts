@@ -142,5 +142,14 @@ export interface ViewModel {
     mic: MicState;
     /** Whether a Deepgram key is stored. The key itself never leaves the agent host. */
     hasDeepgramKey: boolean;
+    /** Whether an Azure Speech key and region are stored; the key never leaves the agent host. */
+    hasAzureSpeechKey: boolean;
+    /** The agent's voice. */
+    speech: {
+      /** Its lines are shown, never spoken: a Session runs by text. */
+      muted: boolean;
+      /** A line or the thinking cue is playing now: Hush and Stop have something to stop. */
+      speaking: boolean;
+    };
   };
 }

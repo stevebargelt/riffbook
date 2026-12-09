@@ -20,6 +20,8 @@ const startingVoice = {
   settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
   mic: { muted: false, mode: "open", holding: false, live: false },
   hasDeepgramKey: false,
+  hasAzureSpeechKey: false,
+  speech: { muted: false, speaking: false },
 };
 
 let outdir: string;
@@ -179,6 +181,56 @@ describe("handing the renderer's port from process to process", () => {
     expect(JSON.stringify(port.sent)).not.toContain("dg-secret");
   });
 
+  it("the agent host stores the Azure Speech key, speaks the Interviewer's questions through Azure and streams them to the renderer", async () => {
+    const appData = tempDir("riffbook-appdata-");
+    const requests: Array<{ url: string; body: string }> = [];
+    const fetch = async (url: string, init: { body: string }) => {
+      requests.push({ url, body: init.body });
+      async function* body() {
+        yield new Uint8Array([1, 0, 2, 0]);
+      }
+      return { ok: true, status: 200, body: body() };
+    };
+    const sdk = standInAgentSdk();
+    const { typeTurn, port } = sessionHost(
+      sdk,
+      { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
+      undefined,
+      {
+        appData,
+        fetch,
+      },
+    );
+
+    port.receive({ type: "azure-key", key: "az-secret", region: "westeurope" });
+    const file = path.join(appData, "keys.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+      azureSpeech: "az-secret",
+      azureRegion: "westeurope",
+    });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+
+    typeTurn("A tiny plant-watering app");
+    await sdk.queries[0]!.tools.ask!({
+      spoken: "Who waters them?",
+      tag: "useful",
+      recommended: "Me",
+      long_form: "",
+    });
+    await settle();
+
+    expect(requests.map((r) => r.url)).toEqual([
+      "https://westeurope.tts.speech.microsoft.com/cognitiveservices/v1",
+    ]);
+    expect(requests[0]!.body).toContain("Who waters them?");
+    const voice = port.sent.filter((m) => (m as { type: string }).type.startsWith("speech-"));
+    expect(voice).toEqual([
+      { type: "speech-audio", line: 1, pcm: expect.any(ArrayBuffer) },
+      { type: "speech-end", line: 1 },
+    ]);
+    expect(JSON.stringify(port.sent)).not.toContain("az-secret");
+  });
+
   it("ships the mic worklet beside the page that loads it", () => {
     const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
     const worklet = readFileSync(path.join(outdir, "renderer/mic-worklet.js"), "utf8");
@@ -216,7 +268,12 @@ describe("handing the renderer's port from process to process", () => {
     expect((options.systemPrompt as { append: string }).append).toContain("mcp__riff__ask");
     expect(options.includePartialMessages).toBe(true);
     expect(options.allowedTools).toEqual(
-      expect.arrayContaining(["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply"]),
+      expect.arrayContaining([
+        "mcp__riff__ask",
+        "mcp__riff__drop",
+        "mcp__riff__thinking",
+        "mcp__riff__reply",
+      ]),
     );
     expect(options.settingSources).toEqual([]);
     expect(options.cwd).toBe(home);
@@ -225,7 +282,7 @@ describe("handing the renderer's port from process to process", () => {
       { type: "local", path: "/plugins/mattpocock-skills/2.1.0" },
       { type: "local", path: "/plugins/pstack/1.0.0" },
     ]);
-    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "course", "reply"]);
+    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "course", "thinking", "reply"]);
 
     const asked = await query.tools.ask!({
       spoken: "Who waters the plants now? I'd guess you.",
@@ -245,6 +302,15 @@ describe("handing the renderer's port from process to process", () => {
       },
     ]);
     expect(await query.tools.drop!({ id: "q9", reason: "stale" })).toMatchObject({ isError: true });
+
+    // With no voice connected yet, each line is over at once: the next one shows straight after it.
+    await query.tools.thinking!({});
+    await query.tools.reply!({ spoken: "A reminder app, then." });
+    expect(lastViewModel().interview.entries.map((e: { text: string }) => e.text)).toEqual([
+      "A tiny plant-watering app",
+      "Who waters the plants now? I'd guess you.",
+      "A reminder app, then.",
+    ]);
 
     query.emit({
       type: "stream_event",
@@ -890,6 +956,8 @@ function runAgentHost(
     env?: Record<string, string>;
     sdk?: ReturnType<typeof standInAgentSdk>;
     where?: { filename: string; platform: string; arch: string };
+    /** The network, for Azure Speech; absent in most tests. */
+    fetch?: unknown;
   } = {},
 ) {
   const appData = options.appData ?? tempDir("riffbook-appdata-");
@@ -916,6 +984,8 @@ function runAgentHost(
       setTimeout,
       clearTimeout,
       queueMicrotask,
+      AbortController,
+      fetch: options.fetch,
     },
     options.sdk ? { "@anthropic-ai/claude-agent-sdk": options.sdk.module } : {},
   );
@@ -946,14 +1016,16 @@ function sessionHost(
   sdk: ReturnType<typeof standInAgentSdk>,
   env: Record<string, string>,
   where?: { filename: string; platform: string; arch: string },
+  network?: { appData: string; fetch: unknown },
 ) {
-  const host = runAgentHost({ env, sdk, where });
+  const host = runAgentHost({ env, sdk, where, ...network });
   const port = host.rendererPort();
   host.parentSends({ type: RENDERER_PORT }, [port]);
   port.receive({ type: "pick-project", path: path.join(env.HOME!, "code", "plants") });
   port.receive({ type: "new-session" });
   const lastViewModel = () => {
-    const { screen } = (port.sent.at(-1) as { viewModel: ViewModel }).viewModel;
+    const last = port.sent.findLast((m) => (m as { type: string }).type === "view-model");
+    const { screen } = (last as { viewModel: ViewModel }).viewModel;
     expect(screen.kind).toBe("session");
     return screen as SessionScreen;
   };
@@ -961,5 +1033,6 @@ function sessionHost(
   return {
     typeTurn: (text: string) => port.receive({ type: "typed-turn", text }),
     lastViewModel,
+    port,
   };
 }

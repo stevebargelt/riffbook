@@ -1,8 +1,8 @@
 // The Session engine's only ways to reach the world. It has no vendor code of its own:
 // each real adapter lives in the agent host, and each has a fake in ./fakes for tests.
-// The engine uses the clock, turn events, keys, Jobs, the Projects and app data today; the
-// others are given to it now so that the tickets that bring them (voice out, Spec and
-// Tickets, prototypes) fill them in without changing how the engine is built.
+// The engine uses the clock, turn events, keys, speech, Jobs, the Projects and app data today;
+// the others are given to it now so that the tickets that bring them (Spec and Tickets,
+// prototypes) fill them in without changing how the engine is built.
 
 /** Time, owned here so the engine never reads `Date` or timers itself. */
 export interface Clock {
@@ -42,12 +42,29 @@ export interface TurnEvents {
 export interface Keys {
   hasDeepgramKey(): boolean;
   setDeepgramKey(key: string): void;
+  hasAzureSpeechKey(): boolean;
+  /** The Azure Speech key and its region, such as `eastus`. */
+  setAzureSpeechKey(key: string, region: string): void;
 }
 
-/** Text-to-speech. */
+/**
+ * Text-to-speech (Azure AI Speech; ElevenLabs is the documented swap behind this same interface).
+ * One thing plays at a time.
+ */
 export interface Speech {
-  speak(text: string): void;
-  stop(): void;
+  /**
+   * Starts saying `text` aloud, stopping anything playing, and calls `done` once it has all been
+   * heard. `done` is never called for a line that `stop` or another `speak` cut short.
+   */
+  speak(text: string, done: () => void): void;
+  /** Plays the soft thinking cue until `speak` or `stop`. */
+  thinkingCue(): void;
+  /**
+   * Stops whatever is playing at once. Returns how many characters of the line being spoken had
+   * been heard (from word-boundary timings where the vendor gives them, else playback position);
+   * 0 when no line was playing.
+   */
+  stop(): number;
 }
 
 /** How urgent a queued question is; the queue asks blocking ones first. */
@@ -79,7 +96,9 @@ export interface JobCalls {
   ask(question: AskedQuestion): { id: string };
   /** Resolves one of the Job's own open questions; any other id is refused. */
   drop(id: string, reason: DropReason): { ok: true } | { ok: false; error: string };
-  /** A direct answer to the owner, shown now. Interviewer only. */
+  /** The owner's turn is a direct question to the Interviewer: a thinking cue plays until its `reply`. */
+  thinking(): void;
+  /** A direct answer to the owner, said now. Interviewer only. */
   reply(spoken: string): void;
   /** A piece of the Job's text output, for the Work pane. */
   text(delta: string): void;
@@ -105,6 +124,8 @@ export interface Job {
   sendTurn(text: string): void;
   /** Sends the owner's turn so far, while they are still speaking, as a message that starts no turn. */
   sendLiveWords(text: string): void;
+  /** Stops the turn the Job is working on; the Job stays open for the next one. */
+  interrupt(): void;
   /** Stops the Job and its subprocess. */
   close(): void;
 }
@@ -216,6 +237,11 @@ export interface TranscriptEntry {
   text: string;
   /** Milliseconds since the epoch, from the engine's clock. */
   at: number;
+  /**
+   * An agent line the owner cut off (talking over it, Hush or Stop): `text` is only what was heard.
+   * Absent on lines heard whole, and on records written before cuts were kept.
+   */
+  cut?: true;
 }
 
 /** A Session as kept in app data: its record and transcript. Never its audio. */

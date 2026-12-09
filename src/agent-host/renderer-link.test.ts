@@ -4,7 +4,30 @@ import discovery from "../playbooks/discovery.json";
 import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine, type SessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
-import { linkRenderer, type HostMessage } from "./renderer-link";
+import type { SpeechMessage } from "./azure-speech";
+import { linkRenderer, type HostMessage, type SpeechPlayer } from "./renderer-link";
+
+type ViewModelMessage = Extract<HostMessage, { type: "view-model" }>;
+
+/** The agent's voice, at the link's edge: it records what the renderer reports and who is attached. */
+class StandInPlayer implements SpeechPlayer {
+  readonly attached = new Set<(message: SpeechMessage) => void>();
+  readonly playedLines: number[] = [];
+
+  attach(play: (message: SpeechMessage) => void): () => void {
+    this.attached.add(play);
+    return () => this.attached.delete(play);
+  }
+
+  played(line: number): void {
+    this.playedLines.push(line);
+  }
+
+  /** Sends `message` to every renderer attached. */
+  play(message: SpeechMessage): void {
+    for (const play of this.attached) play(message);
+  }
+}
 
 /** A just-started Session, as the open Session's screen shows it. */
 const emptySession = {
@@ -40,25 +63,34 @@ function setUp() {
   const { port1: hostSide, port2: rendererSide } = new MessageChannel();
   open.push(hostSide, rendererSide);
   const { engine, fakes } = openEngine();
-  linkRenderer(engine, {
+  const player = new StandInPlayer();
+  linkRenderer(engine, player, {
     send: (message) => hostSide.postMessage(message),
     onMessage: (handler) => hostSide.on("message", handler),
   });
 
-  const received: HostMessage[] = [];
+  const received: ViewModelMessage[] = [];
+  const voice: SpeechMessage[] = [];
   const waiters: Array<() => void> = [];
   rendererSide.on("message", (message: HostMessage) => {
-    received.push(message);
+    if (message.type === "view-model") received.push(message);
+    else voice.push(message);
     waiters.splice(0).forEach((wake) => wake());
   });
   const nextMessages = (count: number) =>
-    new Promise<HostMessage[]>((resolve) => {
+    new Promise<ViewModelMessage[]>((resolve) => {
       const check = () =>
         received.length >= count ? resolve(received.slice(0, count)) : waiters.push(check);
       check();
     });
 
-  return { engine, fakes, rendererSide, received, nextMessages };
+  /** Waits until the renderer has been sent `count` pieces of the agent's voice. */
+  const nextVoice = (count: number) =>
+    new Promise<SpeechMessage[]>((resolve) => {
+      const check = () => (voice.length >= count ? resolve(voice.slice(0, count)) : waiters.push(check));
+      check();
+    });
+  return { engine, fakes, player, rendererSide, received, nextMessages, nextVoice };
 }
 
 describe("agent host ↔ renderer link", () => {
@@ -73,7 +105,61 @@ describe("agent host ↔ renderer link", () => {
       settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
       mic: { muted: false, mode: "open", holding: false, live: true },
       hasDeepgramKey: false,
+      hasAzureSpeechKey: false,
+      speech: { muted: false, speaking: false },
     });
+  });
+
+  it("plays the agent's voice in the renderer, and passes back each line it has played", async () => {
+    const { player, rendererSide, nextMessages, nextVoice } = setUp();
+    await nextMessages(1);
+    const pcm = new Int16Array([5, -5]).buffer;
+
+    player.play({ type: "speech-audio", line: 1, pcm });
+    player.play({ type: "speech-end", line: 1 });
+    const [audio, end] = await nextVoice(2);
+    rendererSide.postMessage({ type: "speech-played", line: 1 });
+    rendererSide.postMessage({ type: "typed-turn", text: "flush" });
+    await nextMessages(2);
+
+    expect(audio!.type === "speech-audio" && [...new Int16Array(audio!.pcm)]).toEqual([5, -5]);
+    expect(end).toEqual({ type: "speech-end", line: 1 });
+    expect(player.playedLines).toEqual([1]);
+  });
+
+  it("stores the Azure Speech key and region the renderer sends, and never sends the key back", async () => {
+    const { engine, fakes, rendererSide, nextMessages } = setUp();
+    await nextMessages(1);
+
+    rendererSide.postMessage({ type: "azure-key", key: "az-key", region: "eastus" });
+    const [, second] = await nextMessages(2);
+
+    expect(fakes.keys.azureSpeechKey).toEqual({ key: "az-key", region: "eastus" });
+    expect(second!.viewModel.voice.hasAzureSpeechKey).toBe(true);
+    expect(JSON.stringify(engine.viewModel())).not.toContain("az-key");
+  });
+
+  it("routes Hush, Stop and the voice's Mute from the renderer to the Session engine", async () => {
+    const { engine, fakes, rendererSide, nextMessages } = setUp();
+    await nextMessages(1);
+    rendererSide.postMessage({ type: "typed-turn", text: "hi" });
+    await nextMessages(2);
+    const interviewer = fakes.jobs.started[0]!;
+    interviewer.calls.ask({ spoken: "Who is it for?", tag: "useful", recommended: "Me", longForm: "" });
+    expect(engine.viewModel().voice.speech.speaking).toBe(true);
+    await nextMessages(3);
+
+    rendererSide.postMessage({ type: "hush" });
+    await nextMessages(4);
+    expect(fakes.speech.playing).toBeNull();
+
+    rendererSide.postMessage({ type: "stop-turn" });
+    await nextMessages(5);
+    expect(interviewer.interrupts).toBe(1);
+
+    rendererSide.postMessage({ type: "voice-mute", muted: true });
+    await nextMessages(6);
+    expect(engine.viewModel().voice.speech.muted).toBe(true);
   });
 
   it("passes mic audio from the renderer to speech-to-text", async () => {
@@ -146,12 +232,14 @@ describe("agent host ↔ renderer link", () => {
   it("stops sending view models once unlinked, as when a reloaded window's old port closes", () => {
     const { engine } = openEngine();
     const sent: HostMessage[] = [];
-    const unlink = linkRenderer(engine, { send: (m) => sent.push(m), onMessage: () => {} });
+    const player = new StandInPlayer();
+    const unlink = linkRenderer(engine, player, { send: (m) => sent.push(m), onMessage: () => {} });
 
     unlink();
     engine.typedTurn("after the reload");
 
     expect(sent).toHaveLength(1);
+    expect(player.attached.size).toBe(0);
   });
 
   it("ignores messages that are not typed turns", async () => {
