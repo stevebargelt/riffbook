@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { Clock, Keys, SessionAdapters } from "../engine/adapters";
-import { azureSpeech, type AzureKey, type AzureSpeechWorld, type SpeechMessage } from "./azure-speech";
+import { azureSpeech, type AzureKey, type AzureSpeechWorld } from "./azure-speech";
 import type { SpeechPlayer } from "./renderer-link";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
@@ -105,38 +105,6 @@ function fileKeys(
   };
 }
 
-/**
- * The agent's voice: Azure AI Speech, played through the renderer linked last. With no renderer
- * linked, or after it goes, a line counts as over at once, so the next one is not held up.
- */
-function rendererSpeech(world: Omit<AzureSpeechWorld, "play">): {
-  speech: SessionAdapters["speech"];
-  player: SpeechPlayer;
-} {
-  let play: ((message: SpeechMessage) => void) | undefined;
-  const speech = azureSpeech({
-    ...world,
-    play: (message) => {
-      if (play) play(message);
-      else if (message.type === "speech-end") speech.played(message.line);
-    },
-  });
-  return {
-    speech,
-    player: {
-      attach(next) {
-        play = next;
-        return () => {
-          if (play !== next) return;
-          play = undefined;
-          speech.rendererGone();
-        };
-      },
-      played: (line) => speech.played(line),
-    },
-  };
-}
-
 /** App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`. */
 export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
   const appDataDir = process.env[APP_DATA_ENV];
@@ -166,7 +134,7 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     hasAzureSpeechKey: storedKeys.hasAzureSpeechKey,
     setAzureSpeechKey: storedKeys.setAzureSpeechKey,
   };
-  const voice = rendererSpeech({
+  const voice = azureSpeech({
     fetch: (url, init) => fetch(url, init) as unknown as ReturnType<AzureSpeechWorld["fetch"]>,
     azureKey: storedKeys.azureKey,
     now: () => systemClock.now(),
@@ -186,7 +154,7 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     appData: fileAppData(appDataDir),
     turnEvents,
     keys,
-    speech: voice.speech,
+    speech: voice,
     // Jobs still run in the owner's home folder, with read-only tools, not in the Session's Project.
     jobs: sdkJobs({
       env: process.env,
@@ -200,7 +168,7 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     },
     prototypes: { start: () => {}, stop: () => {} },
   };
-  return { adapters, speechPlayer: voice.player };
+  return { adapters, speechPlayer: voice };
 }
 
 /** The owner's `gh`, found on their login shell's PATH, never prompting: it fails instead. */

@@ -21,7 +21,11 @@ class StubBody implements AsyncIterable<Uint8Array> {
   }
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Lets the adapter's promises run until `holds` is true: no timer, only the event the test waits on. */
+async function until(holds: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 1_000 && !holds(); turn++) await Promise.resolve();
+  expect(holds()).toBe(true);
+}
 
 /** Azure's endpoint, the network boundary: it records each request and answers with a stub body. */
 function setUp(key: AzureKey | null = { key: "az-key", region: "eastus" }) {
@@ -42,8 +46,8 @@ function setUp(key: AzureKey | null = { key: "az-key", region: "eastus" }) {
     azureKey: () => key ?? undefined,
     now: () => time,
     log: (message) => logs.push(message),
-    play: (message) => played.push(message),
   });
+  speech.attach((message) => played.push(message));
   return {
     speech,
     requests,
@@ -62,7 +66,7 @@ describe("Azure AI Speech", () => {
     const { speech, requests } = setUp();
 
     speech.speak("Web <or> native? I'd say web & fast.", () => {});
-    await settle();
+    await until(() => requests.length > 0);
 
     expect(requests).toHaveLength(1);
     expect(requests[0]!.url).toBe("https://eastus.tts.speech.microsoft.com/cognitiveservices/v1");
@@ -80,12 +84,12 @@ describe("Azure AI Speech", () => {
     const { speech, bodies, played } = setUp();
     let done = 0;
     speech.speak("Who waters them now?", () => done++);
-    await settle();
+    await until(() => bodies.length > 0);
 
     bodies[0]!.push(pcm(3));
     bodies[0]!.push(pcm(5));
     bodies[0]!.push(null);
-    await settle();
+    await until(() => played.at(-1)?.type === "speech-end");
 
     expect(played.map((m) => (m.type === "speech-audio" ? m.pcm.byteLength : m.type))).toEqual([
       2,
@@ -102,10 +106,10 @@ describe("Azure AI Speech", () => {
     let done = 0;
     const text = "Should the reminder come every morning?"; // 39 characters
     speech.speak(text, () => done++);
-    await settle();
+    await until(() => bodies.length > 0);
     bodies[0]!.push(pcm(32 * 2_000)); // 2 s of audio
     bodies[0]!.push(null);
-    await settle();
+    await until(() => played.at(-1)?.type === "speech-end");
 
     advance(1_000);
     const heard = speech.stop();
@@ -131,10 +135,10 @@ describe("Azure AI Speech", () => {
     let done = 0;
 
     speech.speak("Who waters them now?", () => done++);
-    await settle();
+    expect(done).toBe(0);
+    await until(() => done === 1);
 
     expect(requests).toEqual([]);
-    expect(done).toBe(1);
   });
 
   it("when Azure refuses, logs why and lets the line go, so the next one is not held up", async () => {
@@ -143,9 +147,56 @@ describe("Azure AI Speech", () => {
     let done = 0;
 
     speech.speak("Who waters them now?", () => done++);
-    await settle();
+    await until(() => done === 1);
+
+    expect(logs[0]).toContain("401");
+  });
+
+  it("when a reload's new window attaches before the old one goes, the line under way counts as heard", async () => {
+    const { speech, bodies, played } = setUp();
+    let done = 0;
+    speech.speak("Who waters them now?", () => done++);
+    await until(() => bodies.length > 0);
+    bodies[0]!.push(pcm(64));
+    bodies[0]!.push(null);
+    await until(() => played.at(-1)?.type === "speech-end");
+
+    // The old window took the whole line but will never say `speech-played`.
+    const fresh: SpeechMessage[] = [];
+    speech.attach((message) => fresh.push(message));
 
     expect(done).toBe(1);
-    expect(logs[0]).toContain("401");
+    speech.played(1);
+    expect(done).toBe(1);
+  });
+
+  it("when the window goes mid-line, the line counts as heard; a cue starts again on the next window", () => {
+    const { speech } = setUp();
+    const window: SpeechMessage[] = [];
+    const detach = speech.attach((message) => window.push(message));
+    let done = 0;
+    speech.speak("Who waters them now?", () => done++);
+
+    detach();
+    expect(done).toBe(1);
+
+    speech.thinkingCue();
+    const next: SpeechMessage[] = [];
+    speech.attach((message) => next.push(message));
+    expect(next).toEqual([{ type: "speech-cue" }]);
+  });
+
+  it("with no window attached, a line counts as heard once all its audio has gone", async () => {
+    const { speech, bodies } = setUp();
+    const detach = speech.attach(() => {});
+    detach();
+    let done = 0;
+    speech.speak("Who waters them now?", () => done++);
+    await until(() => bodies.length > 0);
+    bodies[0]!.push(pcm(64));
+    expect(done).toBe(0);
+    bodies[0]!.push(null);
+
+    await until(() => done === 1);
   });
 });

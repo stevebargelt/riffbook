@@ -147,6 +147,8 @@ interface Sitting {
   thinking: boolean;
   /** The thinking cue is playing. */
   cueing: boolean;
+  /** Stop halted the owner's last turn: until their next turn, a late line is shown, not spoken. */
+  halted: boolean;
 }
 
 interface Question extends AskedQuestion {
@@ -206,6 +208,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     lineup: [],
     thinking: false,
     cueing: false,
+    halted: false,
   });
 
   let settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS, keyterms: [] };
@@ -370,10 +373,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /**
    * The agent says a line: it joins the transcript and is spoken, after any line still playing.
-   * With the voice muted it is only shown.
+   * With the voice muted, or after Stop halted the turn, it is only shown.
    */
   const utter = (record: SessionRecord, sitting: Sitting, text: string) => {
-    if (voiceMuted) return say(record, "agent", text);
+    if (voiceMuted || sitting.halted) return say(record, "agent", text);
     if (sitting.playing) return void sitting.lineup.push(text);
     play(record, sitting, text);
   };
@@ -394,27 +397,27 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   };
 
   const startCue = (sitting: Sitting) => {
-    if (voiceMuted || sitting.playing || sitting.cueing) return;
+    if (voiceMuted || sitting.halted || sitting.playing || sitting.cueing) return;
     sitting.cueing = true;
     speech.thinkingCue();
   };
 
   /**
    * Stops the agent's voice at once: the line playing keeps only what was heard and is marked cut,
-   * and the lines waiting after it are dropped.
+   * and the lines waiting after it are shown, not spoken.
    */
   const hushSpeech = (record: SessionRecord, sitting: Sitting) => {
     const entry = sitting.playing;
     if (!entry && !sitting.cueing) return;
     const heard = speech.stop();
     sitting.playing = null;
-    sitting.lineup = [];
     sitting.cueing = false;
     if (entry) {
       entry.text = heardPart(entry.text, heard);
       entry.cut = true;
       appData.saveSession(record);
     }
+    for (const line of sitting.lineup.splice(0)) say(record, "agent", line);
   };
 
   const announceBefore = (record: SessionRecord, sitting: Sitting, jobId: number) => {
@@ -722,6 +725,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     say(record, "owner", turn);
     sitting.notice = null;
     sitting.owed = true;
+    sitting.halted = false;
     askNext(record, sitting);
     if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
     else {
@@ -976,13 +980,18 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       hushSpeech(record, sitting);
       sitting.owed = false;
       sitting.thinking = false;
+      sitting.halted = true;
       sitting.interviewer?.job.interrupt();
       changed();
     },
     setVoiceMuted(muted) {
       if (typeof muted !== "boolean" || muted === voiceMuted) return;
       voiceMuted = muted;
-      if (muted && place.kind === "session") hushSpeech(place.record, place.sitting);
+      if (place.kind === "session") {
+        if (muted) hushSpeech(place.record, place.sitting);
+        // A direct question still waiting on its reply plays its cue again.
+        else if (place.sitting.thinking) startCue(place.sitting);
+      }
       changed();
     },
     setAzureSpeechKey(key, region) {

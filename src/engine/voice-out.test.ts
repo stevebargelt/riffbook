@@ -145,6 +145,19 @@ describe("voice out: a direct question", () => {
 
     expect(speech.cues).toBe(0);
   });
+
+  it("plays the cue again when the voice is unmuted before the reply", () => {
+    const { engine, speech, interviewer } = setUp();
+    engine.typedTurn("What do you think?");
+    interviewer().calls.thinking();
+    engine.setVoiceMuted(true);
+    expect(speech.playing).toBeNull();
+
+    engine.setVoiceMuted(false);
+
+    expect(speech.playing).toBe("cue");
+    expect(engine.viewModel().voice.speech.speaking).toBe(true);
+  });
 });
 
 describe("voice out: barge-in", () => {
@@ -161,7 +174,7 @@ describe("voice out: barge-in", () => {
     expect(speech.playing).not.toBeNull();
   });
 
-  it("stops on the first real word, drops the rest and marks the cut in the transcript", () => {
+  it("stops on the first real word, drops the rest of the line and marks the cut in the transcript", () => {
     const { engine, speech, interviewer, flux, agentEntries } = setUp();
     interviewer().calls.ask(question("Should the reminder come every morning? I'd say yes."));
     interviewer().calls.reply("Also, a later line.");
@@ -173,7 +186,11 @@ describe("voice out: barge-in", () => {
     flux.emit({ type: "Update", transcript: "yeah no wait" });
 
     expect(speech.playing).toBeNull();
-    expect(agentEntries()).toMatchObject([{ text: "Should the reminder", cut: true }]);
+    expect(agentEntries()).toMatchObject([
+      { text: "Should the reminder", cut: true },
+      { text: "Also, a later line." },
+    ]);
+    expect(agentEntries()[1]!.cut).toBeUndefined();
     expect(speech.spoken).toEqual(["Should the reminder come every morning? I'd say yes."]);
     expect(engine.viewModel().voice.speech.speaking).toBe(false);
   });
@@ -224,6 +241,34 @@ describe("voice out: Hush, Stop and Mute", () => {
     expect(speech.spoken.at(-1)).toBe("What time?");
   });
 
+  it("shows the lines waiting behind the one stopped, without speaking them", () => {
+    const { engine, speech, interviewer, agentEntries } = setUp();
+    interviewer().calls.ask(question("Should the reminder come every morning?"));
+    interviewer().calls.reply("A reminder app, then.");
+    speech.heard = "Should the ".length;
+
+    engine.hush();
+
+    expect(agentEntries().map((e) => e.text)).toEqual(["Should the", "A reminder app, then."]);
+    expect(speech.spoken).toEqual(["Should the reminder come every morning?"]);
+  });
+
+  it("Stop: a reply already on its way shows and is not spoken or cued, until the owner's next turn", () => {
+    const { engine, speech, interviewer, agentEntries } = setUp();
+    engine.typedTurn("What do you think?");
+
+    engine.stopTurn();
+    interviewer().calls.thinking();
+    interviewer().calls.reply("Web first.");
+
+    expect(speech.cues).toBe(0);
+    expect(speech.spoken).toEqual([]);
+    expect(agentEntries().at(-1)?.text).toBe("Web first.");
+    engine.typedTurn("And then?");
+    interviewer().calls.reply("Then native.");
+    expect(speech.spoken).toEqual(["Then native."]);
+  });
+
   it("Stop hushes and halts the Interviewer's turn, so its late reply is not owed a line", () => {
     const { engine, speech, interviewer } = setUp();
     engine.typedTurn("What do you think?");
@@ -266,5 +311,19 @@ describe("voice out: Hush, Stop and Mute", () => {
     engine.showProjectHome();
 
     expect(speech.playing).toBeNull();
+  });
+});
+
+describe("voice out: the Azure Speech key", () => {
+  it("keeps the key trimmed and the region in lower case, and ignores a blank key or a region that is not a name", () => {
+    const { engine, fakes } = setUp();
+
+    engine.setAzureSpeechKey("   ", "eastus");
+    engine.setAzureSpeechKey("az-key", "east us");
+    engine.setAzureSpeechKey("az-key", "evil.example.com/");
+    expect(fakes.keys.azureSpeechKey).toBeUndefined();
+
+    engine.setAzureSpeechKey("  az-key \n", " EastUS ");
+    expect(fakes.keys.azureSpeechKey).toEqual({ key: "az-key", region: "eastus" });
   });
 });

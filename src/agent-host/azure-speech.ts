@@ -47,15 +47,21 @@ export interface AzureSpeechWorld {
   azureKey(): AzureKey | undefined;
   now(): number;
   log(message: string): void;
-  /** To the renderer that plays the audio. */
-  play(message: SpeechMessage): void;
 }
 
-/** `Speech`, plus what the renderer reports back: that a line has been played to its end. */
+/**
+ * `Speech`, played through the renderer attached last. With none attached, a line counts as
+ * heard once its audio has all gone, so the next one is not held up.
+ */
 export interface AzureSpeech extends Speech {
+  /**
+   * Sends the voice to `play` from now on, until the returned function is called. A renderer
+   * attaching or going (a reload) ends the line under way as heard, since its `speech-played`
+   * may never come, and starts a cue that was playing again on the new one.
+   */
+  attach(play: (message: SpeechMessage) => void): () => void;
+  /** The renderer has played the line to its end. */
   played(line: number): void;
-  /** The renderer playing the voice went away (a reload): the line under way counts as over. */
-  rendererGone(): void;
 }
 
 export function azureTtsUrl(region: string): string {
@@ -87,13 +93,36 @@ export function azureSpeech(world: AzureSpeechWorld): AzureSpeech {
   let seq = 0;
   let current: Line | null = null;
   let cueing = false;
+  let play: ((message: SpeechMessage) => void) | undefined;
+
+  const send = (message: SpeechMessage) => {
+    if (play) play(message);
+    else if (message.type === "speech-end") played(message.line);
+  };
+
+  const played = (id: number) => {
+    const line = current;
+    if (!line || line.id !== id || !line.ended) return;
+    current = null;
+    line.done();
+  };
+
+  const rendererChanged = () => {
+    const line = current;
+    if (line) {
+      current = null;
+      line.abort.abort();
+      line.done();
+    }
+    if (cueing) send({ type: "speech-cue" });
+  };
 
   /** Stops the line playing, if any, so its `done` never comes; returns it. */
   const halt = (): Line | null => {
     const line = current;
     current = null;
     line?.abort.abort();
-    if (line || cueing) world.play({ type: "speech-stop" });
+    if (line || cueing) send({ type: "speech-stop" });
     cueing = false;
     return line;
   };
@@ -132,12 +161,12 @@ export function azureSpeech(world: AzureSpeechWorld): AzureSpeech {
         if (whole === 0) continue;
         line.startedAt ??= world.now();
         line.bytes += whole;
-        world.play({ type: "speech-audio", line: line.id, pcm: bytes.slice(0, whole).buffer });
+        send({ type: "speech-audio", line: line.id, pcm: bytes.slice(0, whole).buffer });
       }
       if (current !== line) return;
       line.ended = true;
       if (line.bytes === 0) return unheard(line);
-      world.play({ type: "speech-end", line: line.id });
+      send({ type: "speech-end", line: line.id });
     } catch (error) {
       if (current !== line) return;
       world.log(`Azure Speech failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -169,7 +198,7 @@ export function azureSpeech(world: AzureSpeechWorld): AzureSpeech {
     thinkingCue() {
       halt();
       cueing = true;
-      world.play({ type: "speech-cue" });
+      send({ type: "speech-cue" });
     },
     stop() {
       const line = halt();
@@ -179,19 +208,16 @@ export function azureSpeech(world: AzureSpeechWorld): AzureSpeech {
       const lineMs = line.ended ? audioMs : Math.max(audioMs, line.text.length / CHARS_PER_MS);
       return Math.round(line.text.length * Math.min(1, Math.max(0, heardMs / lineMs)));
     },
-    rendererGone() {
-      const line = current;
-      current = null;
-      cueing = false;
-      line?.abort.abort();
-      line?.done();
+    attach(next) {
+      play = next;
+      rendererChanged();
+      return () => {
+        if (play !== next) return;
+        play = undefined;
+        rendererChanged();
+      };
     },
-    played(id) {
-      const line = current;
-      if (!line || line.id !== id || !line.ended) return;
-      current = null;
-      line.done();
-    },
+    played,
   };
 }
 
