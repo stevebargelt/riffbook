@@ -1,5 +1,6 @@
 // The real app data and Project scan, against a temporary folder standing in for the disk.
 
+import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -12,6 +13,7 @@ import { createFakeAdapters } from "../engine/fakes";
 import { fileAppData } from "./app-data";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder, scanRepos } from "./project-folders";
+import { prototypeWorktree, type RunGit } from "./prototype-worktree";
 
 const made: string[] = [];
 afterEach(() => {
@@ -442,5 +444,79 @@ describe('"New project…" on disk', () => {
         "Add its pointer line to the `## Apps` list in ~/code/home/AGENTS.md yourself.",
     );
     expect(readFileSync(agentsFile, "utf8")).toBe(HOME_AGENTS);
+  });
+});
+
+describe("a Session's prototype worktree", () => {
+  const git: RunGit = (args, cwd) =>
+    new Promise((resolve, reject) =>
+      execFile("git", args, { cwd }, (error, stdout, stderr) =>
+        error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout),
+      ),
+    );
+
+  /** ~/code/plants with one commit, its `origin` a bare repo beside it. */
+  async function plantsRepo() {
+    const root = tempDir();
+    const remote = path.join(root, "plants.git");
+    const project = path.join(root, "code", "plants");
+    mkdirSync(project, { recursive: true });
+    await git(["init", "--bare", "--initial-branch=main", remote], root);
+    await git(["init", "--initial-branch=main"], project);
+    writeFileSync(path.join(project, "README.md"), "# plants\n");
+    await git(["add", "README.md"], project);
+    await git(
+      ["-c", "user.name=Owner", "-c", "user.email=owner@example.com", "commit", "-m", "init"],
+      project,
+    );
+    await git(["remote", "add", "origin", remote], project);
+    await git(["push", "origin", "main"], project);
+    return { root, remote, project, worktreesDir: path.join(root, "code", "worktrees") };
+  }
+
+  it("makes ~/code/worktrees/<app>/riffbook-<session> on riffbook/<session> and pushes the branch", async () => {
+    const { remote, project, worktreesDir } = await plantsRepo();
+
+    const made = await prototypeWorktree(
+      { worktreesDir, git },
+      { purpose: "the watering screen", projectPath: project, sessionId: "7" },
+    );
+
+    expect(made).toEqual({ path: path.join(worktreesDir, "plants", "riffbook-7"), branch: "riffbook/7" });
+    expect((await git(["branch", "--show-current"], made.path)).trim()).toBe("riffbook/7");
+    expect((await git(["--git-dir", remote, "rev-parse", "riffbook/7"], project)).trim()).toBe(
+      (await git(["rev-parse", "main"], project)).trim(),
+    );
+    expect((await git(["rev-parse", "--abbrev-ref", "@{upstream}"], made.path)).trim()).toBe(
+      "origin/riffbook/7",
+    );
+  });
+
+  it("reuses the worktree the next time, pushing what was committed in it", async () => {
+    const { remote, project, worktreesDir } = await plantsRepo();
+    const request = { purpose: "the watering screen", projectPath: project, sessionId: "7" };
+    const first = await prototypeWorktree({ worktreesDir, git }, request);
+    writeFileSync(path.join(first.path, "App.tsx"), "export const App = () => null;\n");
+    await git(["add", "App.tsx"], first.path);
+    await git(
+      ["-c", "user.name=Job", "-c", "user.email=job@example.com", "commit", "-m", "sketch"],
+      first.path,
+    );
+
+    const again = await prototypeWorktree({ worktreesDir, git }, request);
+
+    expect(again).toEqual(first);
+    expect((await git(["--git-dir", remote, "log", "-1", "--format=%s", "riffbook/7"], project)).trim()).toBe(
+      "sketch",
+    );
+  });
+
+  it("says why when the Project has no origin to push to", async () => {
+    const { project, worktreesDir } = await plantsRepo();
+    await git(["remote", "remove", "origin"], project);
+
+    await expect(
+      prototypeWorktree({ worktreesDir, git }, { purpose: "p", projectPath: project, sessionId: "7" }),
+    ).rejects.toThrow(/origin/);
   });
 });

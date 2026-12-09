@@ -14,6 +14,9 @@ import type {
   NewIssue,
   ProjectRef,
   ProjectSource,
+  Prototype,
+  PrototypeCalls,
+  PrototypeRequest,
   PrototypeRunner,
   SessionAdapters,
   SessionRecord,
@@ -268,15 +271,33 @@ export class FakeIssueTracker implements IssueTracker {
   }
 }
 
-export class FakePrototypeRunner implements PrototypeRunner {
-  readonly running = new Set<string>();
+/** A prototype, scripted: the test plays its dev server's `ready` and errors through `calls`. */
+export class FakePrototype implements Prototype {
+  stopped = false;
 
-  start(purpose: string): void {
-    this.running.add(purpose);
+  constructor(
+    readonly request: PrototypeRequest,
+    readonly calls: PrototypeCalls,
+  ) {}
+
+  stop(): void {
+    this.stopped = true;
+  }
+}
+
+export class FakePrototypeRunner implements PrototypeRunner {
+  /** Every prototype started, in order. */
+  readonly started: FakePrototype[] = [];
+
+  start(request: PrototypeRequest, calls: PrototypeCalls): FakePrototype {
+    const prototype = new FakePrototype({ ...request }, calls);
+    this.started.push(prototype);
+    return prototype;
   }
 
-  stop(purpose: string): void {
-    this.running.delete(purpose);
+  /** The prototypes not yet stopped. */
+  running(): FakePrototype[] {
+    return this.started.filter((p) => !p.stopped);
   }
 }
 

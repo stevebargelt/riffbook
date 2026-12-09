@@ -1,0 +1,139 @@
+// A prototype Job's prototype, driven through the Session engine with scripted Jobs, a scripted
+// Conductor and the fake prototype runner (src/engine/fakes.ts).
+
+import { describe, expect, it } from "vitest";
+import discovery from "../playbooks/discovery.json";
+import { createFakeAdapters } from "./fakes";
+import { parsePlaybook } from "./playbook";
+import { createSessionEngine, type SessionEngine } from "./session-engine";
+import type { Screen } from "./view-model";
+
+const DISCOVERY = parsePlaybook(discovery);
+const PROTOTYPE = "mattpocock-skills:prototype";
+const RESEARCH = "mattpocock-skills:research";
+const PLANTS = "/Users/owner/code/plants";
+
+function session(engine: SessionEngine): Extract<Screen, { kind: "session" }> {
+  const { screen } = engine.viewModel();
+  if (screen.kind !== "session") throw new Error(`No Session is open: the ${screen.kind} screen shows.`);
+  return screen;
+}
+
+/** A Session open in ~/code/plants, its first turn sent. */
+function setUp() {
+  const fakes = createFakeAdapters({ startAt: 1_000 });
+  fakes.projects.repos = [PLANTS];
+  const engine = createSessionEngine(fakes.adapters, DISCOVERY);
+  engine.pickProject(PLANTS);
+  engine.newSession();
+  engine.typedTurn("A tiny app that reminds me to water my plants");
+  const conductor = () => fakes.jobs.conductor().calls;
+  const sessionId = session(engine).session.id;
+  const jobFor = (skill: string) => fakes.jobs.running().find((job) => job.spec.skill === skill)!;
+  return { engine, fakes, conductor, sessionId, jobFor };
+}
+
+describe("a prototype Job's prototype", () => {
+  it("starts a prototype for the Session's Project when the Conductor starts a prototype Job", () => {
+    const { fakes, conductor, sessionId } = setUp();
+    expect(fakes.prototypes.started).toEqual([]);
+
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+
+    expect(fakes.prototypes.running().map((p) => p.request)).toEqual([
+      { purpose: "the watering screen", projectPath: PLANTS, sessionId },
+    ]);
+  });
+
+  it("starts none for a Job on a Skill outside the Playbook's Prototype Step", () => {
+    const { fakes, conductor } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
+    expect(fakes.prototypes.started).toEqual([]);
+  });
+
+  it("starts one when prototype becomes the Interviewer", () => {
+    const { fakes, conductor } = setUp();
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
+    expect(fakes.prototypes.running()).toHaveLength(1);
+  });
+
+  it("keeps the Web view a rail until the prototype's dev server answers, then shows it", () => {
+    const { engine, fakes, conductor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    expect(session(engine).web.prototypes).toEqual([]);
+
+    fakes.prototypes.running()[0]!.calls.ready("http://127.0.0.1:51234/");
+
+    expect(session(engine).web.prototypes).toEqual([
+      { purpose: "the watering screen", url: "http://127.0.0.1:51234/" },
+    ]);
+  });
+
+  it("shows a prototype whose dev server already answers as it starts", () => {
+    const { engine, fakes, conductor } = setUp();
+    const start = fakes.prototypes.start.bind(fakes.prototypes);
+    fakes.prototypes.start = (request, calls) => {
+      const prototype = start(request, calls);
+      calls.ready("http://127.0.0.1:51234/");
+      return prototype;
+    };
+
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+
+    expect(session(engine).web.prototypes).toEqual([
+      { purpose: "the watering screen", url: "http://127.0.0.1:51234/" },
+    ]);
+  });
+
+  it("sends a build or runtime error to the Job building the prototype, and to no other", () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const builder = jobFor(PROTOTYPE);
+    const researcher = jobFor(RESEARCH);
+    const before = { builder: builder.turns.length, researcher: researcher.turns.length };
+
+    fakes.prototypes.running()[0]!.calls.error("src/App.tsx:4:7 Cannot find name 'plnt'");
+
+    expect(builder.turns.slice(before.builder)).toEqual([
+      "Your prototype reports an error; fix it:\nsrc/App.tsx:4:7 Cannot find name 'plnt'",
+    ]);
+    expect(researcher.turns).toHaveLength(before.researcher);
+  });
+
+  it("stops the prototype when its Job stops, and the Web view closes back to a rail", () => {
+    const { engine, fakes, conductor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    prototype.calls.ready("http://127.0.0.1:51234/");
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+
+    expect(prototype.stopped).toBe(true);
+    expect(session(engine).web.prototypes).toEqual([]);
+  });
+
+  it("stops the prototype when the owner leaves the Session", () => {
+    const { engine, fakes, conductor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+
+    engine.showProjectHome();
+
+    expect(fakes.prototypes.running()).toEqual([]);
+  });
+
+  it("ignores what a stopped prototype says after it stopped", () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const builder = jobFor(PROTOTYPE);
+    const prototype = fakes.prototypes.running()[0]!;
+    conductor().stopJob({ purpose: "the watering screen", byOwner: false });
+    const turns = builder.turns.length;
+
+    prototype.calls.ready("http://127.0.0.1:51234/");
+    prototype.calls.error("late error");
+
+    expect(session(engine).web.prototypes).toEqual([]);
+    expect(builder.turns).toHaveLength(turns);
+  });
+});

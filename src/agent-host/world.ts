@@ -1,7 +1,7 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
 // agent host that reads the clock, the console, the environment, the network and the
-// owner's files. The issue tracker and the prototype runner are not built yet: each does
-// nothing until the ticket that brings it.
+// owner's files. The issue tracker is not built yet, and the prototype runner only makes the
+// Session's worktree: each does the rest in the ticket that brings it.
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import { fileAppData } from "./app-data";
 import { fluxTurnEvents } from "./flux";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder, scanRepos } from "./project-folders";
+import { prototypeWorktree, type RunGit } from "./prototype-worktree";
 import { sdkJobs } from "./sdk-jobs";
 
 const systemClock: Clock = {
@@ -166,7 +167,17 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },
-    prototypes: { start: () => {}, stop: () => {} },
+    // So far only the Session's worktree, made and pushed: no dev server starts yet, so `ready`
+    // never comes and the Web view stays a rail.
+    prototypes: {
+      start(request) {
+        prototypeWorktree({ worktreesDir: path.join(codeDir, "worktrees"), git }, request).catch(
+          (error: unknown) =>
+            console.error(`The prototype's worktree for "${request.purpose}" failed: ${String(error)}`),
+        );
+        return { stop: () => {} };
+      },
+    },
   };
   return { adapters, speechPlayer: voice };
 }
@@ -179,6 +190,16 @@ const gh: RunGh = (args, cwd) =>
       if (!error) return resolve(stdout);
       const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
       reject(new Error(missing ? "the GitHub CLI (gh) is not installed" : stderr.trim() || error.message));
+    });
+  });
+
+/** The owner's `git`, found on their login shell's PATH, never prompting: it fails instead. */
+const git: RunGit = (args, cwd) =>
+  new Promise((resolve, reject) => {
+    const env = { ...process.env, PATH: loginShellPath() ?? process.env.PATH, GIT_TERMINAL_PROMPT: "0" };
+    execFile("git", args, { cwd, env, timeout: 120_000 }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout);
+      reject(new Error(stderr.trim() || error.message));
     });
   });
 
