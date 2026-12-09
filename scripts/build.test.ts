@@ -1,6 +1,15 @@
 // The Electron wiring no unit test can run: these read what is registered instead.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -10,7 +19,17 @@ import { PATH_MARKER } from "../src/agent-host/job-setup";
 import discovery from "../src/playbooks/discovery.json";
 import { sessionWindowOptions } from "../src/main/window-options";
 import type { ViewModel } from "../src/engine/view-model";
-import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../src/shared/ports";
+import {
+  APP_DATA_ENV,
+  CHOOSE_FOLDER,
+  ENGINE_PORT,
+  FOLDER_CHOSEN,
+  PROTOTYPE_ERROR,
+  PROTOTYPE_READY,
+  PROTOTYPE_START,
+  PROTOTYPE_STOP,
+  RENDERER_PORT,
+} from "../src/shared/ports";
 // @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
 
@@ -486,7 +505,7 @@ describe("handing the renderer's port from process to process", () => {
     ]);
   });
 
-  it("the agent host makes a prototype Job's worktree in ~/code/worktrees with the owner's git, starts it from the prototype template, and pushes its branch", async () => {
+  it("the agent host makes a prototype Job's worktree in ~/code/worktrees with the owner's git, starts it from the prototype template, pushes its branch, then asks the main process for its dev server", async () => {
     const sdk = standInAgentSdk();
     const home = ownerHome();
     const bin = tempDir("riffbook-bin-");
@@ -506,7 +525,11 @@ describe("handing the renderer's port from process to process", () => {
         mode: 0o755,
       },
     );
-    const { typeTurn, lastViewModel } = sessionHost(sdk, { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" });
+    const { typeTurn, lastViewModel, host } = sessionHost(sdk, {
+      HOME: home,
+      SHELL: shell,
+      PATH: "/usr/bin:/bin",
+    });
     typeTurn("A tiny plant-watering app");
     const sessionId = lastViewModel().session.id;
 
@@ -559,6 +582,62 @@ describe("handing the renderer's port from process to process", () => {
     const interviewerTools = sdk.queries[0]!.options.allowedTools as string[];
     expect(interviewerTools.filter((t) => /^(Edit|Write|Bash)/.test(t))).toEqual([]);
     expect(sdk.queries[0]!.options).not.toHaveProperty("additionalDirectories");
+
+    // Then it asks the main process to run the prototype's dev server, with the owner's PATH.
+    const starts = () => host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_START);
+    await vi.waitFor(() => expect(starts()).toHaveLength(1));
+    expect(starts()).toEqual([
+      { type: PROTOTYPE_START, id: 1, folder: prototype, PATH: `${bin}:/usr/bin:/bin` },
+    ]);
+    // Once the dev server answers, the Web view opens on it.
+    expect(lastViewModel().web.prototypes).toEqual([]);
+    host.parentSends({ type: PROTOTYPE_READY, id: 1, url: "http://127.0.0.1:50123/" });
+    expect(lastViewModel().web.prototypes).toEqual([
+      { purpose: "the watering screen", url: "http://127.0.0.1:50123/" },
+    ]);
+    // Its errors go to the Job building it.
+    host.parentSends({ type: PROTOTYPE_ERROR, id: 1, message: "Runtime error:\nError: boom" });
+    expect(await builder.nextInput()).toMatchObject({
+      message: { content: "Your prototype reports an error; fix it:\nRuntime error:\nError: boom" },
+    });
+    // Stopping the Job stops its dev server.
+    await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
+    expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_STOP)).toEqual([
+      { type: PROTOTYPE_STOP, id: 1 },
+    ]);
+  });
+
+  it("the agent host asks for no dev server for a prototype Job stopped before its worktree is pushed", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome();
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for git, slow to push, which it logs once done.
+    writeFileSync(
+      path.join(bin, "git"),
+      '#!/bin/sh\ncase "$1" in rev-parse) exit 1;; worktree) mkdir -p "$5";; push) sleep 0.3; echo pushed >> "$HOME/git.log";; esac\n',
+      { mode: 0o755 },
+    );
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const { typeTurn, host } = sessionHost(sdk, { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" });
+    typeTurn("A tiny plant-watering app");
+
+    await sdk.queries[1]!.tools.start_job!({
+      skill: "mattpocock-skills:prototype",
+      purpose: "the watering screen",
+      by_owner: false,
+    });
+    await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
+    await vi.waitFor(() => expect(existsSync(path.join(home, "git.log"))).toBe(true), { timeout: 10_000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_START)).toEqual([]);
   });
 
   it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {
@@ -813,6 +892,111 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
   });
 });
 
+describe("the main process runs each prototype's dev server, sandboxed", () => {
+  /** Stands in for `node:child_process`: records each spawn, whose output and exit the test makes. */
+  function standInSpawn() {
+    const spawned: Array<{
+      command: string;
+      args: string[];
+      options: { cwd: string; env: Record<string, string> };
+      settings: unknown;
+      print(text: string): void;
+      signals: string[];
+    }> = [];
+    const spawn = (
+      command: string,
+      args: string[],
+      options: { cwd: string; env: Record<string, string> },
+    ) => {
+      const out: Array<(text: string) => void> = [];
+      const record = {
+        command,
+        args,
+        options,
+        // The sandbox's rules, read now: the file goes when the command exits.
+        settings: JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")),
+        print: (text: string) => out.forEach((handler) => handler(text)),
+        signals: [] as string[],
+      };
+      spawned.push(record);
+      // The test prints on stdout; stderr stays quiet.
+      return {
+        stdout: {
+          setEncoding: () => {},
+          on: (_: string, handler: (text: string) => void) => out.push(handler),
+        },
+        stderr: { setEncoding: () => {}, on: () => {} },
+        on: () => {},
+        kill: (signal: string) => record.signals.push(signal),
+      };
+    };
+    return { spawned, module: { spawn } };
+  }
+
+  it("runs Vite and tsc in the prototype's folder through the sandbox's srt, writing only there, and says when Vite answers", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    // Its packages already installed.
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const child = standInSpawn();
+    const { forks } = await runMain([], { "node:child_process": child.module });
+    const host = forks[0]!;
+
+    host.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/opt/homebrew/bin:/usr/bin:/bin" });
+    await vi.waitFor(() => expect(child.spawned).toHaveLength(2));
+
+    const srt = path.join(root, "node_modules", "@anthropic-ai", "sandbox-runtime", "dist", "cli.js");
+    const [vite, tsc] = child.spawned;
+    for (const run of [vite!, tsc!]) {
+      // Electron's own binary, acting as Node, runs the sandbox's srt script.
+      expect(run.command).toBe("/Applications/Riffbook.app/electron");
+      expect(realpathSync(run.args[0]!)).toBe(realpathSync(srt));
+      expect(run.args[1]).toBe("--settings");
+      expect(run.options).toMatchObject({
+        cwd: folder,
+        env: { ELECTRON_RUN_AS_NODE: "1", PATH: "/opt/homebrew/bin:/usr/bin:/bin", HOME: "/Users/owner" },
+      });
+      expect(run.settings).toMatchObject({
+        // Riffbook's own keys, in Electron's userData folder, are hidden from it.
+        filesystem: { allowWrite: [folder], denyWrite: [], denyRead: expect.arrayContaining(["/userData"]) },
+        network: { allowedDomains: [], allowLocalBinding: true },
+      });
+    }
+    const viteArgs = vite!.args.slice(vite!.args.indexOf("--") + 1);
+    expect(viteArgs.slice(0, 4)).toEqual([
+      path.join(folder, "node_modules", ".bin", "vite"),
+      "--host",
+      "127.0.0.1",
+      "--port",
+    ]);
+    expect(tsc!.args.slice(tsc!.args.indexOf("--") + 1)).toEqual([
+      path.join(folder, "node_modules", ".bin", "tsc"),
+      "--noEmit",
+      "--watch",
+      "--preserveWatchOutput",
+      "--pretty",
+      "false",
+    ]);
+
+    const url = `http://127.0.0.1:${viteArgs[4]}/`;
+    vite!.print(`  ➜  Local:   ${url}\n`);
+    vite!.print('riffbook:error {"kind":"runtime","message":"Error: boom"}\n');
+    expect(host.posts).toEqual([
+      [{ type: PROTOTYPE_READY, id: 3, url }],
+      [{ type: PROTOTYPE_ERROR, id: 3, message: "Runtime error:\nError: boom" }],
+    ]);
+
+    host.emit("message", { type: PROTOTYPE_STOP, id: 3 });
+    expect([vite!.signals, tsc!.signals]).toEqual([["SIGTERM"], ["SIGTERM"]]);
+
+    // When the agent host exits, its prototypes' dev servers go with it.
+    host.emit("message", { type: PROTOTYPE_START, id: 4, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(child.spawned).toHaveLength(4));
+    host.emit("exit", 1);
+    expect(child.spawned.slice(2).map((run) => run.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
+  });
+});
+
 type FakeFork = {
   options: unknown;
   posts: unknown[][];
@@ -820,7 +1004,10 @@ type FakeFork = {
 };
 
 /** Runs the bundled main process against a stand-in `electron`, through `app.whenReady`. */
-async function runMain(dialogAnswers: Array<{ canceled: boolean; filePaths: string[] } | Error> = []) {
+async function runMain(
+  dialogAnswers: Array<{ canceled: boolean; filePaths: string[] } | Error> = [],
+  standIns: Record<string, unknown> = {},
+) {
   const hostPosts: unknown[][] = [];
   const pagePosts: unknown[][] = [];
   const loadHandlers: Array<() => void> = [];
@@ -869,7 +1056,22 @@ async function runMain(dialogAnswers: Array<{ canceled: boolean; filePaths: stri
     },
   };
 
-  runBundle("main.js", electron, { process: { platform: "darwin", env: {} }, console });
+  runBundle(
+    "main.js",
+    electron,
+    {
+      process: {
+        platform: "darwin",
+        env: { HOME: "/Users/owner" },
+        execPath: "/Applications/Riffbook.app/electron",
+      },
+      console,
+      // Where the bundle sits in the repo, so it finds the packages in node_modules.
+      __filename: path.join(root, "dist", "main.js"),
+      setImmediate,
+    },
+    standIns,
+  );
   await Promise.resolve();
   return { hostPosts, pagePosts, loadHandlers, forks, dialogs };
 }
@@ -1035,5 +1237,6 @@ function sessionHost(
     typeTurn: (text: string) => port.receive({ type: "typed-turn", text }),
     lastViewModel,
     port,
+    host,
   };
 }
