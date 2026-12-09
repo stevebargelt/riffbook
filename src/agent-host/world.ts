@@ -166,7 +166,8 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
     },
-    prototypes: { start: () => {}, stop: () => {} },
+    // Not built yet: no dev server starts, so `ready` never comes and the Web view stays a rail.
+    prototypes: { start: () => ({ stop: () => {} }) },
   };
   return { adapters, speechPlayer: voice };
 }
