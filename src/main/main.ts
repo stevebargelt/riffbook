@@ -4,18 +4,24 @@
 // alone can decrypt and hands the agent host over its port), shows the
 // "Adopt repo…" folder dialog for it, runs the prototypes' dev servers it asks for, each sandboxed,
 // shows the build's notices as macOS notifications, and opens the Build tab's links (GitHub's, and
-// the Projects' dev URLs the agent host names) in the browser.
+// the Projects' dev URLs the agent host names) in the browser. It lays each running prototype
+// over the Web view's pane, in a sandboxed WebContentsView (`web-view.ts`).
 
 import {
   app,
   BrowserWindow,
   dialog,
+  ipcMain,
   MessageChannelMain,
   Notification,
   safeStorage,
+  session,
   shell,
   utilityProcess,
+  WebContentsView,
+  type Rectangle,
   type UtilityProcess,
+  type WebContents,
 } from "electron";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -35,10 +41,12 @@ import {
   RENDERER_PORT,
   SAVE_KEYS,
   SAVED_KEYS,
+  WEB_VIEW,
 } from "../shared/ports";
 import { startPrototypeServer } from "./prototype-server";
 import { sandboxWorld } from "./sandbox";
 import { savedKeys } from "./saved-keys";
+import { PROTOTYPE_PARTITION, webView, webViewOptions, type WebView } from "./web-view";
 import { opensInBrowser, sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
@@ -53,14 +61,43 @@ let devUrls: ReadonlySet<string> = new Set();
 /** The prototypes' dev servers the main process runs, by the agent host's id for each. */
 const prototypeServers = new Map<unknown, { stop(): void }>();
 
+/** Where each of those dev servers answers, once it does: the only pages the Web view shows. */
+const prototypeUrls = new Map<unknown, string>();
+
+/** Each Session window's Web view, by the window's page. */
+const webViews = new Map<WebContents, WebView>();
+
+function stopPrototypeServer(id: unknown): void {
+  prototypeServers.get(id)?.stop();
+  prototypeServers.delete(id);
+  const url = prototypeUrls.get(id);
+  prototypeUrls.delete(id);
+  if (url !== undefined) for (const web of webViews.values()) web.drop(url);
+}
+
 function stopPrototypeServers(): void {
-  for (const server of prototypeServers.values()) server.stop();
-  prototypeServers.clear();
+  for (const id of [...prototypeServers.keys()]) stopPrototypeServer(id);
+}
+
+/** Shows the prototype the renderer's Web view asks for over its pane, or hides it. */
+function placeWebView(sender: WebContents, message: unknown): void {
+  const web = webViews.get(sender);
+  if (!web) return;
+  const { url, bounds } = (message ?? {}) as { url?: unknown; bounds?: unknown };
+  const known = typeof url === "string" && [...prototypeUrls.values()].includes(url);
+  if (known && isBounds(bounds)) web.show(url, bounds);
+  else web.hide();
+}
+
+function isBounds(value: unknown): value is Rectangle {
+  if (typeof value !== "object" || value === null) return false;
+  const { x, y, width, height } = value as Record<string, unknown>;
+  return [x, y, width, height].every((n) => typeof n === "number" && Number.isFinite(n));
 }
 
 /** Starts the dev server the agent host asks for, and tells it when it answers and what goes wrong. */
 function startPrototype(host: UtilityProcess, id: unknown, folder: string, PATH: string): void {
-  prototypeServers.get(id)?.stop();
+  stopPrototypeServer(id);
   let world;
   try {
     const srt = createRequire(__filename).resolve("@anthropic-ai/sandbox-runtime/dist/cli.js");
@@ -77,7 +114,10 @@ function startPrototype(host: UtilityProcess, id: unknown, folder: string, PATH:
     world,
     { folder, PATH, HOME: process.env.HOME || homedir(), appData: app.getPath("userData") },
     {
-      ready: (url) => host.postMessage({ type: PROTOTYPE_READY, id, url }),
+      ready: (url) => {
+        prototypeUrls.set(id, url);
+        host.postMessage({ type: PROTOTYPE_READY, id, url });
+      },
       error: (message) => host.postMessage({ type: PROTOTYPE_ERROR, id, message }),
     },
   );
@@ -123,8 +163,7 @@ function startAgentHost(): UtilityProcess {
       return;
     }
     if (message?.type === PROTOTYPE_STOP) {
-      prototypeServers.get(message.id)?.stop();
-      prototypeServers.delete(message.id);
+      stopPrototypeServer(message.id);
       return;
     }
     if (message?.type !== CHOOSE_FOLDER) return;
@@ -154,6 +193,12 @@ function startAgentHost(): UtilityProcess {
 
 function openSessionWindow(): void {
   const window = new BrowserWindow(sessionWindowOptions(path.join(__dirname, "preload.js")));
+  const page = window.webContents;
+  webViews.set(
+    page,
+    webView(window, () => new WebContentsView(webViewOptions())),
+  );
+  window.on("closed", () => webViews.delete(page));
   // No page opens a window of Riffbook's: a GitHub link or a Project's dev URL opens in the
   // owner's browser, anything else nowhere.
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -173,6 +218,11 @@ function openSessionWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // A prototype asks for nothing: no camera, mic, notifications or anything else.
+  const prototypes = session.fromPartition(PROTOTYPE_PARTITION);
+  prototypes.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
+  prototypes.setPermissionCheckHandler(() => false);
+  ipcMain.on(WEB_VIEW, (event, message: unknown) => placeWebView(event.sender, message));
   agentHost = startAgentHost();
   openSessionWindow();
   app.on("activate", () => {

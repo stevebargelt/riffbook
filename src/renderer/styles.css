@@ -414,10 +414,20 @@ body {
   padding: 10px 14px;
   list-style: none;
   overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
 }
 
-.layout:not(.web-open) .prototypes {
+.layout:not(.web-open) .prototypes,
+.layout:not(.web-open) .web-frame {
   display: none;
+}
+
+/* The prototype's page sits over this box: it only holds the place. */
+.web-frame {
+  flex: 1;
+  min-height: 0;
 }
 
 /* The live transcript: the owner's words before their turn ends. */
