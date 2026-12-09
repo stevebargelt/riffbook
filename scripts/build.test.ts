@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PATH_MARKER } from "../src/agent-host/job-setup";
 import discovery from "../src/playbooks/discovery.json";
 import { sessionWindowOptions } from "../src/main/window-options";
+import { webViewOptions } from "../src/main/web-view";
 import type { ViewModel } from "../src/engine/view-model";
 import {
   APP_DATA_ENV,
@@ -34,6 +35,7 @@ import {
   RENDERER_PORT,
   SAVE_KEYS,
   SAVED_KEYS,
+  WEB_VIEW,
 } from "../src/shared/ports";
 // @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
@@ -173,13 +175,39 @@ describe("handing the renderer's port from process to process", () => {
     runBundle(
       "preload.js",
       { ipcRenderer: { on: (channel: string, handler: never) => listeners.set(channel, handler) } },
-      { window: { postMessage: (...args: unknown[]) => pagePosts.push(args) } },
+      { window: { postMessage: (...args: unknown[]) => pagePosts.push(args), addEventListener: () => {} } },
     );
 
     expect([...listeners.keys()]).toEqual([ENGINE_PORT]);
     listeners.get(ENGINE_PORT)!({ ports: ["page-end"] });
     expect(pagePosts).toEqual([[ENGINE_PORT, "*", ["page-end"]]]);
     expect(readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8")).toContain(`"${ENGINE_PORT}"`);
+  });
+
+  it("the preload passes the Web view's place from its own page on to the main process, and nothing else", () => {
+    const sent: unknown[][] = [];
+    const windowListeners: Array<(event: { source: unknown; data: unknown }) => void> = [];
+    const page = {
+      postMessage: () => {},
+      addEventListener: (event: string, handler: never) =>
+        event === "message" && windowListeners.push(handler),
+    };
+    runBundle(
+      "preload.js",
+      { ipcRenderer: { on: () => {}, send: (...args: unknown[]) => sent.push(args) } },
+      { window: page },
+    );
+    const [onMessage] = windowListeners;
+    const bounds = { x: 600, y: 40, width: 680, height: 760 };
+
+    onMessage!({ source: page, data: { type: WEB_VIEW, url: "http://127.0.0.1:5199/", bounds, extra: 1 } });
+    onMessage!({ source: page, data: ENGINE_PORT });
+    onMessage!({ source: page, data: { type: "typed-turn", text: "hi" } });
+    // Another frame's message is not the page's.
+    onMessage!({ source: {}, data: { type: WEB_VIEW, url: "https://evil.example/", bounds } });
+
+    expect(sent).toEqual([[WEB_VIEW, { url: "http://127.0.0.1:5199/", bounds }]]);
+    expect(readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8")).toContain(`"${WEB_VIEW}"`);
   });
 
   it("the agent host links the Session engine to a port the main process sends it", () => {
@@ -1510,6 +1538,112 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
   });
 });
 
+describe("the Web view shows the running prototype", () => {
+  it("the main process lays only a running prototype's page over the Session window's Web view, sandboxed, and closes it when it stops", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const printers: Array<(text: string) => void> = [];
+    let url = "";
+    const spawn = (_command: string, args: string[]) => {
+      // Only Vite says where it answers: on the port Riffbook picks.
+      const viteRun = args.some((arg) => arg.endsWith(path.join(".bin", "vite")));
+      if (viteRun) url = `http://127.0.0.1:${args[args.indexOf("--port") + 1]}/`;
+      return {
+        stdout: {
+          setEncoding: () => {},
+          on: (_: string, handler: (text: string) => void) => viteRun && printers.push(handler),
+        },
+        stderr: { setEncoding: () => {}, on: () => {} },
+        on: () => {},
+        kill: () => {},
+      };
+    };
+    const { forks, ipcHandlers, windowPages, webViews, partitions } = await runMain([], {
+      "node:child_process": { spawn },
+    });
+    const place = ipcHandlers.get(WEB_VIEW)!;
+    const page = windowPages[0];
+    const bounds = { x: 600, y: 40, width: 680, height: 760 };
+
+    // Its permissions all refused.
+    expect(partitions.map((p) => p.name)).toEqual([webViewOptions().webPreferences!.partition]);
+    const answers: boolean[] = [];
+    partitions[0]!.request!(null, "media", (granted) => answers.push(granted));
+    expect([answers, partitions[0]!.check!()]).toEqual([[false], false]);
+
+    // Nothing runs there yet: nothing is shown, whatever the renderer asks.
+    place({ sender: page }, { url: "http://127.0.0.1:5199/", bounds });
+    expect(webViews).toEqual([]);
+
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(printers).toHaveLength(1));
+    printers[0]!(`  ➜  Local:   ${url}\n`);
+
+    place({ sender: page }, { url: "https://evil.example/", bounds });
+    place({ sender: page }, { url, bounds: "everywhere" });
+    // Another page's ask is not the Session window's.
+    place({ sender: {} }, { url, bounds });
+    expect(webViews).toEqual([]);
+
+    place({ sender: page }, { url, bounds });
+    place({ sender: page }, { url: null, bounds: null });
+    place({ sender: page }, { url, bounds });
+    expect(webViews).toEqual([
+      {
+        options: webViewOptions(),
+        loaded: [url],
+        bounds: [bounds, bounds],
+        visible: [false, true],
+        closed: false,
+      },
+    ]);
+
+    forks[0]!.emit("message", { type: PROTOTYPE_STOP, id: 3 });
+    expect(webViews[0]!.closed).toBe(true);
+    place({ sender: page }, { url, bounds });
+    expect(webViews).toHaveLength(1);
+  });
+
+  it("the main process closes the prototype's page when the Session window closes, though the prototype runs on", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const printers: Array<(text: string) => void> = [];
+    let url = "";
+    const spawn = (_command: string, args: string[]) => {
+      const viteRun = args.some((arg) => arg.endsWith(path.join(".bin", "vite")));
+      if (viteRun) url = `http://127.0.0.1:${args[args.indexOf("--port") + 1]}/`;
+      return {
+        stdout: {
+          setEncoding: () => {},
+          on: (_: string, handler: (text: string) => void) => viteRun && printers.push(handler),
+        },
+        stderr: { setEncoding: () => {}, on: () => {} },
+        on: () => {},
+        kill: () => {},
+      };
+    };
+    const { forks, ipcHandlers, windowPages, windowEvents, webViews } = await runMain([], {
+      "node:child_process": { spawn },
+    });
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    await vi.waitFor(() => expect(printers).toHaveLength(1));
+    printers[0]!(`  ➜  Local:   ${url}\n`);
+    const place = ipcHandlers.get(WEB_VIEW)!;
+    place({ sender: windowPages[0] }, { url, bounds: { x: 600, y: 40, width: 680, height: 760 } });
+    expect(webViews.map((view) => view.closed)).toEqual([false]);
+
+    // The owner closes the window (⌘W); on the Mac, Riffbook keeps running.
+    for (const [event, handler] of windowEvents) if (event === "close" || event === "closed") handler();
+
+    expect(webViews.map((view) => view.closed)).toEqual([true]);
+    // The closed window's page asks no more.
+    place({ sender: windowPages[0] }, { url, bounds: { x: 600, y: 40, width: 680, height: 760 } });
+    expect(webViews).toHaveLength(1);
+  });
+});
+
 type FakeFork = {
   options: unknown;
   /** What the main process posts it, but for the saved keys it sends first. */
@@ -1534,8 +1668,64 @@ async function runMain(
   const notifications: Array<{ title: string; body: string }> = [];
   const opened: string[] = [];
   const openHandlers: Array<(details: { url: string }) => { action: string }> = [];
+  const ipcHandlers = new Map<string, (event: { sender: unknown }, message: unknown) => void>();
+  const windowPages: unknown[] = [];
+  /** The handlers the main process puts on its windows' own events (`close`, `closed`), in order. */
+  const windowEvents: Array<[string, () => void]> = [];
+  /** Each WebContentsView made: its options, what it loaded, where it was put and whether it shows. */
+  const webViews: Array<{
+    options: unknown;
+    loaded: string[];
+    bounds: unknown[];
+    visible: boolean[];
+    closed: boolean;
+  }> = [];
+  const partitions: Array<{
+    name: string;
+    request?: (page: unknown, permission: string, answer: (granted: boolean) => void) => void;
+    check?: () => boolean;
+  }> = [];
   let channels = 0;
   const electron = {
+    ipcMain: {
+      on: (channel: string, handler: (event: { sender: unknown }, message: unknown) => void) =>
+        ipcHandlers.set(channel, handler),
+    },
+    session: {
+      fromPartition: (name: string) => {
+        const partition: (typeof partitions)[number] = { name };
+        partitions.push(partition);
+        return {
+          setPermissionRequestHandler: (handler: NonNullable<typeof partition.request>) =>
+            (partition.request = handler),
+          setPermissionCheckHandler: (handler: () => boolean) => (partition.check = handler),
+        };
+      },
+    },
+    WebContentsView: class {
+      private readonly record: (typeof webViews)[number];
+      constructor(options: unknown) {
+        this.record = { options, loaded: [], bounds: [], visible: [], closed: false };
+        webViews.push(this.record);
+      }
+      setBounds(bounds: unknown) {
+        this.record.bounds.push(bounds);
+      }
+      setVisible(visible: boolean) {
+        this.record.visible.push(visible);
+      }
+      webContents = {
+        loadURL: (url: string) => {
+          this.record.loaded.push(url);
+          return Promise.resolve();
+        },
+        setWindowOpenHandler: () => {},
+        on: () => {},
+        close: () => {
+          this.record.closed = true;
+        },
+      };
+    },
     Notification: class {
       static isSupported = () => true;
       constructor(private readonly options: { title: string; body: string }) {}
@@ -1595,6 +1785,11 @@ async function runMain(
     BrowserWindow: class {
       static getAllWindows = () => [];
       static getFocusedWindow = () => null;
+      contentView = { addChildView: () => {}, removeChildView: () => {} };
+      on = (event: string, handler: () => void) => windowEvents.push([event, handler]);
+      constructor() {
+        windowPages.push(this.webContents);
+      }
       webContents = {
         on: (event: string, handler: () => void) => event === "did-finish-load" && loadHandlers.push(handler),
         postMessage: (...args: unknown[]) => pagePosts.push(args),
@@ -1623,7 +1818,21 @@ async function runMain(
     standIns,
   );
   await Promise.resolve();
-  return { hostPosts, pagePosts, loadHandlers, forks, dialogs, notifications, opened, openHandlers };
+  return {
+    hostPosts,
+    pagePosts,
+    loadHandlers,
+    forks,
+    dialogs,
+    notifications,
+    opened,
+    openHandlers,
+    ipcHandlers,
+    windowPages,
+    windowEvents,
+    webViews,
+    partitions,
+  };
 }
 
 /** A home folder whose `~/.claude/plugins/installed_plugins.json` lists the given plugins. */
