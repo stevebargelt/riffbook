@@ -1,7 +1,8 @@
 // Following the build from the agent host: it runs the Session engine's `checkBuild` on a timer,
 // often while the owner has a Session or the Project home open, seldom otherwise, and not at all
 // once a check finds nothing left to follow. The Project home coming to show a Session as
-// Building checks at once, and starts it again. Each notice a check finds goes to `notify`, for
+// Building, or the open Session releasing a Ticket, checks at once and starts it again. Each
+// notice a check finds goes to `notify`, for
 // the main process to show as a macOS notification.
 
 import type { Clock } from "../engine/adapters";
@@ -64,7 +65,7 @@ export function followBuild({
 
   let before = engine.viewModel();
   const unsubscribe = engine.onViewModel((now) => {
-    if (newlyBuilding(before, now)) wake();
+    if (newlyBuilding(before, now) || newlyReleased(before, now)) wake();
     before = now;
   });
   wake();
@@ -94,4 +95,15 @@ function newlyBuilding(before: ViewModel, now: ViewModel): boolean {
       : [],
   );
   return now.screen.building.some((b) => !was.has(b.id));
+}
+
+/** The open Session's Build tab shows a Ticket the last view model did not: it was just released. */
+function newlyReleased(before: ViewModel, now: ViewModel): boolean {
+  if (now.screen.kind !== "session") return false;
+  const was = new Set(
+    before.screen.kind === "session" && before.screen.session.id === now.screen.session.id
+      ? before.screen.work.build.map((row) => row.number)
+      : [],
+  );
+  return now.screen.work.build.some((row) => !was.has(row.number));
 }

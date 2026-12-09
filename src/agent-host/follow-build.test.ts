@@ -103,6 +103,50 @@ describe("following the build", () => {
     expect(reads()).toBe(before + 1);
   });
 
+  it("starts at once when a Ticket is released in the open Session after it had stopped", async () => {
+    const fakes = createFakeAdapters({ startAt: START });
+    fakes.projects.listed = [PLANTS];
+    const engine = createSessionEngine(fakes.adapters, parsePlaybook(discovery));
+    let reads = 0;
+    const readIssue = fakes.issues.readIssue.bind(fakes.issues);
+    fakes.issues.readIssue = (repo, number) => {
+      reads++;
+      return readIssue(repo, number);
+    };
+    followBuild({ engine, clock: fakes.clock, notify: () => {}, log: () => {} });
+    await settle();
+    engine.pickProject(PLANTS);
+    engine.newSession();
+    engine.typedTurn("A tiny app that reminds me to water my plants");
+    const interviewer = fakes.jobs.running().find((job) => job.spec.interviewer)!;
+    const confirmFirst = () => {
+      const { screen } = engine.viewModel();
+      if (screen.kind !== "session") throw new Error("no Session open");
+      return engine.confirm(screen.work.confirms[0]!.id);
+    };
+    interviewer.calls.writeSpec({ title: "Plant reminders", body: "Plants die." });
+    await confirmFirst();
+    interviewer.calls.fileTicket({ title: "Remind me to water", body: "Daily." });
+    await confirmFirst();
+    await settle();
+
+    // The owner is still in the Session: its Build tab follows the Ticket from now on.
+    expect(reads).toBe(1);
+    fakes.clock.advance(OFTEN_MS);
+    await settle();
+    expect(reads).toBe(2);
+
+    // Left for the picker, not the Project home: the Session is Building and still followed, seldom.
+    engine.showProjects();
+    fakes.clock.advance(OFTEN_MS);
+    await settle();
+    expect(reads).toBe(3);
+    fakes.clock.advance(SELDOM_MS);
+    await settle();
+    expect(fakes.appData.sessions(PLANTS)[0]!.state).toBe("Building");
+    expect(reads).toBe(4);
+  });
+
   it("passes on each notice a check finds, once", async () => {
     const { issue, notices, advance } = await followed();
     issue(2).labels = ["needs-owner"];

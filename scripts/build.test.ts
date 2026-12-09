@@ -885,7 +885,8 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
       path.join(bin, "gh"),
       '#!/bin/sh\necho "$1 $2 $3 in $PWD" >> "$HOME/gh.log"\n' +
         'if [ "$1 $2" = "issue create" ]; then n=$(grep -c "issue create" "$HOME/gh.log"); echo "https://github.com/owner/plants/issues/$n"; fi\n' +
-        'if [ "$1" = "api" ] && [ "$2" != "--method" ]; then echo 900; fi\n',
+        'if [ "$1" = "api" ] && [ "$2" != "--method" ]; then echo 900; fi\n' +
+        'if [ "$1 $2" = "issue view" ]; then echo \'{"url":"https://github.com/owner/plants/issues/2","state":"OPEN","stateReason":"","labels":[{"name":"ready-for-agent"}],"closedByPullRequestsReferences":[]}\'; fi\n',
       { mode: 0o755 },
     );
     const shell = path.join(tempDir("riffbook-shell-"), "zsh");
@@ -935,6 +936,8 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     });
     port.receive({ type: "confirm", id: lastViewModel().work.confirms[0]!.id });
     await until((work) => work.tickets.length === 1);
+    // Released in the open Session: the build is followed from here, the Ticket read at once.
+    await until((work) => work.build[0]?.url === "https://github.com/owner/plants/issues/2");
 
     const plants = path.join(home, "code", "plants");
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
@@ -944,6 +947,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
         `api repos/{owner}/{repo}/issues/2 --jq in ${plants}`,
         `api --method POST in ${plants}`,
         `issue edit 2 in ${plants}`,
+        `issue view 2 in ${plants}`,
         "",
       ].join("\n"),
     );
