@@ -10,11 +10,12 @@ Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOS
 ## Tests
 
 - The Session engine (`src/engine`) holds every Session rule, and its tests drive it through `createSessionEngine` with the fakes in `src/engine/fakes.ts`; never reach into its internals.
+- `src/agent-host/flux.test.ts` tests the Deepgram Flux adapter through `fluxTurnEvents`, with a stand-in socket at the network boundary.
 - `src/agent-host/renderer-link.test.ts` tests the agent host's link to the renderer through `linkRenderer`, over a real `MessageChannel`.
 - `src/agent-host/disk.test.ts` tests the real app data, the apps read from the home repo's `AGENTS.md` (`~/code/home/AGENTS.md`), "New project…" (the clone and its pointer line in that file's `## Apps` list, with a stand-in `gh`) and "Adopt repo…" (the GitHub remote, the pointer line in the same list and the Kit's installer, run through a stand-in) against a temporary folder.
 - `scripts/build.test.ts` builds the app and reads its wiring: the files the main process loads, the Session window's options, and the port handed from main process to agent host, preload and renderer, the app-data folder, the picker's apps from `~/code/home/AGENTS.md`, the "Adopt repo…" dialog and adopting (real `git`, a stand-in Kit installer), and "New project…" run through a stand-in `gh` on PATH (it runs each bundle against a stand-in `electron`), and the agent host's Interviewer and Conductor against a stand-in Agent SDK: the `query()` options each starts with (including the login shell's `PATH` and, run from inside a stand-in `app.asar`, the unpacked `claude` binary), the Interviewer's `ask`, `drop`, `course` and `reply` tools and the Conductor's routing tools. It also reads the Mac packaging config in `package.json` (`build`).
 - `src/agent-host/job-setup.test.ts` tests what every Job starts with: its environment (no API key, auth token or profile, and the `PATH` read from between markers in the login shell's output), the `claude` binary a packaged Job runs (`app.asar.unpacked`, not `app.asar`), its plugins and the voice contract.
-- The renderer's drawing and the real adapters against the real vendors have no automated tests; README's "Check the Interviewer live" is the manual check.
+- The renderer's drawing, mic capture and the real adapters against the real vendors have no automated tests; README's "Check the Interviewer live" and "Check voice in live" are the manual checks.
 
 ## Commits
 

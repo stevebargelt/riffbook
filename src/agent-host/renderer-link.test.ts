@@ -9,7 +9,7 @@ import { linkRenderer, type HostMessage } from "./renderer-link";
 /** A just-started Session, as the open Session's screen shows it. */
 const emptySession = {
   kind: "session",
-  interview: { entries: [], notice: null },
+  interview: { entries: [], live: "", notice: null },
   work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
 };
 
@@ -69,6 +69,54 @@ describe("agent host ↔ renderer link", () => {
 
     expect(first).toEqual({ type: "view-model", viewModel: engine.viewModel() });
     expect(engine.viewModel().screen).toMatchObject(emptySession);
+    expect(engine.viewModel().voice).toEqual({
+      settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
+      mic: { muted: false, mode: "open", holding: false, live: true },
+      hasDeepgramKey: false,
+    });
+  });
+
+  it("passes mic audio from the renderer to speech-to-text", async () => {
+    const { fakes, rendererSide, nextMessages } = setUp();
+    await nextMessages(1);
+    const frame = new Int16Array([1, -1, 2]).buffer;
+
+    rendererSide.postMessage({ type: "audio", frame }, [frame]);
+    rendererSide.postMessage({ type: "typed-turn", text: "flush" });
+    await nextMessages(2);
+
+    expect(fakes.turnEvents.audio.map((f) => [...new Int16Array(f)])).toEqual([[1, -1, 2]]);
+  });
+
+  it("routes mic, settings and key changes from the renderer to the Session engine", async () => {
+    const { engine, fakes, rendererSide, nextMessages } = setUp();
+    await nextMessages(1);
+
+    rendererSide.postMessage({ type: "mic", change: { muted: true } });
+    rendererSide.postMessage({ type: "settings", change: { holdMs: 900, eotThreshold: 0.8 } });
+    rendererSide.postMessage({ type: "deepgram-key", key: "dg-key" });
+    await nextMessages(4);
+
+    expect(engine.viewModel().voice).toMatchObject({
+      mic: { muted: true, live: false },
+      settings: { holdMs: 900, eotThreshold: 0.8 },
+      hasDeepgramKey: true,
+    });
+    expect(fakes.keys.deepgramKey).toBe("dg-key");
+  });
+
+  it("shows the renderer the live transcript as Flux sends words", async () => {
+    const { fakes, nextMessages } = setUp();
+    await nextMessages(1);
+
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    fakes.turnEvents.emit({ type: "Update", transcript: "thinking aloud" });
+    const [, second] = await nextMessages(2);
+
+    expect(second!.viewModel.screen).toMatchObject({
+      kind: "session",
+      interview: { live: "thinking aloud" },
+    });
   });
 
   it("routes a turn typed in the renderer through the Session engine and back as a view model", async () => {
@@ -112,10 +160,15 @@ describe("agent host ↔ renderer link", () => {
     rendererSide.postMessage({ type: "something-else", text: "sneaky" });
     rendererSide.postMessage({ type: "typed-turn", text: 42 });
     rendererSide.postMessage("typed-turn");
+    rendererSide.postMessage({ type: "audio", frame: "not audio" });
+    rendererSide.postMessage({ type: "mic", change: null });
+    rendererSide.postMessage({ type: "settings", change: [1] });
+    rendererSide.postMessage({ type: "deepgram-key", key: 7 });
     rendererSide.postMessage({ type: "typed-turn", text: "real" });
     await nextMessages(2);
 
     expect(texts(engine)).toEqual(["real"]);
+    expect(engine.viewModel().voice.hasDeepgramKey).toBe(false);
   });
 
   it("routes the owner's moves between screens: picker, Project home, Session and back", async () => {

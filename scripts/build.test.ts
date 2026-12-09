@@ -1,7 +1,7 @@
 // The Electron wiring no unit test can run: these read what is registered instead.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -15,6 +15,12 @@ import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT 
 import { build } from "./build.mjs";
 
 const root = path.resolve(__dirname, "..");
+/** The voice front as Riffbook opens: on the picker, so the mic is not live. */
+const startingVoice = {
+  settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
+  mic: { muted: false, mode: "open", holding: false, live: false },
+  hasDeepgramKey: false,
+};
 
 let outdir: string;
 
@@ -153,8 +159,32 @@ describe("handing the renderer's port from process to process", () => {
 
     expect(port.started).toBe(true);
     expect(port.sent).toEqual([
-      { type: "view-model", viewModel: { screen: { kind: "projects", projects: [] } } },
+      { type: "view-model", viewModel: { screen: { kind: "projects", projects: [] }, voice: startingVoice } },
     ]);
+  });
+
+  it("the agent host stores the Deepgram key in the app data folder the main process names, readable only by the owner", () => {
+    const appData = tempDir("riffbook-appdata-");
+    const host = runAgentHost({ appData });
+    const port = host.rendererPort();
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    const file = path.join(appData, "keys.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ deepgram: "dg-secret" });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.hasDeepgramKey).toBe(true);
+    expect(JSON.stringify(port.sent)).not.toContain("dg-secret");
+  });
+
+  it("ships the mic worklet beside the page that loads it", () => {
+    const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
+    const worklet = readFileSync(path.join(outdir, "renderer/mic-worklet.js"), "utf8");
+    expect(renderer).toContain(`addModule("mic-worklet.js")`);
+    expect(renderer).toContain(`"mic-frames"`);
+    expect(worklet).toContain(`registerProcessor("mic-frames"`);
   });
 
   it("the agent host starts the Interviewer as an Agent SDK query on the owner's login, and its ask tool fills the queue", async () => {

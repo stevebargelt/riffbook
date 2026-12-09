@@ -11,10 +11,29 @@ import type {
   SessionAdapters,
   SessionRecord,
   TranscriptEntry,
+  TurnEvent,
 } from "./adapters";
 import type { Playbook } from "./playbook";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
-import type { JobView, QuestionView, Screen, SessionSummary, ViewModel } from "./view-model";
+import type {
+  JobView,
+  MicState,
+  QuestionView,
+  Screen,
+  SessionSummary,
+  ViewModel,
+  VoiceSettings,
+} from "./view-model";
+
+/** The mic controls the owner can change; `live` follows from them. */
+export type MicChange = Partial<Omit<MicState, "live">>;
+
+/** The voice front's starting settings, from the spec's Voice front decisions. */
+export const DEFAULT_VOICE_SETTINGS: VoiceSettings = { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] };
+
+const MAX_HOLD_MS = 10_000;
+/** "go ahead" as words of their own at the end of what was said, so "go ahead and add login" is not it. */
+const GO_AHEAD = /\bgo ahead\W*$/i;
 
 const TITLE_LENGTH = 60;
 
@@ -35,8 +54,9 @@ const NO_LINE = "A new Interviewer needs its one line announcing it.";
  * Riffbook opens on the Project picker. Picking a Project opens its home, which lists its
  * Sessions; from there the owner starts a Session or opens one. A Session belongs to the
  * Project it was started in for good, and is kept in app data with its transcript. The
- * open Session's first typed turn starts its Interviewer and the Conductor; leaving the
- * Session closes every Job it started.
+ * open Session's first turn, typed or spoken, starts its Interviewer and the Conductor; leaving
+ * the Session closes every Job it started. The mic is heard only while a Session is open and
+ * not Done.
  */
 export interface SessionEngine {
   /** Back to the Project picker, reading home's `AGENTS.md` again. */
@@ -79,6 +99,14 @@ export interface SessionEngine {
   openSession(id: string): void;
   /** The owner typed a turn in the open Session and sent it. Blank turns are ignored. */
   typedTurn(text: string): void;
+  /** One frame of mic audio; it reaches speech-to-text only while the mic is live. */
+  audio(frame: ArrayBuffer): void;
+  /** The owner muted or unmuted the mic, switched its mode, or pressed or let go the talk key. */
+  setMic(change: MicChange): void;
+  /** The owner changed voice settings. Each applies at once; a value out of range is ignored. */
+  changeSettings(change: Partial<VoiceSettings>): void;
+  /** The owner entered their Deepgram key. A blank one is ignored. */
+  setDeepgramKey(key: string): void;
   /** A copy of what the panes should show now. */
   viewModel(): ViewModel;
   /** Calls `listener` with the new view model after each change, until unsubscribed. */
@@ -142,16 +170,16 @@ const samePurpose = (a: string, b: string) => purposeWords(a) === purposeWords(b
 const shortName = (skill: string) => skill.split(":").pop()!;
 
 export function createSessionEngine(adapters: SessionAdapters, playbook: Playbook): SessionEngine {
-  const { clock, jobs, projects, appData } = adapters;
+  const { clock, jobs, projects, appData, turnEvents, keys } = adapters;
   const listeners = new Set<(viewModel: ViewModel) => void>();
   let questionSeq = 0;
   let jobSeq = 0;
   /** The owner is mid-turn (between StartOfTurn and EndOfTurn): no routing. */
-  let talking = false;
+  let midTurn = false;
 
-  adapters.turnEvents.subscribe((event) => {
-    if (event.type === "StartOfTurn") talking = true;
-    if (event.type === "EndOfTurn") talking = false;
+  turnEvents.subscribe((event) => {
+    if (event.type === "StartOfTurn") midTurn = true;
+    if (event.type === "EndOfTurn") midTurn = false;
   });
 
   const newSitting = (): Sitting => ({
@@ -166,6 +194,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     owed: false,
   });
 
+  let settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS, keyterms: [] };
+  const mic = { muted: false, mode: "open" as MicState["mode"], holding: false };
+
+  // A spoken turn can run across several Flux turns: `held` is the words of those Flux
+  // has ended while the hold runs, `speaking` the words of the Flux turn under way.
+  let held = "";
+  let speaking = "";
+  let cancelHold: (() => void) | undefined;
+  /** After "go ahead", or leaving a Session mid-turn, Flux's own end of that turn is ignored. */
+  let forced = false;
+
+  const liveWords = () => join(held, speaking);
+
   /** The apps in home's `AGENTS.md`, once each, by name. */
   const listProjects = (): ProjectRef[] => {
     const found = new Map<string, ProjectRef>();
@@ -177,7 +218,18 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const currentProject = (): ProjectRef | undefined => ("project" in place ? place.project : undefined);
 
-  const viewModel = (): ViewModel => ({ screen: structuredClone(screen()) });
+  /** The open Session the owner can talk in: open, and not Done. */
+  const talking = () => (place.kind === "session" && place.record.state !== "Done" ? place : undefined);
+  const micLive = () => talking() !== undefined && !mic.muted && (mic.mode === "open" || mic.holding);
+
+  const viewModel = (): ViewModel => ({
+    screen: structuredClone(screen()),
+    voice: {
+      settings: { ...settings, keyterms: [...settings.keyterms] },
+      mic: { ...mic, live: micLive() },
+      hasDeepgramKey: keys.hasDeepgramKey(),
+    },
+  });
 
   const view = (q: Question): QuestionView => ({
     id: q.id,
@@ -213,7 +265,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           kind: "session",
           project: place.project,
           session: { ...summary(record), readOnly: record.state === "Done" },
-          interview: { entries: record.transcript, notice: sitting.notice },
+          interview: { entries: record.transcript, live: liveWords(), notice: sitting.notice },
           work: {
             questions: {
               asked: sitting.questions.filter((q) => q.asked).map(view),
@@ -237,17 +289,40 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     }
   };
 
-  /** Leaving an open Session ends its sitting: every Job it started is closed, and heard no more. */
+  /**
+   * Leaving an open Session ends its sitting: every Job it started is closed, and heard no more.
+   * Words spoken in it and not yet a turn are dropped, and Flux's turn under way is ended unheard.
+   */
   const go = (next: Place) => {
     if (place.kind === "session") {
       const { sitting } = place;
       for (const record of sitting.jobs)
         end(sitting, record, "stopped", "Stopped: the owner left the Session");
       // A turn the owner was still in when they left never ends: it must not hold routing.
-      talking = false;
+      midTurn = false;
+      stopHold();
+      if (speaking !== "" && !forced) {
+        forced = true;
+        turnEvents.forceEndTurn();
+      }
+      held = "";
+      speaking = "";
     }
     place = next;
+    tuneFlux();
     changed();
+  };
+
+  /** What Flux was last told: the open Project's name joins the owner's keyterms. */
+  let tuned = "";
+  const tuneFlux = () => {
+    const name = currentProject()?.name;
+    const keyterms = [...new Set([...(name ? [name] : []), ...settings.keyterms])];
+    const detection = { eotThreshold: settings.eotThreshold, keyterms };
+    const key = JSON.stringify(detection);
+    if (key === tuned) return;
+    tuned = key;
+    turnEvents.configure(detection);
   };
 
   const changed = () => {
@@ -398,7 +473,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const transcript = (record: SessionRecord) =>
     record.transcript.map((e) => `${e.speaker === "owner" ? "Owner" : "Interviewer"}: ${e.text}`).join("\n");
 
-  const routing = (): string | null => (talking ? MID_TURN : null);
+  const routing = (): string | null => (midTurn ? MID_TURN : null);
 
   /**
    * Closes the Interviewer and opens `skill` as the new one. Its line and first question are owed
@@ -542,6 +617,109 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const creatingProject = () =>
     (place.kind === "new-project" && place.creating) || (place.kind === "adopt" && place.adopting);
 
+  /**
+   * Typed and spoken turns alike end here, in the open Session: the first starts its
+   * Interviewer and the Conductor, later ones go to them and to the background Jobs.
+   */
+  const finishTurn = (text: string) => {
+    const open = talking();
+    const turn = text.trim();
+    if (!open || turn === "") return;
+    // The turn has ended, even if Flux has not said so yet ("go ahead"): routing may go on.
+    midTurn = false;
+    const { record, sitting } = open;
+    const earlier = [...record.transcript];
+    say(record, "owner", turn);
+    sitting.notice = null;
+    sitting.owed = true;
+    askNext(record, sitting);
+    if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
+    else {
+      const skill = sitting.interviewerSkill;
+      startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE).job.sendTurn(
+        firstTurn(skill, earlier, turn),
+      );
+    }
+    for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(turn);
+    (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(
+      `${standing(sitting)}\n\nThe owner's turn: ${turn}`,
+    );
+  };
+
+  const stopHold = () => {
+    cancelHold?.();
+    cancelHold = undefined;
+  };
+
+  /** Ends the spoken turn now with what was said so far, if anything was. */
+  const endSpokenTurn = (lastWords: string) => {
+    stopHold();
+    const text = join(held, lastWords);
+    held = "";
+    speaking = "";
+    finishTurn(text);
+  };
+
+  const onTurnEvent = (event: TurnEvent) => {
+    if (forced) {
+      if (event.type === "StartOfTurn") forced = false;
+      else {
+        if (event.type === "EndOfTurn") forced = false;
+        return;
+      }
+    }
+    // Words are heard only in an open Session that is not Done.
+    const open = talking();
+    if (!open) return;
+    switch (event.type) {
+      case "StartOfTurn":
+        stopHold();
+        return;
+      case "Update": {
+        const words = event.transcript.trim();
+        if (words === speaking) return;
+        const goAhead = words.match(GO_AHEAD);
+        if (goAhead) {
+          forced = true;
+          turnEvents.forceEndTurn();
+          endSpokenTurn(beforeGoAhead(words, goAhead));
+          changed();
+          return;
+        }
+        if (words !== "") stopHold();
+        speaking = words;
+        // Only a running Interviewer hears live words; the first turn starts it.
+        open.sitting.interviewer?.job.sendLiveWords(liveWords());
+        changed();
+        return;
+      }
+      case "EndOfTurn": {
+        const words = event.transcript.trim();
+        // "go ahead" heard first in Flux's own end of turn: Flux has ended it, so no hold.
+        const goAhead = words.match(GO_AHEAD);
+        if (goAhead) {
+          endSpokenTurn(beforeGoAhead(words, goAhead));
+          changed();
+          return;
+        }
+        held = join(held, words);
+        speaking = "";
+        stopHold();
+        if (held !== "")
+          cancelHold = clock.setTimeout(() => {
+            cancelHold = undefined;
+            endSpokenTurn("");
+            changed();
+          }, settings.holdMs);
+        changed();
+        return;
+      }
+    }
+  };
+
+  turnEvents.subscribe(onTurnEvent);
+  tuneFlux();
+
   return {
     showProjects() {
       if (!creatingProject()) showProjects();
@@ -667,26 +845,59 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       go({ kind: "session", project: place.project, record, sitting: newSitting() });
     },
     typedTurn(text) {
-      if (place.kind !== "session" || place.record.state === "Done") return;
-      const turn = text.trim();
-      if (turn === "") return;
-      const { record, sitting } = place;
-      const earlier = [...record.transcript];
-      say(record, "owner", turn);
-      sitting.notice = null;
-      sitting.owed = true;
-      askNext(record, sitting);
-      if (sitting.interviewer) sitting.interviewer.job.sendTurn(turn);
-      else {
-        const skill = sitting.interviewerSkill;
-        startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE).job.sendTurn(
-          firstTurn(skill, earlier, turn),
-        );
+      if (!talking() || text.trim() === "") return;
+      // Held spoken words came first, so they end first.
+      if (held !== "") endSpokenTurn("");
+      finishTurn(text);
+      changed();
+    },
+    audio(frame) {
+      if (micLive()) turnEvents.sendAudio(frame);
+    },
+    setMic(change) {
+      const wasLive = micLive();
+      if (typeof change.muted === "boolean") mic.muted = change.muted;
+      if (change.mode === "open" || change.mode === "hold-to-talk") mic.mode = change.mode;
+      if (typeof change.holding === "boolean") mic.holding = change.holding;
+      // Muting or letting go of the talk key mid-turn sends Flux no more audio, so it would
+      // never end that turn: it ends now with what was heard, as "go ahead" ends it.
+      if (wasLive && !micLive()) {
+        midTurn = false;
+        if (speaking !== "") {
+          forced = true;
+          turnEvents.forceEndTurn();
+          endSpokenTurn(speaking);
+        }
       }
-      for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(turn);
-      (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(
-        `${standing(sitting)}\n\nThe owner's turn: ${turn}`,
-      );
+      changed();
+    },
+    changeSettings(change) {
+      const next = { ...settings, keyterms: [...settings.keyterms] };
+      const { holdMs, eotThreshold, keyterms } = change;
+      if (typeof holdMs === "number" && Number.isFinite(holdMs) && holdMs >= 0 && holdMs <= MAX_HOLD_MS) {
+        next.holdMs = holdMs;
+      }
+      if (typeof eotThreshold === "number" && eotThreshold >= 0.5 && eotThreshold <= 0.9) {
+        next.eotThreshold = eotThreshold;
+      }
+      if (Array.isArray(keyterms)) {
+        next.keyterms = keyterms
+          .filter((term): term is string => typeof term === "string")
+          .map((term) => term.trim())
+          .filter((term) => term !== "");
+      }
+      const fluxChanged =
+        next.eotThreshold !== settings.eotThreshold ||
+        next.keyterms.join("\n") !== settings.keyterms.join("\n");
+      if (!fluxChanged && next.holdMs === settings.holdMs) return;
+      settings = next;
+      if (fluxChanged) tuneFlux();
+      changed();
+    },
+    setDeepgramKey(key) {
+      const trimmed = key.trim();
+      if (trimmed === "") return;
+      keys.setDeepgramKey(trimmed);
       changed();
     },
     viewModel,
@@ -735,4 +946,13 @@ function title(record: SessionRecord): string {
   const cut = first.slice(0, TITLE_LENGTH);
   const space = cut.lastIndexOf(" ");
   return `${space > 0 ? cut.slice(0, space) : cut}…`;
+}
+
+/** The words said before "go ahead", without the punctuation that led into it. */
+function beforeGoAhead(words: string, goAhead: RegExpMatchArray): string {
+  return words.slice(0, goAhead.index).replace(/[\s,;:-]+$/, "");
+}
+
+function join(before: string, after: string): string {
+  return before === "" ? after : after === "" ? before : `${before} ${after}`;
 }

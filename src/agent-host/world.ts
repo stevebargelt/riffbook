@@ -1,18 +1,19 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
-// agent host that reads the clock, the environment and the owner's files. Speech, turn
-// events, the issue tracker and the prototype runner are not built yet: each does nothing
-// until the ticket that brings it.
+// agent host that reads the clock, the console, the environment, the network and the
+// owner's files. Speech, the issue tracker and the prototype runner are not built yet:
+// each does nothing until the ticket that brings it.
 
 import { execFile, execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { Clock, SessionAdapters } from "../engine/adapters";
+import type { Clock, Keys, SessionAdapters } from "../engine/adapters";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
 import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
+import { fluxTurnEvents } from "./flux";
 import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
@@ -74,10 +75,53 @@ function installedPlugins(): string | null {
   }
 }
 
+/** The owner's keys, in a file only they can read, in Riffbook's app data (never the repo). */
+function fileKeys(file: string): Keys & { deepgramKey(): string | undefined } {
+  const read = (): Record<string, string> => {
+    try {
+      return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  return {
+    deepgramKey: () => read().deepgram || undefined,
+    hasDeepgramKey: () => Boolean(read().deepgram),
+    setDeepgramKey(key) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ ...read(), deepgram: key }), { mode: 0o600 });
+      chmodSync(file, 0o600);
+    },
+  };
+}
+
+/** App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`. */
 export function realAdapters(): SessionAdapters {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
+  const storedKeys = fileKeys(path.join(appDataDir, "keys.json"));
+  const turnEvents = fluxTurnEvents({
+    openSocket(url, protocols, on) {
+      const socket = new WebSocket(url, protocols);
+      socket.binaryType = "arraybuffer";
+      socket.onopen = () => on.open();
+      socket.onmessage = (event) => on.message(event.data);
+      socket.onclose = () => on.close();
+      socket.onerror = () => on.error();
+      return socket;
+    },
+    deepgramKey: storedKeys.deepgramKey,
+    log: (message) => console.error(message),
+    now: () => systemClock.now(),
+  });
+  const keys: Keys = {
+    hasDeepgramKey: storedKeys.hasDeepgramKey,
+    setDeepgramKey(key) {
+      storedKeys.setDeepgramKey(key);
+      turnEvents.keyChanged();
+    },
+  };
   // The home repo, whose AGENTS.md lists every Project in its `## Apps` list.
   const homeRepo = path.join(codeDir, "home");
   return {
@@ -93,7 +137,8 @@ export function realAdapters(): SessionAdapters {
       create: newProjectCreator({ codeDir, homeDir: home(), homeRepo, gh }),
     },
     appData: fileAppData(appDataDir),
-    turnEvents: { subscribe: () => () => {} },
+    turnEvents,
+    keys,
     speech: { speak: () => {}, stop: () => {} },
     // Jobs still run in the owner's home folder, with read-only tools, not in the Session's Project.
     jobs: sdkJobs({

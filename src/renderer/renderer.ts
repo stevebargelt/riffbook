@@ -1,5 +1,6 @@
 // Draws the screens from the view model the agent host sends, and sends what the owner does
-// back. It never sees raw agent events, and sets all text as text, never as HTML.
+// back: moves between screens, typed turns, mic audio, mic controls, voice settings and their
+// Deepgram key. It never sees raw agent events, and sets all text as text, never as HTML.
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
 import type { JobView, QuestionView, Screen, SessionSummary, ViewModel } from "../engine/view-model";
@@ -20,10 +21,22 @@ const projectName = byId<HTMLHeadingElement>("project-name");
 const sessionList = byId<HTMLUListElement>("session-list");
 const noSessions = byId<HTMLParagraphElement>("no-sessions");
 const transcript = byId<HTMLOListElement>("transcript");
+const liveLine = byId<HTMLParagraphElement>("live");
 const form = byId<HTMLFormElement>("turn-form");
 const textBox = byId<HTMLTextAreaElement>("turn-text");
 const sendButton = form.querySelector("button") as HTMLButtonElement;
 const notice = byId<HTMLParagraphElement>("notice");
+const micState = byId<HTMLSpanElement>("mic-state");
+const micStart = byId<HTMLButtonElement>("mic-start");
+const micMute = byId<HTMLButtonElement>("mic-mute");
+const holdMode = byId<HTMLInputElement>("mic-hold-mode");
+const talkButton = byId<HTMLButtonElement>("mic-talk");
+const keyForm = byId<HTMLFormElement>("key-form");
+const keyBox = byId<HTMLInputElement>("deepgram-key");
+const keyLabel = byId<HTMLLabelElement>("key-label");
+const holdBox = byId<HTMLInputElement>("hold");
+const thresholdBox = byId<HTMLInputElement>("threshold");
+const keytermsBox = byId<HTMLInputElement>("keyterms");
 const newProjectForm = byId<HTMLFormElement>("new-project-form");
 const newProjectName = byId<HTMLInputElement>("new-project-name");
 const newProjectWhat = byId<HTMLInputElement>("new-project-what");
@@ -35,12 +48,21 @@ const tabs = [
   { tab: byId("tab-activity"), panel: byId("activity") },
 ];
 
-let engine: MessagePort | undefined;
 /** The folder on the adopt screen, for its "Open the Project" button. */
 let adoptPath = "";
+/** The talk key for hold-to-talk, when the focus is not in a text field. */
+const TALK_KEY = "`";
 /** The kind of screen last drawn, to tell arriving on a screen from redrawing it. */
 let shown: Screen["kind"] | undefined;
 
+let engine: MessagePort | undefined;
+let current: ViewModel | undefined;
+let capturing = false;
+/** Why the mic could not start, shown until it does. */
+let micError: string | undefined;
+
+// Audio frames are copied, not transferred: 2.5 KB each, and a port to a utilityProcess
+// is only sure to carry MessagePorts in its transfer list.
 const send = (message: RendererMessage) => engine?.postMessage(message);
 
 window.addEventListener("message", (event) => {
@@ -54,7 +76,9 @@ window.addEventListener("message", (event) => {
   };
 });
 
-function render({ screen }: ViewModel): void {
+function render(viewModel: ViewModel): void {
+  current = viewModel;
+  const { screen } = viewModel;
   for (const [kind, element] of Object.entries(screens)) element.hidden = kind !== screen.kind;
   renderCrumbs(screen);
   const arrived = shown !== screen.kind;
@@ -75,7 +99,7 @@ function render({ screen }: ViewModel): void {
     case "adopt":
       return renderAdopt(screen);
     case "session":
-      return renderSession(screen);
+      return renderSession(screen, viewModel.voice);
   }
 }
 
@@ -184,7 +208,7 @@ function renderAdopt(screen: Extract<Screen, { kind: "adopt" }>): void {
   byId("adopt-output").textContent = adopted?.output ?? "";
 }
 
-function renderSession(screen: Extract<Screen, { kind: "session" }>): void {
+function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: ViewModel["voice"]): void {
   const atBottom = transcript.scrollTop + transcript.clientHeight >= transcript.scrollHeight - 4;
   transcript.replaceChildren(
     ...screen.interview.entries.map((entry) => {
@@ -195,10 +219,36 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>): void {
     }),
   );
   if (atBottom) transcript.scrollTop = transcript.scrollHeight;
+  liveLine.textContent = screen.interview.live;
   textBox.disabled = sendButton.disabled = screen.session.readOnly;
   textBox.placeholder = screen.session.readOnly
     ? "This Session is Done: its transcript can be read, not added to."
     : "Type a turn… (Enter sends, Shift-Enter for a new line)";
+
+  const { mic, settings, hasDeepgramKey } = voice;
+  micState.textContent = screen.session.readOnly
+    ? "Mic off: this Session is Done"
+    : !capturing
+      ? (micError ?? "Mic off")
+      : !hasDeepgramKey
+        ? "No Deepgram key"
+        : mic.muted
+          ? "Mic muted"
+          : mic.live
+            ? "Listening"
+            : "Hold to talk";
+  micState.classList.toggle("live", capturing && hasDeepgramKey && mic.live);
+  micStart.hidden = capturing;
+  micMute.setAttribute("aria-pressed", String(mic.muted));
+  micMute.textContent = mic.muted ? "Unmute" : "Mute";
+  holdMode.checked = mic.mode === "hold-to-talk";
+  talkButton.hidden = mic.mode !== "hold-to-talk";
+  talkButton.setAttribute("aria-pressed", String(mic.holding));
+  keyLabel.textContent = hasDeepgramKey ? "Deepgram key (saved)" : "Deepgram key";
+  const editing = document.activeElement;
+  if (editing !== holdBox) holdBox.value = String(settings.holdMs / 1000);
+  if (editing !== thresholdBox) thresholdBox.value = String(settings.eotThreshold);
+  if (editing !== keytermsBox) keytermsBox.value = settings.keyterms.join(", ");
 
   notice.hidden = screen.interview.notice === null;
   notice.textContent = screen.interview.notice ?? "";
@@ -280,6 +330,79 @@ for (const { tab, panel } of tabs) {
   });
 }
 
+// ---- the mic: 16 kHz mono, echo-cancelled, 80 ms linear16 frames from the worklet ----
+
+async function startMic(): Promise<void> {
+  if (capturing) return;
+  let stream: MediaStream | undefined;
+  let context: AudioContext | undefined;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    });
+    context = new AudioContext({ sampleRate: 16_000 });
+    await context.audioWorklet.addModule("mic-worklet.js");
+    const frames = new AudioWorkletNode(context, "mic-frames");
+    frames.port.onmessage = (event: MessageEvent<ArrayBuffer>) => send({ type: "audio", frame: event.data });
+    context.createMediaStreamSource(stream).connect(frames);
+    await context.resume();
+    capturing = true;
+    micError = undefined;
+  } catch (error) {
+    // A half-started mic is let go, so "Start mic" does not leave one open per try.
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    void context?.close();
+    micError = `Mic unavailable: ${(error as Error).message}`;
+    micState.textContent = micError;
+  }
+  if (current) render(current);
+}
+
+micStart.addEventListener("click", () => void startMic());
+micMute.addEventListener("click", () => send({ type: "mic", change: { muted: !current?.voice.mic.muted } }));
+holdMode.addEventListener("change", () =>
+  send({ type: "mic", change: { mode: holdMode.checked ? "hold-to-talk" : "open", holding: false } }),
+);
+
+const holding = (on: boolean) => {
+  if (current?.voice.mic.holding !== on) send({ type: "mic", change: { holding: on } });
+};
+talkButton.addEventListener("pointerdown", () => holding(true));
+talkButton.addEventListener("pointerup", () => holding(false));
+talkButton.addEventListener("pointerleave", () => holding(false));
+const inTextField = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+window.addEventListener("keydown", (event) => {
+  if (event.key === TALK_KEY && current?.voice.mic.mode === "hold-to-talk" && !inTextField(event.target)) {
+    event.preventDefault();
+    if (!event.repeat) holding(true);
+  }
+});
+window.addEventListener("keyup", (event) => {
+  if (event.key === TALK_KEY) holding(false);
+});
+window.addEventListener("blur", () => holding(false));
+
+// ---- settings and the key ----
+
+keyForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (keyBox.value.trim() === "") return;
+  send({ type: "deepgram-key", key: keyBox.value });
+  keyBox.value = "";
+});
+holdBox.addEventListener("change", () =>
+  send({ type: "settings", change: { holdMs: Math.round(Number(holdBox.value) * 1000) } }),
+);
+thresholdBox.addEventListener("change", () =>
+  send({ type: "settings", change: { eotThreshold: Number(thresholdBox.value) } }),
+);
+keytermsBox.addEventListener("change", () =>
+  send({ type: "settings", change: { keyterms: keytermsBox.value.split(",") } }),
+);
+
+// ---- typed turns ----
+
 function sendTurn(): void {
   const text = textBox.value;
   if (!engine || text.trim() === "") return;
@@ -312,3 +435,6 @@ textBox.addEventListener("keydown", (event) => {
     sendTurn();
   }
 });
+
+// The mic is open for the whole sitting; "Start mic" is there if the system blocks it now.
+void startMic();
