@@ -27,6 +27,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { KeyValues } from "../engine/adapters";
+import { outsideAsar } from "../shared/asar";
 import {
   APP_DATA_ENV,
   BUILD_NOTICE,
@@ -118,7 +119,8 @@ function startPrototype(host: UtilityProcess, id: unknown, folder: string, PATH:
   stopPrototypeServer(id);
   let world;
   try {
-    const srt = createRequire(__filename).resolve("@anthropic-ai/sandbox-runtime/dist/cli.js");
+    // Run from outside app.asar: srt hands files it finds beside itself to other programs.
+    const srt = outsideAsar(createRequire(__filename).resolve("@anthropic-ai/sandbox-runtime/dist/cli.js"));
     world = sandboxWorld({ node: process.execPath, srt });
   } catch (error) {
     host.postMessage({
