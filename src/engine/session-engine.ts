@@ -309,9 +309,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (!sitting.questions.some((q) => q.id === sitting.suggestion)) sitting.suggestion = null;
   };
 
-  /** Withdraws the Conductor's suggestion to switch, if it has not been asked yet. */
+  /** Withdraws the Conductor's suggestion to switch, asked or not: the pin it was about is gone. */
   const withdrawSuggestion = (sitting: Sitting) => {
-    sitting.questions = sitting.questions.filter((q) => q.asked || q.id !== sitting.suggestion);
+    sitting.questions = sitting.questions.filter((q) => q.id !== sitting.suggestion);
     sitting.suggestion = null;
   };
 
@@ -372,8 +372,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (!live() || role !== "background") return;
         end(sitting, job, "finished", `Finished: ${spoken}`);
         sitting.unsaid.push(`${shortName(skill)} finished "${purpose}": ${spoken}`);
-        // The gap after the owner's turn is still open: announce it there.
-        if (sitting.owed) sayFinished(record, sitting);
+        // The gap after the owner's turn is still open, and they have not started talking again:
+        // announce it there.
+        if (sitting.owed && !talking) sayFinished(record, sitting);
         changed();
       },
       failed(failure) {
@@ -532,7 +533,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           };
           sitting.questions.push(suggestion);
           sitting.suggestion = suggestion.id;
-          askNext(record, sitting);
+          // Not asked now: the Interviewer's questions for this gap, blocking ones among them, come first.
           changed();
           return {
             ok: false,
@@ -580,9 +581,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (!live()) return gone;
         const refused = routing();
         if (refused) return { ok: false, error: refused };
+        // A Job that finished since the last gap is announced first, with what it found.
+        sayFinished(record, sitting);
         say(record, "agent", statusLine(sitting));
-        // The status names every finished Job: none is announced again.
-        sitting.unsaid = [];
         return done();
       },
       text(delta) {

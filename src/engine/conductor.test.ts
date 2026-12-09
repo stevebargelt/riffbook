@@ -617,6 +617,86 @@ describe("status and finished Jobs", () => {
     expect(agentLines().filter((line) => line.startsWith("research finished"))).toHaveLength(1);
   });
 
+  it("announces a Job that finished after the gap closed before the status, so its finding is still said", () => {
+    const { engine, fakes, conductor, agentLines } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
+
+    expect(conductor().status()).toEqual({ ok: true });
+    expect(agentLines().slice(-2)).toEqual([
+      'research finished "research: soil sensors": Capacitive ones.',
+      'grilling is interviewing you. Nothing is running in the background. Finished: research for "research: soil sensors".',
+    ]);
+    engine.typedTurn("Good");
+    expect(agentLines().filter((line) => line.startsWith("research finished"))).toHaveLength(1);
+  });
+
+  it("keeps a finished Job's line for the next gap when the owner has started talking again", () => {
+    const { engine, fakes, conductor, agentLines } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
+    expect(agentLines()).toEqual([]);
+
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "Just me" });
+    engine.typedTurn("Just me");
+    expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
+  });
+
+  it("leaves the gap's question to the Interviewer: a suggestion queued while the gap is open is not asked ahead of it", () => {
+    const { engine, fakes, conductor, agentLines } = setUp();
+    conductor().pin({ skill: null, line: "" });
+    conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
+    expect(agentLines()).toEqual([]);
+
+    fakes.jobs.started[0]!.calls.ask({ ...question("Is this for you alone?"), tag: "blocking" });
+    expect(agentLines()).toEqual(["Is this for you alone?"]);
+    expect(session(engine).work.questions.queued.map((q) => q.spoken)).toEqual([
+      "You pinned grilling; switch to wayfinder for this? I'd switch.",
+    ]);
+  });
+
+  it("drops an asked suggestion once the pin it was about is released", () => {
+    const { engine, fakes, conductor, agentLines } = setUp();
+    fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    conductor().pin({ skill: null, line: "" });
+    conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
+    const suggestion = "You pinned grilling; switch to wayfinder for this? I'd switch.";
+    engine.typedTurn("Just me");
+    expect(agentLines().at(-1)).toBe(suggestion);
+
+    conductor().unpin();
+    const { questions } = session(engine).work;
+    expect([...questions.asked, ...questions.queued].map((q) => q.spoken)).not.toContain(suggestion);
+  });
+
+  it("drops a failed Conductor's suggestion: the fresh Conductor is not told of it", () => {
+    const { engine, fakes, conductor } = setUp();
+    fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    conductor().pin({ skill: null, line: "" });
+    conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
+    conductor().failed({ kind: "error", message: "the process exited" });
+
+    expect(session(engine).work.questions.queued).toEqual([]);
+    engine.typedTurn("still there?");
+    expect(fakes.jobs.conductor().turns.at(-1)).not.toContain("Your suggestion");
+  });
+
+  it("withdraws an unasked suggestion when the owner's own word switches the Interviewer", () => {
+    const { engine, fakes, conductor, interviewers } = setUp();
+    fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
+    conductor().pin({ skill: null, line: "" });
+    conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
+    expect(session(engine).work.questions.queued).toHaveLength(1);
+
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Sketching, as you asked.", byOwner: true });
+    expect(interviewers().map((job) => job.spec.skill)).toEqual([PROTOTYPE]);
+    expect(session(engine).work.questions.queued).toEqual([]);
+    engine.typedTurn("ok");
+    expect(fakes.jobs.conductor().turns.at(-1)).not.toContain("Your suggestion");
+  });
+
   it("gives no status while the owner is talking", () => {
     const { fakes, conductor, agentLines } = setUp();
     fakes.turnEvents.emit({ type: "StartOfTurn" });
