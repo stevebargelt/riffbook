@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   claudeExecutableOutsideAsar,
+  CONDUCTOR_PROMPT,
   jobEnv,
   jobPlugins,
   missingJobPlugins,
@@ -141,5 +142,14 @@ describe("the voice contract", () => {
     expect(VOICE_CONTRACT).toContain("mcp__riff__drop");
     expect(VOICE_CONTRACT).toContain("call mcp__riff__thinking FIRST");
     expect(VOICE_CONTRACT).toContain("then call mcp__riff__reply");
+  });
+});
+
+describe("the Conductor's prompt", () => {
+  it("takes the owner's overrides in plain words, typed or spoken and misheard, with by_owner true", () => {
+    expect(CONDUCTOR_PROMPT).toContain('"let\'s grill this instead" switches, "stop the research" stops');
+    expect(CONDUCTOR_PROMPT).toContain('"don\'t switch" pins (mcp__riff__pin)');
+    expect(CONDUCTOR_PROMPT).toContain("Set by_owner to true only for these.");
+    expect(CONDUCTOR_PROMPT).toContain("Most turns are spoken and transcribed");
   });
 });
