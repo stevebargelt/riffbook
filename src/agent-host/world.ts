@@ -143,7 +143,12 @@ function keyStore(saved: KeyValues, canSave: boolean): Keys {
 export function realWorld(
   savedKeys: KeyValues,
   canSaveKeys: boolean,
-): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
+): {
+  adapters: SessionAdapters;
+  speechPlayer: SpeechPlayer;
+  /** The console, for what the owner never sees. */
+  log: (message: string) => void;
+} {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
@@ -242,7 +247,7 @@ export function realWorld(
       },
     },
   };
-  return { adapters, speechPlayer: voice };
+  return { adapters, speechPlayer: voice, log: (message) => console.error(message) };
 }
 
 /** Riffbook's prototype template, which the build copies beside the agent host's bundle. */

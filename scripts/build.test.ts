@@ -22,6 +22,7 @@ import { sessionWindowOptions } from "../src/main/window-options";
 import type { ViewModel } from "../src/engine/view-model";
 import {
   APP_DATA_ENV,
+  BUILD_NOTICE,
   CHOOSE_FOLDER,
   ENGINE_PORT,
   FOLDER_CHOSEN,
@@ -1035,6 +1036,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
       kind: "project",
       project: { name: "plants", path: path.join(code, "plants") },
       sessions: [],
+      building: [],
     });
   });
 
@@ -1048,7 +1050,8 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
       path.join(bin, "gh"),
       '#!/bin/sh\necho "$1 $2 $3 in $PWD" >> "$HOME/gh.log"\n' +
         'if [ "$1 $2" = "issue create" ]; then n=$(grep -c "issue create" "$HOME/gh.log"); echo "https://github.com/owner/plants/issues/$n"; fi\n' +
-        'if [ "$1" = "api" ] && [ "$2" != "--method" ]; then echo 900; fi\n',
+        'if [ "$1" = "api" ] && [ "$2" != "--method" ]; then echo 900; fi\n' +
+        'if [ "$1 $2" = "issue view" ]; then echo \'{"url":"https://github.com/owner/plants/issues/2","state":"OPEN","stateReason":"","labels":[{"name":"ready-for-agent"}],"closedByPullRequestsReferences":[]}\'; fi\n',
       { mode: 0o755 },
     );
     const shell = path.join(tempDir("riffbook-shell-"), "zsh");
@@ -1098,6 +1101,8 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     });
     port.receive({ type: "confirm", id: lastViewModel().work.confirms[0]!.id });
     await until((work) => work.tickets.length === 1);
+    // Released in the open Session: the build is followed from here, the Ticket read at once.
+    await until((work) => work.build[0]?.url === "https://github.com/owner/plants/issues/2");
 
     const plants = path.join(home, "code", "plants");
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
@@ -1107,6 +1112,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
         `api repos/{owner}/{repo}/issues/2 --jq in ${plants}`,
         `api --method POST in ${plants}`,
         `issue edit 2 in ${plants}`,
+        `issue view 2 in ${plants}`,
         "",
       ].join("\n"),
     );
@@ -1256,6 +1262,91 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
   });
 });
 
+describe("following the build", () => {
+  it("the main process shows each notice the agent host sends as a macOS notification", async () => {
+    const { forks, notifications } = await runMain();
+    const host = forks[0]!;
+
+    host.emit("message", {
+      type: BUILD_NOTICE,
+      title: "Ticket 2 needs you",
+      body: "plants: Remind me to water",
+    });
+    host.emit("message", {
+      type: BUILD_NOTICE,
+      title: "Plant reminders is built",
+      body: "plants: every Ticket has merged",
+    });
+
+    expect(notifications).toEqual([
+      { title: "Ticket 2 needs you", body: "plants: Remind me to water" },
+      { title: "Plant reminders is built", body: "plants: every Ticket has merged" },
+    ]);
+  });
+
+  it("the agent host reads a Building Session's Tickets with the owner's gh at start, and sends the main process what needs the owner", async () => {
+    const home = tempDir("riffbook-home-");
+    const plants = path.join(home, "code", "plants");
+    mkdirSync(path.join(plants, ".git"), { recursive: true });
+    writeHomeAgents(home, "## Apps\n\n- plants: `~/code/plants`\n");
+    const appData = tempDir("riffbook-appdata-");
+    const records = path.join(appData, "projects", encodeURIComponent(plants));
+    mkdirSync(records, { recursive: true });
+    writeFileSync(
+      path.join(records, "1.json"),
+      JSON.stringify({
+        id: "1",
+        projectPath: plants,
+        state: "Building",
+        startedAt: Date.UTC(2026, 11, 9, 15),
+        playbook: "discovery",
+        jobs: [],
+        transcript: [],
+        spec: { number: 1, title: "Plant reminders", body: "Plants die." },
+        tickets: [{ number: 2, title: "Remind me to water", released: true }],
+      }),
+    );
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for gh: Ticket #2 is open, labelled needs-owner, with no pull request.
+    writeFileSync(
+      path.join(bin, "gh"),
+      '#!/bin/sh\necho "$1 $2 $3 in $PWD" >> "$HOME/gh.log"\n' +
+        'if [ "$1 $2" = "issue view" ]; then echo \'{"url":"https://github.com/owner/plants/issues/2","state":"OPEN","stateReason":"","labels":[{"name":"needs-owner"}],"closedByPullRequestsReferences":[]}\'; fi\n',
+      { mode: 0o755 },
+    );
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+
+    const host = runAgentHost({ appData, env: { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" } });
+
+    await vi.waitFor(() =>
+      expect(host.toParent).toEqual([
+        { type: BUILD_NOTICE, title: "Ticket 2 needs you", body: "plants: Remind me to water" },
+      ]),
+    );
+    expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(`issue view 2 in ${plants}\n`);
+  });
+
+  it("the Session window opens the Build tab's GitHub links in the owner's browser, and no window of its own", async () => {
+    const { openHandlers, opened } = await runMain();
+    const [handler] = openHandlers;
+    expect(openHandlers).toHaveLength(1);
+
+    expect(handler!({ url: "https://github.com/owner/plants/issues/2" })).toEqual({ action: "deny" });
+    expect(handler!({ url: "https://github.com.evil.example/x" })).toEqual({ action: "deny" });
+    expect(handler!({ url: "http://github.com/owner/plants/pull/9" })).toEqual({ action: "deny" });
+    expect(handler!({ url: "file:///etc/passwd" })).toEqual({ action: "deny" });
+
+    expect(opened).toEqual(["https://github.com/owner/plants/issues/2"]);
+  });
+});
+
 describe("the main process runs each prototype's dev server, sandboxed", () => {
   /** Stands in for `node:child_process`: records each spawn, whose output and exit the test makes. */
   function standInSpawn() {
@@ -1382,8 +1473,24 @@ async function runMain(
   const loadHandlers: Array<() => void> = [];
   const forks: FakeFork[] = [];
   const dialogs: Array<{ title?: string; properties?: string[] }> = [];
+  const notifications: Array<{ title: string; body: string }> = [];
+  const opened: string[] = [];
+  const openHandlers: Array<(details: { url: string }) => { action: string }> = [];
   let channels = 0;
   const electron = {
+    Notification: class {
+      static isSupported = () => true;
+      constructor(private readonly options: { title: string; body: string }) {}
+      show() {
+        notifications.push(this.options);
+      }
+    },
+    shell: {
+      openExternal: (url: string) => {
+        opened.push(url);
+        return Promise.resolve();
+      },
+    },
     app: {
       whenReady: () => Promise.resolve(),
       on: () => {},
@@ -1433,6 +1540,8 @@ async function runMain(
       webContents = {
         on: (event: string, handler: () => void) => event === "did-finish-load" && loadHandlers.push(handler),
         postMessage: (...args: unknown[]) => pagePosts.push(args),
+        setWindowOpenHandler: (handler: (details: { url: string }) => { action: string }) =>
+          openHandlers.push(handler),
       };
       loadFile = () => Promise.resolve();
     },
@@ -1451,11 +1560,12 @@ async function runMain(
       // Where the bundle sits in the repo, so it finds the packages in node_modules.
       __filename: path.join(root, "dist", "main.js"),
       setImmediate,
+      URL,
     },
     standIns,
   );
   await Promise.resolve();
-  return { hostPosts, pagePosts, loadHandlers, forks, dialogs };
+  return { hostPosts, pagePosts, loadHandlers, forks, dialogs, notifications, opened, openHandlers };
 }
 
 /** A home folder whose `~/.claude/plugins/installed_plugins.json` lists the given plugins. */

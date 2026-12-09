@@ -86,8 +86,16 @@ export interface ConfirmView {
 export type Screen =
   /** The Project picker, listing the apps in home's `AGENTS.md`: Riffbook opens here. */
   | { kind: "projects"; projects: ProjectRef[] }
-  /** A Project's home: its Sessions, newest first. */
-  | { kind: "project"; project: ProjectRef; sessions: SessionSummary[] }
+  /**
+   * A Project's home: its Sessions, newest first, and "Building now": each of them that is
+   * Building, newest first, with its Build rows as the Build tab shows them.
+   */
+  | {
+      kind: "project";
+      project: ProjectRef;
+      sessions: SessionSummary[];
+      building: Array<{ id: string; title: string; rows: BuildRow[] }>;
+    }
   /**
    * "New project…": the owner names the repo and says what it is, then confirms on screen.
    * `confirm` is set once both are good, with where it will be cloned and what it is; `creating`

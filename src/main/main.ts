@@ -2,14 +2,17 @@
 // a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
 // app data lives (Electron's userData folder, which also holds the owner's saved keys, which it
 // alone can decrypt and hands the agent host over its port), shows the
-// "Adopt repo…" folder dialog for it, and runs the prototypes' dev servers it asks for, each sandboxed.
+// "Adopt repo…" folder dialog for it, runs the prototypes' dev servers it asks for, each sandboxed,
+// shows the build's notices as macOS notifications, and opens the Build tab's GitHub links in the browser.
 
 import {
   app,
   BrowserWindow,
   dialog,
   MessageChannelMain,
+  Notification,
   safeStorage,
+  shell,
   utilityProcess,
   type UtilityProcess,
 } from "electron";
@@ -19,6 +22,7 @@ import * as path from "node:path";
 import type { KeyValues } from "../engine/adapters";
 import {
   APP_DATA_ENV,
+  BUILD_NOTICE,
   CHOOSE_FOLDER,
   ENGINE_PORT,
   FOLDER_CHOSEN,
@@ -33,9 +37,12 @@ import {
 import { startPrototypeServer } from "./prototype-server";
 import { sandboxWorld } from "./sandbox";
 import { savedKeys } from "./saved-keys";
-import { sessionWindowOptions } from "./window-options";
+import { opensInBrowser, sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
+
+/** A message from the agent host, any of whose fields may be missing. */
+type FromHost = { [field in "type" | "id" | "folder" | "PATH" | "title" | "body" | "keys"]?: unknown } | null;
 
 /** The prototypes' dev servers the main process runs, by the agent host's id for each. */
 const prototypeServers = new Map<unknown, { stop(): void }>();
@@ -85,48 +92,45 @@ function startAgentHost(): UtilityProcess {
   }
   // First, before anything else: the agent host waits for it.
   host.postMessage({ type: SAVED_KEYS, keys: saved, canSave: keys.canSave() });
-  host.on(
-    "message",
-    (message: { type?: unknown; id?: unknown; folder?: unknown; PATH?: unknown; keys?: unknown } | null) => {
-      if (message?.type === SAVE_KEYS && typeof message.keys === "object" && message.keys !== null) {
-        try {
-          saved = keys.save(message.keys as Record<string, string>);
-        } catch (error) {
-          console.error("Riffbook could not save the keys", error);
-        }
-        // Always answer with what is saved, so a save that failed does not show as saved.
-        host.postMessage({ type: SAVED_KEYS, keys: saved, canSave: keys.canSave() });
-        return;
+  host.on("message", (message: FromHost) => {
+    if (message?.type === SAVE_KEYS && typeof message.keys === "object" && message.keys !== null) {
+      try {
+        saved = keys.save(message.keys as Record<string, string>);
+      } catch (error) {
+        console.error("Riffbook could not save the keys", error);
       }
-      if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
-        startPrototype(
-          host,
-          message.id,
-          message.folder,
-          typeof message.PATH === "string" ? message.PATH : "",
-        );
-        return;
-      }
-      if (message?.type === PROTOTYPE_STOP) {
-        prototypeServers.get(message.id)?.stop();
-        prototypeServers.delete(message.id);
-        return;
-      }
-      if (message?.type !== CHOOSE_FOLDER) return;
-      const options = { title: "Adopt repo", properties: ["openDirectory" as const] };
-      const window = BrowserWindow.getFocusedWindow();
-      // Always answer, with no folder when the dialog fails, so the agent host never waits forever.
-      void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
-        .then(
-          (result) => (result.canceled ? undefined : result.filePaths[0]),
-          (error: unknown) => {
-            console.error("Riffbook could not show the Adopt repo dialog", error);
-            return undefined;
-          },
-        )
-        .then((folder) => host.postMessage({ type: FOLDER_CHOSEN, id: message.id, path: folder }));
-    },
-  );
+      // Always answer with what is saved, so a save that failed does not show as saved.
+      host.postMessage({ type: SAVED_KEYS, keys: saved, canSave: keys.canSave() });
+      return;
+    }
+    if (message?.type === BUILD_NOTICE && typeof message.title === "string") {
+      const body = typeof message.body === "string" ? message.body : "";
+      if (Notification.isSupported()) new Notification({ title: message.title, body }).show();
+      return;
+    }
+    if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
+      startPrototype(host, message.id, message.folder, typeof message.PATH === "string" ? message.PATH : "");
+      return;
+    }
+    if (message?.type === PROTOTYPE_STOP) {
+      prototypeServers.get(message.id)?.stop();
+      prototypeServers.delete(message.id);
+      return;
+    }
+    if (message?.type !== CHOOSE_FOLDER) return;
+    const options = { title: "Adopt repo", properties: ["openDirectory" as const] };
+    const window = BrowserWindow.getFocusedWindow();
+    // Always answer, with no folder when the dialog fails, so the agent host never waits forever.
+    void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+      .then(
+        (result) => (result.canceled ? undefined : result.filePaths[0]),
+        (error: unknown) => {
+          console.error("Riffbook could not show the Adopt repo dialog", error);
+          return undefined;
+        },
+      )
+      .then((folder) => host.postMessage({ type: FOLDER_CHOSEN, id: message.id, path: folder }));
+  });
   host.on("exit", (code) => {
     // Its prototypes went with it.
     stopPrototypeServers();
@@ -138,6 +142,11 @@ function startAgentHost(): UtilityProcess {
 
 function openSessionWindow(): void {
   const window = new BrowserWindow(sessionWindowOptions(path.join(__dirname, "preload.js")));
+  // No page opens a window of Riffbook's: a GitHub link opens in the owner's browser, anything else nowhere.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (opensInBrowser(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
 
   // A fresh channel on every load, so a reloaded renderer is linked again.
   window.webContents.on("did-finish-load", () => {

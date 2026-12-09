@@ -50,3 +50,9 @@ export const SAVED_KEYS = "saved-keys";
 
 /** Agent host to main process: `{ type: SAVE_KEYS, keys }`, keys entered in Voice settings. */
 export const SAVE_KEYS = "save-keys";
+
+// Following the build: the agent host checks GitHub and the main process, which owns the Mac's
+// notifications, shows what it finds.
+
+/** Agent host to main process: `{ type: BUILD_NOTICE, title, body }`, one macOS notification. */
+export const BUILD_NOTICE = "build-notice";
