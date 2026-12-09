@@ -11,7 +11,7 @@ import type { Screen } from "./view-model";
 
 const DISCOVERY = parsePlaybook(discovery);
 const GRILLING = "mattpocock-skills:grilling";
-const WAYFINDER = "stevieb-kit:wayfinder";
+const WAYFINDER = "mattpocock-skills:wayfinder";
 const PROTOTYPE = "mattpocock-skills:prototype";
 const RESEARCH = "mattpocock-skills:research";
 
@@ -67,6 +67,26 @@ describe("the Discovery Playbook file", () => {
       "Prototype",
       "Tickets",
       "Build",
+    ]);
+  });
+
+  it("names each Skill by the plugin that ships it: wayfinder ships in mattpocock-skills (#53)", () => {
+    expect(DISCOVERY.skills).toEqual([
+      GRILLING,
+      "mattpocock-skills:grill-with-docs",
+      "mattpocock-skills:wayfinder",
+      PROTOTYPE,
+      RESEARCH,
+      "mattpocock-skills:domain-modeling",
+      "mattpocock-skills:codebase-design",
+    ]);
+    expect(DISCOVERY.route.flatMap((step) => step.skills)).toEqual([
+      GRILLING,
+      "mattpocock-skills:grill-with-docs",
+      "mattpocock-skills:wayfinder",
+      "mattpocock-skills:domain-modeling",
+      PROTOTYPE,
+      "mattpocock-skills:wayfinder",
     ]);
   });
 
