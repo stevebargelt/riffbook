@@ -167,6 +167,8 @@ export type Screen =
         confirms: ConfirmView[];
         /** The Build tab, read-only: one row per Ticket released to the agent runner, oldest first. */
         build: BuildRow[];
+        /** The Project's dev URL, which the Build tab links: its deployed build. Null when it names none. */
+        devUrl: string | null;
       };
       /**
        * The Web view: the running prototypes whose dev server answers, oldest first. A rail while

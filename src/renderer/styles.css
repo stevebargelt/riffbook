@@ -508,6 +508,12 @@ body {
   border-bottom: 1px solid var(--line, #ddd);
 }
 
+.build-dev {
+  margin: 0;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+
 .build-row {
   display: flex;
   flex-wrap: wrap;
