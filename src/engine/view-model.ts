@@ -33,8 +33,8 @@ export interface JobView {
   /** The Skill it runs; the Conductor runs none. */
   skill: string | null;
   purpose: string;
-  status: "running" | "stopped" | "failed";
-  /** What happened to it, oldest first: started, changed course, stopped. */
+  status: "running" | "finished" | "stopped" | "failed";
+  /** What happened to it, oldest first: started, changed course, finished, stopped. */
   events: string[];
   /** Its text output, as it streams. */
   text: string;

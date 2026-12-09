@@ -42,6 +42,7 @@ const CONDUCTOR_TOOLS = [
   "mcp__riff__switch_interviewer",
   "mcp__riff__pin",
   "mcp__riff__unpin",
+  "mcp__riff__status",
 ];
 
 export function sdkJobs(world: JobWorld): Jobs {
@@ -81,7 +82,15 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
       ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
       : { type: "preset", preset: "claude_code" },
     mcpServers: { riff: riffServer(spec, calls) },
-    allowedTools: [...TOOLS, "Skill", "Read", "Glob", "Grep"],
+    allowedTools: [
+      ...TOOLS,
+      ...(spec.interviewer ? [] : ["mcp__riff__done"]),
+      "Skill",
+      "Read",
+      "Glob",
+      "Grep",
+    ],
+    skills: spec.skills,
   });
 }
 
@@ -92,6 +101,7 @@ function startConductorQuery(world: JobWorld, calls: ConductorCalls): Job {
     systemPrompt: CONDUCTOR_PROMPT,
     mcpServers: { riff: conductorServer(calls) },
     allowedTools: CONDUCTOR_TOOLS,
+    skills: [],
   });
 }
 
@@ -100,7 +110,7 @@ type QueryOptions = NonNullable<Parameters<typeof query>[0]["options"]>;
 function runQuery(
   world: JobWorld,
   calls: Pick<JobCalls, "text" | "failed">,
-  options: Pick<QueryOptions, "plugins" | "systemPrompt" | "mcpServers" | "allowedTools">,
+  options: Pick<QueryOptions, "plugins" | "systemPrompt" | "mcpServers" | "allowedTools" | "skills">,
 ): Job {
   const input = new TurnQueue();
   let closed = false;
@@ -205,6 +215,18 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
         },
       ) as unknown as (typeof tools)[number],
     );
+  } else {
+    tools.push(
+      tool(
+        "done",
+        "Call this once, when your stated purpose is done: `spoken` is ONE sentence of at most 25 words telling the owner what you found or made. It is said aloud at the next gap, and your Job then ends.",
+        { spoken: z.string() },
+        async (args) => {
+          calls.finished(args.spoken);
+          return said("announced at the next gap");
+        },
+      ) as unknown as (typeof tools)[number],
+    );
   }
   return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });
 }
@@ -245,6 +267,12 @@ function conductorServer(calls: ConductorCalls) {
       async (args) => answer(calls.pin({ skill: args.skill, line: args.line })),
     ),
     tool("unpin", "The owner releases the pin on the Interviewer.", {}, async () => answer(calls.unpin())),
+    tool(
+      "status",
+      'The owner asked how it\'s going ("how\'s it going?", "where are we?"): Riffbook tells them aloud where the Interviewer and each background Job stand.',
+      {},
+      async () => answer(calls.status()),
+    ),
   ];
   return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });
 }
