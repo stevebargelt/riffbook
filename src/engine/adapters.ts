@@ -104,6 +104,11 @@ export interface JobCalls {
   text(delta: string): void;
   /** The Job changes course because of something the owner said; shown in Activity. */
   changedCourse(why: string): void;
+  /**
+   * A background Job's stated purpose is done: `spoken` is the one sentence that tells the owner,
+   * said once at the next gap. The Job is then closed. Ignored from the Interviewer.
+   */
+  finished(spoken: string): void;
   /** The Job has stopped and will make no more calls. */
   failed(failure: JobFailure): void;
 }
@@ -116,6 +121,8 @@ export interface JobSpec {
   purpose: string;
   /** The Interviewer gets the voice contract appended to its system prompt. */
   interviewer: boolean;
+  /** The Skills the Job may use: the Playbook's allowed list, its own Skill among them. */
+  skills: string[];
 }
 
 /** One running Job (a long-lived Agent SDK query in streaming-input mode). */
@@ -146,13 +153,16 @@ export interface ConductorCalls {
   stopJob(job: { purpose: string; byOwner: boolean }): RouteResult;
   /**
    * Makes `skill` the Interviewer, announcing it with `line` before its first question.
-   * Refused while the Interviewer is pinned, unless the owner asked.
+   * Refused while the Interviewer is pinned, unless the owner asked; the first refusal of each
+   * pin queues the switch for the owner as one nice-to-know question.
    */
   switchInterviewer(to: { skill: string; line: string; byOwner: boolean }): RouteResult;
   /** The owner pins the current Interviewer (or `skill`, switching to it first). */
   pin(to: { skill: string | null; line: string }): RouteResult;
   /** The owner releases the pin. */
   unpin(): RouteResult;
+  /** The owner asked how it's going: Riffbook says where the Session's Jobs stand, now. */
+  status(): RouteResult;
   /** A piece of the Conductor's text output, for the Activity tab. */
   text(delta: string): void;
   /** The Conductor has stopped and will make no more calls. */
