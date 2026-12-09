@@ -65,6 +65,33 @@ export async function prototypeWorktree(
 }
 
 /**
+ * Commits everything its Job has written, changed or deleted in the worktree's `prototype` folder
+ * (what the template's `.gitignore` leaves out aside), if anything, as Riffbook's own commit for
+ * `purpose`, and pushes the branch to `origin`, so it also pushes what an earlier save could not.
+ * Rejects with git's reason when a step fails.
+ */
+export async function savePrototype(
+  git: RunGit,
+  worktree: PrototypeWorktree,
+  purpose: string,
+): Promise<void> {
+  const { path: folder, branch } = worktree;
+  await git(["add", "--all", "--", PROTOTYPE_FOLDER], folder);
+  const staged = await git(["diff", "--cached", "--name-only", "--", PROTOTYPE_FOLDER], folder);
+  if (staged.trim() !== "")
+    // Riffbook's own commit, so the Project's commit hooks (a linter, say) do not judge it.
+    await git(
+      ["commit", "--no-verify", "-m", `chore: ${oneLine(purpose)}, as the prototype's Job wrote it`],
+      folder,
+    );
+  await git(["push", "origin", branch], folder);
+}
+
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/**
  * Where the Session's prototype worktree is (or will be), `<worktreesDir>/<app>/riffbook-<session>`,
  * the prototype's folder in it, and its branch.
  */

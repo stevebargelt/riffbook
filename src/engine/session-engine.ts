@@ -564,7 +564,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     job.status = status;
     job.events.push(event);
     job.job.close();
-    job.prototype?.running.stop();
+    if (job.prototype) {
+      // What the Job wrote before it stopped lands on the branch too.
+      savePrototype(job);
+      job.prototype.running.stop();
+    }
     const unheard = sitting.questions.some(
       (q) => q.id === sitting.suggestion && q.owner === job.id && !q.asked,
     );
@@ -684,6 +688,25 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         changed();
         return { ok: true };
       },
+      turnEnded() {
+        if (!live() || !job.prototype) return;
+        savePrototype(job);
+      },
+      async screenshot() {
+        if (!job.prototype)
+          return { ok: false, error: "Only a prototype's Job can take a screenshot of it." };
+        if (!live() || job.prototype.url === null)
+          return {
+            ok: false,
+            error:
+              "No prototype is running in the Web view yet, so there is nothing to take a screenshot of.",
+          };
+        try {
+          return { ok: true, png: await job.prototype.running.screenshot() };
+        } catch (error) {
+          return { ok: false, error: `Could not take a screenshot of the prototype: ${errorText(error)}` };
+        }
+      },
       failed(failure) {
         if (!live()) return;
         const wasInterviewer = job === sitting.interviewer;
@@ -729,7 +752,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             pushedPrototype(record, branch);
             started.sendTurn(
               `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
-                "You cannot run commands there, so only write its files.",
+                "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
+                "Once it runs, your screenshot tool shows it as the Web view does.",
             );
           },
           ready(at) {
@@ -896,6 +920,17 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       work.busy = false;
     }
     await pushSpec(record);
+  };
+
+  /**
+   * Commits and pushes what a prototype Job has written, so its Session's branch holds it; a
+   * failure is told in the Job's Activity.
+   */
+  const savePrototype = (job: JobRecord) => {
+    job.prototype?.running.save().catch((error: unknown) => {
+      job.events.push(`Could not push the prototype: ${errorText(error)}`);
+      changed();
+    });
   };
 
   /** The prototype's worktree is pushed on `branch`: kept in the record, and linked from the Spec. */

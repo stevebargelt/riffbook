@@ -102,9 +102,12 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
   const folder =
     spec.writesPrototypeOf && prototypeWorktreeOf(world.prototypesDir, spec.writesPrototypeOf).prototype;
   const writes = folder
-    ? { tools: [`Edit(/${folder}/**)`, `Write(/${folder}/**)`], dirs: [world.prototypesDir] }
+    ? {
+        tools: [`Edit(/${folder}/**)`, `Write(/${folder}/**)`, "mcp__riff__screenshot"],
+        dirs: [world.prototypesDir],
+      }
     : { tools: [], dirs: undefined };
-  return runQuery(world, calls, {
+  return runQuery(world, calls, () => calls.turnEnded(), {
     plugins: jobPlugins(installedPlugins),
     systemPrompt: spec.interviewer
       ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
@@ -126,7 +129,7 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
 
 /** The Conductor runs no Skill and loads no plugins: it only routes, through its tools. */
 function startConductorQuery(world: JobWorld, calls: ConductorCalls): Job {
-  return runQuery(world, calls, {
+  return runQuery(world, calls, () => {}, {
     plugins: [],
     systemPrompt: CONDUCTOR_PROMPT,
     mcpServers: { riff: conductorServer(calls) },
@@ -137,9 +140,11 @@ function startConductorQuery(world: JobWorld, calls: ConductorCalls): Job {
 
 type QueryOptions = NonNullable<Parameters<typeof query>[0]["options"]>;
 
+/** Runs one query; `turnEnded` is called each time one of its turns ends without failing. */
 function runQuery(
   world: JobWorld,
   calls: Pick<JobCalls, "text" | "failed">,
+  turnEnded: () => void,
   options: Pick<
     QueryOptions,
     "plugins" | "systemPrompt" | "mcpServers" | "allowedTools" | "skills" | "additionalDirectories"
@@ -174,6 +179,7 @@ function runQuery(
         if (closed) break;
         const failure = turnFailure(message);
         if (failure) return fail(failure);
+        if (message.type === "result") turnEnded();
         const delta = textDelta(message);
         if (delta === undefined || (delta === BLOCK_BREAK && !wroteText)) continue;
         wroteText = true;
@@ -266,6 +272,21 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
       },
     ),
   ];
+  if (spec.writesPrototypeOf) {
+    tools.push(
+      tool(
+        "screenshot",
+        "See your prototype as the owner sees it in Riffbook's Web view: returns a PNG of its page now. Take one after your edits have had a moment to load.",
+        {},
+        async () => {
+          const shot = await calls.screenshot();
+          return shot.ok
+            ? { content: [{ type: "image" as const, data: shot.png, mimeType: "image/png" }] }
+            : { ...said(shot.error), isError: true };
+        },
+      ) as unknown as (typeof tools)[number],
+    );
+  }
   if (spec.interviewer) {
     tools.push(
       tool(

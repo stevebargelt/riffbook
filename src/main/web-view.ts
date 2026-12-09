@@ -34,6 +34,7 @@ export interface ViewLike {
       listener: (event: { url: string; preventDefault(): void }) => void,
     ): void;
     close(): void;
+    capturePage(): Promise<{ toPNG(): Buffer; isEmpty(): boolean }>;
   };
 }
 
@@ -47,6 +48,11 @@ export interface WebView {
   show(url: string, bounds: Rectangle): void;
   /** Hides the Web view, keeping its page as it is. */
   hide(): void;
+  /**
+   * A screenshot of the page, a base64 PNG, if the Web view is showing `url` now; undefined when
+   * it is not. Rejects when the page has drawn nothing yet.
+   */
+  capture(url: string): Promise<string> | undefined;
   /** Closes the page if it shows `url`: that prototype stopped. */
   drop(url: string): void;
   /**
@@ -59,6 +65,7 @@ export interface WebView {
 /** The Web view of one Session window; `makeView` makes the page, with `webViewOptions()`. */
 export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
   let shown: { view: ViewLike; url: string } | undefined;
+  let visible = false;
 
   function close(): void {
     if (!shown) return;
@@ -93,9 +100,18 @@ export function webView(window: WindowLike, makeView: () => ViewLike): WebView {
         shown = { view: open(url), url };
       }
       shown.view.setBounds(roundBounds(bounds));
+      visible = true;
     },
     hide() {
       shown?.view.setVisible(false);
+      visible = false;
+    },
+    capture(url) {
+      if (!shown || shown.url !== url || !visible) return undefined;
+      return shown.view.webContents.capturePage().then((image) => {
+        if (image.isEmpty()) throw new Error("the prototype's page has drawn nothing yet");
+        return image.toPNG().toString("base64");
+      });
     },
     drop(url) {
       if (shown?.url === url) close();

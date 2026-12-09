@@ -37,6 +37,18 @@ export const PROTOTYPE_READY = "prototype-ready";
 /** Main process to agent host: `{ type: PROTOTYPE_ERROR, id, message }`, for the prototype's Job. */
 export const PROTOTYPE_ERROR = "prototype-error";
 
+/**
+ * Agent host to main process: `{ type: PROTOTYPE_SCREENSHOT, id, shot }`, asking for a screenshot
+ * of the prototype as the Web view shows it; `shot` is the agent host's, one per screenshot.
+ */
+export const PROTOTYPE_SCREENSHOT = "prototype-screenshot";
+
+/**
+ * Main process to agent host: `{ type: PROTOTYPE_SCREENSHOT_TAKEN, id, shot, png }`, `png` a
+ * base64 PNG, or `{ …, error }` saying why there is none.
+ */
+export const PROTOTYPE_SCREENSHOT_TAKEN = "prototype-screenshot-taken";
+
 // The keys saved in Voice settings: only the main process can encrypt them (Electron's
 // `safeStorage`), so it reads them for the agent host and saves what the owner enters there.
 // They go over the parent port, never into an environment.

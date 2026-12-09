@@ -137,9 +137,21 @@ export interface JobCalls {
    * (`ready-for-agent`) once the owner confirms it on screen. Refused before the Spec is filed.
    */
   fileTicket(ticket: { title: string; body: string }): RouteResult;
+  /**
+   * The Job's turn has ended: a prototype Job's prototype is committed and pushed as it now is.
+   */
+  turnEnded(): void;
+  /**
+   * A prototype Job's `screenshot` tool: its prototype as the Web view shows it, a PNG, or why
+   * there is none (no prototype running yet, or not a prototype Job).
+   */
+  screenshot(): Promise<Screenshot>;
   /** The Job has stopped and will make no more calls. */
   failed(failure: JobFailure): void;
 }
+
+/** A screenshot of a prototype: its PNG, base64-encoded, or why there is none. */
+export type Screenshot = { ok: true; png: string } | { ok: false; error: string };
 
 /** What to start a Job on. */
 export interface JobSpec {
@@ -276,6 +288,16 @@ export interface PrototypeCalls {
 
 /** One running prototype. */
 export interface Prototype {
+  /**
+   * Commits what its Job has written in the prototype folder, if anything, and pushes its branch.
+   * Rejects with an Error saying why when that fails. Still works once stopped.
+   */
+  save(): Promise<void>;
+  /**
+   * Its page as the Web view shows it, a PNG, base64-encoded. Rejects with an Error saying why when
+   * the Web view does not show it.
+   */
+  screenshot(): Promise<string>;
   /** Stops its dev server; it makes no more calls. */
   stop(): void;
 }

@@ -81,7 +81,9 @@ describe("a prototype Job's prototype", () => {
 
     expect(builder.turns.slice(before)).toEqual([
       "Riffbook: write the prototype in /Users/owner/code/worktrees/plants/riffbook-s1, on branch riffbook/s1: " +
-        "only that folder is yours to write in. You cannot run commands there, so only write its files.",
+        "only that folder is yours to write in. You cannot run commands there, so only write its files; " +
+        "Riffbook commits and pushes them at the end of each of your turns. " +
+        "Once it runs, your screenshot tool shows it as the Web view does.",
     ]);
   });
 
@@ -292,6 +294,84 @@ describe("the prototype's branch", () => {
     expect(fakes.appData.sessions(PLANTS).find((r) => r.id === id)?.prototype).toEqual({
       branch: "riffbook/s1",
       linked: true,
+    });
+  });
+});
+
+describe("what a prototype Job writes, and its screenshot", () => {
+  it("commits and pushes the prototype at the end of each of its Job's turns, and when it stops", () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    expect(prototype.saved).toEqual([]);
+
+    jobFor(PROTOTYPE).calls.turnEnded();
+    jobFor(PROTOTYPE).calls.turnEnded();
+    expect(prototype.saved).toEqual([{ stopped: false }, { stopped: false }]);
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    // Saved before its dev server stops, so what it wrote mid-turn lands on the branch too.
+    expect(prototype.saved).toEqual([{ stopped: false }, { stopped: false }, { stopped: false }]);
+    expect(prototype.stopped).toBe(true);
+  });
+
+  it("says in the Job's Activity when its prototype could not be pushed", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    fakes.prototypes.running()[0]!.saveFailing = "rejected: non-fast-forward";
+
+    jobFor(PROTOTYPE).calls.turnEnded();
+    await settle();
+
+    const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
+    expect(activity.events).toContain("Could not push the prototype: rejected: non-fast-forward");
+  });
+
+  it("gives the prototype's Job a screenshot of it as the Web view shows it", async () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    prototype.calls.ready("http://127.0.0.1:5173/");
+    prototype.shown = "iVBORw0KGgo=";
+
+    expect(await jobFor(PROTOTYPE).calls.screenshot()).toEqual({ ok: true, png: "iVBORw0KGgo=" });
+  });
+
+  it("says there is nothing to take a screenshot of before the prototype runs, and after it stops", async () => {
+    const { conductor, jobFor, fakes } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const builder = jobFor(PROTOTYPE);
+    const nothing = {
+      ok: false,
+      error: "No prototype is running in the Web view yet, so there is nothing to take a screenshot of.",
+    };
+
+    expect(await builder.calls.screenshot()).toEqual(nothing);
+
+    fakes.prototypes.running()[0]!.calls.ready("http://127.0.0.1:5173/");
+    fakes.prototypes.running()[0]!.shown = "iVBORw0KGgo=";
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    expect(await builder.calls.screenshot()).toEqual(nothing);
+  });
+
+  it("says why when the Web view cannot show the prototype for its screenshot", async () => {
+    const { conductor, jobFor, fakes } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    fakes.prototypes.running()[0]!.calls.ready("http://127.0.0.1:5173/");
+
+    expect(await jobFor(PROTOTYPE).calls.screenshot()).toEqual({
+      ok: false,
+      error: "Could not take a screenshot of the prototype: the Web view is not showing this prototype",
+    });
+  });
+
+  it("refuses a screenshot to a Job that runs no prototype", async () => {
+    const { conductor, jobFor } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
+
+    expect(await jobFor(RESEARCH).calls.screenshot()).toEqual({
+      ok: false,
+      error: "Only a prototype's Job can take a screenshot of it.",
     });
   });
 });
