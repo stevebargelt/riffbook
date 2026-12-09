@@ -1,6 +1,6 @@
 // The Electron wiring no unit test can run: these read what is registered instead.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
@@ -15,6 +15,12 @@ import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT 
 import { build } from "./build.mjs";
 
 const root = path.resolve(__dirname, "..");
+/** The voice front as Riffbook opens: on the picker, so the mic is not live. */
+const startingVoice = {
+  settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
+  mic: { muted: false, mode: "open", holding: false, live: false },
+  hasDeepgramKey: false,
+};
 
 let outdir: string;
 
@@ -145,8 +151,32 @@ describe("handing the renderer's port from process to process", () => {
 
     expect(port.started).toBe(true);
     expect(port.sent).toEqual([
-      { type: "view-model", viewModel: { screen: { kind: "projects", projects: [] } } },
+      { type: "view-model", viewModel: { screen: { kind: "projects", projects: [] }, voice: startingVoice } },
     ]);
+  });
+
+  it("the agent host stores the Deepgram key in the app data folder the main process names, readable only by the owner", () => {
+    const appData = tempDir("riffbook-appdata-");
+    const host = runAgentHost({ appData });
+    const port = host.rendererPort();
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "deepgram-key", key: "dg-secret" });
+
+    const file = path.join(appData, "keys.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ deepgram: "dg-secret" });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const last = port.sent.at(-1) as { viewModel: ViewModel };
+    expect(last.viewModel.voice.hasDeepgramKey).toBe(true);
+    expect(JSON.stringify(port.sent)).not.toContain("dg-secret");
+  });
+
+  it("ships the mic worklet beside the page that loads it", () => {
+    const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
+    const worklet = readFileSync(path.join(outdir, "renderer/mic-worklet.js"), "utf8");
+    expect(renderer).toContain(`addModule("mic-worklet.js")`);
+    expect(renderer).toContain(`"mic-frames"`);
+    expect(worklet).toContain(`registerProcessor("mic-frames"`);
   });
 
   it("the agent host starts the Interviewer as an Agent SDK query on the owner's login, and its ask tool fills the queue", async () => {
@@ -545,9 +575,14 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     expect(last.viewModel.screen.interview.entries.map((e) => e.text)).toEqual(["kept across restarts"]);
   });
 
-  it('the agent host makes "New project…" with the owner\'s gh, in ~/code, and opens it', async () => {
+  it("the agent host makes \"New project…\" with the owner's gh, in ~/code, points to it from ~/code/home's Apps list, and opens it", async () => {
     const home = tempDir("riffbook-home-");
-    writeFileSync(path.join(home, "AGENTS.md"), "# Home\n");
+    const homeRepo = path.join(home, "code", "home");
+    mkdirSync(homeRepo, { recursive: true });
+    writeFileSync(
+      path.join(homeRepo, "AGENTS.md"),
+      "# Home\n\n## Apps\n\n- notes: `~/code/notes`\n\n## Rules\n",
+    );
     const bin = tempDir("riffbook-bin-");
     // Stands in for gh: logs its arguments and folder, clones (makes `<name>/.git`) and prints the URL.
     writeFileSync(
@@ -577,17 +612,20 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     host.parentSends({ type: RENDERER_PORT }, [port]);
 
     port.receive({ type: "new-project" });
-    port.receive({ type: "name-new-project", name: "plants" });
+    port.receive({ type: "name-new-project", name: "plants", whatItIs: "A plant log" });
     port.receive({ type: "create-new-project" });
     await opened;
 
     const code = path.join(home, "code");
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
-      `repo create plants --public --clone in ${code}, GH_PROMPT_DISABLED=1\n`,
+      `repo create plants --public --clone --description A plant log in ${code}, GH_PROMPT_DISABLED=1\n`,
     );
-    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
-      "# Home\n- plants: `~/code/plants`, https://github.com/owner/plants\n",
+    expect(readFileSync(path.join(homeRepo, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n\n## Apps\n\n- notes: `~/code/notes`\n" +
+        "- plants (A plant log): `~/code/plants`. Clone from https://github.com/owner/plants if missing. Public.\n" +
+        "\n## Rules\n",
     );
+    expect(existsSync(path.join(home, "AGENTS.md"))).toBe(false);
     expect((port.sent.at(-1) as { viewModel: ViewModel }).viewModel.screen).toEqual({
       kind: "project",
       project: { name: "plants", path: path.join(code, "plants") },

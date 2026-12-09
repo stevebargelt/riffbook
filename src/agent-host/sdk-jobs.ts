@@ -53,7 +53,7 @@ export function sdkJobs(world: JobWorld): Jobs {
       } catch (error) {
         // Reported after `start` returns, as every other failure is.
         queueMicrotask(() => calls.failed({ kind: "error", message: errorMessage(error) }));
-        return { sendTurn: () => {}, close: () => {} };
+        return { sendTurn: () => {}, sendLiveWords: () => {}, close: () => {} };
       }
     },
     startConductor(calls) {
@@ -61,7 +61,7 @@ export function sdkJobs(world: JobWorld): Jobs {
         return startConductorQuery(world, calls);
       } catch (error) {
         queueMicrotask(() => calls.failed({ kind: "error", message: errorMessage(error) }));
-        return { sendTurn: () => {}, close: () => {} };
+        return { sendTurn: () => {}, sendLiveWords: () => {}, close: () => {} };
       }
     },
   };
@@ -154,6 +154,9 @@ function runQuery(
     sendTurn(text) {
       input.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null });
     },
+    // Every message on the streaming input starts a turn, and the Agent SDK has no message
+    // that does not, so live words are not sent to the query yet.
+    sendLiveWords() {},
     close() {
       closed = true;
       input.end();

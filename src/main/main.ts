@@ -1,6 +1,7 @@
 // The main process: owns windows and dialogs, and joins each renderer to the agent host with
 // a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
-// app data lives (Electron's userData folder), and shows the "Add folder…" dialog for it.
+// app data lives (Electron's userData folder, which also holds the owner's keys), and shows the
+// "Add folder…" dialog for it.
 
 import {
   app,

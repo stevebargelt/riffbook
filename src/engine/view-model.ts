@@ -17,6 +17,26 @@ export interface SessionSummary {
   startedAt: number;
 }
 
+/** The owner's voice settings, each applied live. */
+export interface VoiceSettings {
+  /** How long after Flux's `EndOfTurn` the turn ends, unless the owner goes on. */
+  holdMs: number;
+  /** Flux `eot_threshold`, 0.5 to 0.9. */
+  eotThreshold: number;
+  /** Project names and domain words, sent to Flux as `keyterm`s. */
+  keyterms: string[];
+}
+
+export interface MicState {
+  muted: boolean;
+  /** Open: the mic listens all sitting. Hold-to-talk: only while the owner holds the key. */
+  mode: "open" | "hold-to-talk";
+  /** The owner is holding the talk key. */
+  holding: boolean;
+  /** Mic audio is going to speech-to-text now: the mic is on and a Session is open, not Done. */
+  live: boolean;
+}
+
 /** One open question, as the Questions tab shows it. */
 export interface QuestionView {
   id: string;
@@ -49,13 +69,16 @@ export type Screen =
   /** A Project's home: its Sessions, newest first. */
   | { kind: "project"; project: ProjectRef; sessions: SessionSummary[] }
   /**
-   * "New project…": the owner names the repo, then confirms on screen. `confirm` is set once the
-   * name is good, with where it will be cloned; `creating` while the repo is being made.
+   * "New project…": the owner names the repo and says what it is, then confirms on screen.
+   * `confirm` is set once both are good, with where it will be cloned and what it is; `creating`
+   * while the repo is being made.
    */
   | {
       kind: "new-project";
       name: string;
-      confirm: { path: string } | null;
+      /** What it is, in a few words on one line: its GitHub description and in its pointer line. */
+      whatItIs: string;
+      confirm: { path: string; whatItIs: string } | null;
       creating: boolean;
       /** Why the name was refused or creating failed; null when neither. */
       error: string | null;
@@ -69,6 +92,8 @@ export type Screen =
       session: SessionSummary & { readOnly: boolean };
       interview: {
         entries: InterviewEntry[];
+        /** The words of the turn the owner is speaking now, before it ends; "" when none. */
+        live: string;
         /** A message the owner must act on, such as signing in to Claude; null when none. */
         notice: string | null;
       };
@@ -90,4 +115,11 @@ export type Screen =
 
 export interface ViewModel {
   screen: Screen;
+  /** The voice front, the same on every screen. */
+  voice: {
+    settings: VoiceSettings;
+    mic: MicState;
+    /** Whether a Deepgram key is stored. The key itself never leaves the agent host. */
+    hasDeepgramKey: boolean;
+  };
 }

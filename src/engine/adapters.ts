@@ -1,8 +1,8 @@
 // The Session engine's only ways to reach the world. It has no vendor code of its own:
 // each real adapter lives in the agent host, and each has a fake in ./fakes for tests.
-// The engine uses the clock, turn events, Jobs, the Projects and app data today; the others are given to it now so that the
-// tickets that bring them (voice in, voice out, Spec and Tickets, prototypes) fill them in
-// without changing how the engine is built.
+// The engine uses the clock, turn events, keys, Jobs, the Projects and app data today; the
+// others are given to it now so that the tickets that bring them (voice out, Spec and
+// Tickets, prototypes) fill them in without changing how the engine is built.
 
 /** Time, owned here so the engine never reads `Date` or timers itself. */
 export interface Clock {
@@ -18,9 +18,30 @@ export type TurnEvent =
   | { type: "Update"; transcript: string }
   | { type: "EndOfTurn"; transcript: string };
 
+/** What speech-to-text is tuned with; each change applies to the open stream at once. */
+export interface TurnDetection {
+  /** Flux `eot_threshold`: how sure Flux must be that a turn has ended, 0.5 to 0.9. */
+  eotThreshold: number;
+  /** Flux `keyterm`s: Project names and domain words Flux should expect to hear. */
+  keyterms: string[];
+}
+
+/** Speech-to-text (Deepgram Flux): mic audio in, turn events out. */
 export interface TurnEvents {
   /** Calls `handler` for each event until the returned function is called. */
   subscribe(handler: (event: TurnEvent) => void): () => void;
+  /** One 80 ms frame of 16 kHz mono linear16 mic audio. */
+  sendAudio(frame: ArrayBuffer): void;
+  /** Flux `ForceEndTurn`: end the turn being spoken now. */
+  forceEndTurn(): void;
+  /** Applies new tuning to the stream, live. */
+  configure(detection: TurnDetection): void;
+}
+
+/** The owner's vendor keys, kept outside the repo. The engine never reads a key back. */
+export interface Keys {
+  hasDeepgramKey(): boolean;
+  setDeepgramKey(key: string): void;
 }
 
 /** Text-to-speech. */
@@ -89,6 +110,8 @@ export interface JobSpec {
 export interface Job {
   /** Sends a message that starts a turn. */
   sendTurn(text: string): void;
+  /** Sends the owner's turn so far, while they are still speaking, as a message that starts no turn. */
+  sendLiveWords(text: string): void;
   /** Stops the Job and its subprocess. */
   close(): void;
 }
@@ -166,11 +189,13 @@ export interface ProjectSource {
   /** Where "New project…" clones a repo named `name`: `~/code/<name>`. */
   newProjectPath(name: string): string;
   /**
-   * "New project…", all at once: creates the public GitHub repo `name`, clones it to
-   * `newProjectPath(name)` and adds its pointer line to home's `AGENTS.md`. Resolves to the new
-   * Project; rejects with an Error saying why when `~/code/<name>` exists or a step fails.
+   * "New project…", all at once: creates the public GitHub repo `name`, described as
+   * `whatItIs`, clones it to `newProjectPath(name)` and adds its pointer line to the `## Apps`
+   * list in the home repo's `AGENTS.md`. Resolves to the new Project; rejects with an Error
+   * saying why when `~/code/<name>` exists, home's `AGENTS.md` has no `## Apps` list, or a step
+   * fails.
    */
-  create(name: string): Promise<ProjectRef>;
+  create(name: string, whatItIs: string): Promise<ProjectRef>;
 }
 
 export type SessionState = "Talking" | "Building" | "Done";
@@ -226,6 +251,7 @@ export interface SessionAdapters {
   projects: ProjectSource;
   appData: AppData;
   turnEvents: TurnEvents;
+  keys: Keys;
   speech: Speech;
   jobs: Jobs;
   issues: IssueTracker;

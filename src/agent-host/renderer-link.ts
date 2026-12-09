@@ -1,14 +1,19 @@
-import type { SessionEngine } from "../engine/session-engine";
-import type { ViewModel } from "../engine/view-model";
+import type { MicChange, SessionEngine } from "../engine/session-engine";
+import type { ViewModel, VoiceSettings } from "../engine/view-model";
 
 /** What the renderer may send the agent host: what the owner did. */
 export type RendererMessage =
   | { type: "typed-turn"; text: string }
+  /** One 80 ms frame of 16 kHz mono linear16 mic audio. */
+  | { type: "audio"; frame: ArrayBuffer }
+  | { type: "mic"; change: MicChange }
+  | { type: "settings"; change: Partial<VoiceSettings> }
+  | { type: "deepgram-key"; key: string }
   | { type: "show-projects" }
   | { type: "pick-project"; path: string }
   | { type: "add-folder" }
   | { type: "new-project" }
-  | { type: "name-new-project"; name: string }
+  | { type: "name-new-project"; name: string; whatItIs: string }
   | { type: "create-new-project" }
   | { type: "show-project" }
   | { type: "new-session" }
@@ -43,6 +48,14 @@ function act(engine: SessionEngine, message: RendererMessage): void {
   switch (message.type) {
     case "typed-turn":
       return engine.typedTurn(message.text);
+    case "audio":
+      return engine.audio(message.frame);
+    case "mic":
+      return engine.setMic(message.change);
+    case "settings":
+      return engine.changeSettings(message.change);
+    case "deepgram-key":
+      return engine.setDeepgramKey(message.key);
     case "show-projects":
       return engine.showProjects();
     case "pick-project":
@@ -52,7 +65,7 @@ function act(engine: SessionEngine, message: RendererMessage): void {
     case "new-project":
       return engine.newProject();
     case "name-new-project":
-      return engine.nameNewProject(message.name);
+      return engine.nameNewProject(message.name, message.whatItIs);
     case "create-new-project":
       return void engine.createNewProject();
     case "show-project":
@@ -68,16 +81,27 @@ function act(engine: SessionEngine, message: RendererMessage): void {
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, name } = message;
+  const { text, path, id, frame, change, key, name, whatItIs } = message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
+    case "audio":
+      return frame instanceof ArrayBuffer ? { type: "audio", frame } : undefined;
+    case "mic":
+      return isRecord(change) ? { type: "mic", change: change as MicChange } : undefined;
+    case "settings":
+      // The engine checks each value; this only checks the shape.
+      return isRecord(change) ? { type: "settings", change: change as Partial<VoiceSettings> } : undefined;
+    case "deepgram-key":
+      return typeof key === "string" ? { type: "deepgram-key", key } : undefined;
     case "pick-project":
       return typeof path === "string" ? { type: "pick-project", path } : undefined;
     case "open-session":
       return typeof id === "string" ? { type: "open-session", id } : undefined;
     case "name-new-project":
-      return typeof name === "string" ? { type: "name-new-project", name } : undefined;
+      return typeof name === "string" && typeof whatItIs === "string"
+        ? { type: "name-new-project", name, whatItIs }
+        : undefined;
     case "show-projects":
     case "add-folder":
     case "new-project":
@@ -87,4 +111,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return { type: message.type };
   }
   return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

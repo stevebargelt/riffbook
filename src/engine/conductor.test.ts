@@ -644,6 +644,18 @@ describe("status and finished Jobs", () => {
     expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
   });
 
+  it("keeps a finished Job's line while a spoken turn's hold runs, and says it when that turn ends", () => {
+    const { fakes, conductor, agentLines } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "Just me" });
+    fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
+    expect(agentLines()).toEqual([]);
+
+    fakes.clock.advance(1_500);
+    expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
+  });
+
   it("leaves the gap's question to the Interviewer: a suggestion queued while the gap is open is not asked ahead of it", () => {
     const { engine, fakes, conductor, agentLines } = setUp();
     conductor().pin({ skill: null, line: "" });
