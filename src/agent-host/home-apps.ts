@@ -38,13 +38,13 @@ export interface HomeApps {
 export function homeApps(file: string, shown: string): HomeApps {
   const text = read(file, shown);
   const list = appsList(text, shown);
-  const example = list.items.map((item) => item.match(/Clone from (\S+) if missing/)?.[1]).find(Boolean);
+  const examples = list.items.flatMap((item) => item.match(/Clone from (\S+) if missing/)?.[1] ?? []);
 
   return {
     lineFor(app) {
       return (
         `- ${app.name} (${app.whatItIs}): \`${app.folder}\`. ` +
-        `Clone from ${remote(app.url, example)} if missing. ${app.visibility}.`
+        `Clone from ${remote(app.url, examples)} if missing. ${app.visibility}.`
       );
     },
     add(line) {
@@ -57,8 +57,10 @@ export function homeApps(file: string, shown: string): HomeApps {
       // A list that runs to the end of a file with no final newline: end its last line first.
       const atEnd = end === lines.length;
       if (atEnd) before[end - 1] += eol;
-      // An empty list starts a blank line under its heading.
+      // An empty list starts a blank line under its heading, and ends with one before any
+      // paragraph right under it, so that paragraph does not run on into the new item.
       const insert = items.length === 0 ? [eol, line + eol] : [line + eol];
+      if (items.length === 0 && !atEnd && lines[end]!.trim() !== "") insert.push(eol);
       writeFileSync(file, [...before, ...insert, ...(atEnd ? [""] : lines.slice(end))].join("\n"));
     },
   };
@@ -90,8 +92,10 @@ function appsList(text: string, shown: string) {
     if (/^[-*] /.test(line)) {
       items.push(line);
       end = i + 1;
-    } else if (/^\s+\S/.test(line) && items.length > 0 && end === i) {
-      items[items.length - 1] += ` ${line.trim()}`;
+    } else if (/^\s+\S/.test(line) && items.length > 0) {
+      // An indented line belongs to the item above: its next line, or (after a blank line) a
+      // paragraph of its own, which the list carries on past.
+      if (end === i) items[items.length - 1] += ` ${line.trim()}`;
       end = i + 1;
     } else if (line.trim() !== "") {
       break;
@@ -101,11 +105,13 @@ function appsList(text: string, shown: string) {
 }
 
 /**
- * `url`'s repo, written in the form of `example` (another line's remote) when that names a
- * GitHub repo; else `url` itself.
+ * `url`'s repo, written in the form of the first of `examples` (the other lines' remotes) that
+ * names a GitHub repo; else `url` itself.
  */
-function remote(url: string, example: string | undefined): string {
+function remote(url: string, examples: string[]): string {
   const repo = url.match(/github\.com\/([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1];
-  const form = example?.match(/^(.*github\.com[:/])[^/\s`]+\/[^/\s`]+?((?:\.git)?`?)$/);
+  const form = examples
+    .map((example) => example.match(/^(.*github\.com[:/])[^/\s`]+\/[^/\s`]+?((?:\.git)?`?)$/))
+    .find(Boolean);
   return repo && form ? `${form[1]}${repo}${form[2]}` : url;
 }

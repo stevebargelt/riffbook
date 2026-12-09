@@ -286,6 +286,41 @@ describe('"New project…" on disk', () => {
     );
   });
 
+  it("adds after the last item of a list with blank lines and indented paragraphs, in the first GitHub remote's form", async () => {
+    const before =
+      "## Apps\n\n" +
+      "- wiki (A wiki): `~/code/wiki`. Clone from https://gitlab.com/owner/wiki.git if missing. Public.\n\n" +
+      "  More about the wiki.\n\n" +
+      "- ledger (Accounts): `~/code/ledger`. Clone from git@github.com:owner/ledger.git if missing. Private.\n\n" +
+      "Other repositories under `~/code` are not apps.\n";
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo(before);
+
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: standInGh().gh })(
+      "plants",
+      "A plant log",
+    );
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      before.replace(
+        "Private.\n",
+        "Private.\n- plants (A plant log): `~/code/plants`. Clone from git@github.com:owner/plants.git if missing. Public.\n",
+      ),
+    );
+  });
+
+  it("keeps a paragraph right under an empty Apps list out of the new item", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo("## Apps\nNone yet.\n");
+
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: standInGh().gh })(
+      "plants",
+      "A plant log",
+    );
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      "## Apps\n\n- plants (A plant log): `~/code/plants`. Clone from https://github.com/owner/plants if missing. Public.\n\nNone yet.\n",
+    );
+  });
+
   it("does not add a second line for a repo the Apps list already points to", async () => {
     const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
 
