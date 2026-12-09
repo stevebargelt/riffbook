@@ -337,7 +337,10 @@ describe("the Build rows", () => {
   it("come with the Project's dev URL when its line in home's AGENTS.md names one", async () => {
     const fakes = createFakeAdapters({ startAt: START });
     fakes.projects.listed = [PLANTS, "/Users/owner/code/ledger"];
-    fakes.projects.devUrls = { [PLANTS]: "https://plants-dev.example.com/" };
+    fakes.projects.devUrls = {
+      [PLANTS]: "https://Plants-Dev.example.com",
+      "/Users/owner/code/ledger": "javascript:alert(1)",
+    };
     const engine = createSessionEngine(fakes.adapters, DISCOVERY);
 
     engine.pickProject(PLANTS);
