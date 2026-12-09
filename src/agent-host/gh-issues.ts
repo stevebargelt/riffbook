@@ -103,8 +103,12 @@ export function ghIssueTracker(gh: RunGh): IssueTracker {
           "merged",
           "--base",
           "main",
+          // gh lists by when a pull request was opened, so a long-open one merged today would fall
+          // past the last 30; a merge updates it, so the newest merges are among those updated last.
+          "--search",
+          "sort:updated-desc",
           "--limit",
-          String(MERGED_PULLS),
+          String(MERGED_PULLS_READ),
           "--json",
           "number,title,url,mergedAt",
         ],
@@ -117,6 +121,7 @@ export function ghIssueTracker(gh: RunGh): IssueTracker {
       return (pulls as GhMergedPull[])
         .filter((p) => typeof p?.number === "number" && typeof p.url === "string")
         .sort((a, b) => String(b.mergedAt ?? "").localeCompare(String(a.mergedAt ?? "")))
+        .slice(0, MERGED_PULLS)
         .map((p): MergedPull => ({ number: p.number, title: String(p.title ?? ""), url: p.url }));
     },
   };
@@ -136,6 +141,9 @@ interface GhPull {
   isDraft?: boolean;
   state: string;
 }
+
+/** How many recently updated merged pull requests are read to find the newest `MERGED_PULLS` merges. */
+const MERGED_PULLS_READ = 100;
 
 interface GhMergedPull {
   number: number;

@@ -1223,7 +1223,7 @@ describe("saving a Session's prototype", () => {
     const before = await onOrigin(["rev-parse", "riffbook/7"]);
 
     await expect(pullInMain(git, worktree, "the watering screen")).rejects.toThrow(
-      /main conflicts with the prototype's branch riffbook\/7, which is left as it was/,
+      /could not rebase the prototype's branch riffbook\/7 onto main, so it is left as it was/,
     );
 
     expect((await git(["rev-parse", "HEAD"], worktree.path)).trim()).toBe(before);

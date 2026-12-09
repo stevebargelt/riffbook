@@ -245,7 +245,12 @@ interface JobRecord {
   events: string[];
   text: string;
   /** The prototype a Job on a Prototype Step Skill runs, and where its dev server answers once it does. */
-  prototype?: { running: Prototype; url: string | null };
+  prototype?: {
+    running: Prototype;
+    url: string | null;
+    /** Runs `then` once the Job has no turn open: now, or when its last one ends. */
+    whenIdle(then: () => void): void;
+  };
 }
 
 /** A purpose's words alone: no case, spacing or punctuation. Purposes are compared by them. */
@@ -610,6 +615,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const id = ++jobSeq;
     const job = {} as JobRecord;
     const live = () => job.status === "running";
+    // The turns sent to the Job that have not ended yet, and what waits until none is open.
+    let turnsOpen = 0;
+    const afterTurns: (() => void)[] = [];
     const calls: JobCalls = {
       ask(question) {
         const asked: Question = {
@@ -690,8 +698,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         return { ok: true };
       },
       turnEnded() {
+        if (turnsOpen > 0) turnsOpen--;
         if (!live() || !job.prototype) return;
         savePrototype(job);
+        // After the save, in the same worktree queue, so the pull sees what this turn wrote.
+        if (turnsOpen === 0) for (const then of afterTurns.splice(0)) then();
       },
       async screenshot() {
         if (!job.prototype)
@@ -720,7 +731,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         changed();
       },
     };
-    const started = jobs.start(
+    const begun = jobs.start(
       {
         skill,
         purpose,
@@ -732,6 +743,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       },
       calls,
     );
+    // Each turn sent is counted, so that what must not run while the Job writes waits for it.
+    const started: Job = {
+      sendTurn(text) {
+        turnsOpen++;
+        begun.sendTurn(text);
+      },
+      sendLiveWords: (text) => begun.sendLiveWords(text),
+      interrupt: () => begun.interrupt(),
+      close: () => begun.close(),
+    };
     Object.assign(job, {
       id,
       role,
@@ -761,7 +782,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
                 `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
                   "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
                   "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
-                  "The branch starts from `main` as it was just fetched. Merges that land while you work are not pulled in until the owner says to.\n\n" +
+                  "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to.\n\n" +
                   `${specContext(record)}\n\n${pulls}`,
               );
             });
@@ -780,7 +801,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           },
         },
       );
-      job.prototype = { running, url };
+      job.prototype = {
+        running,
+        url,
+        whenIdle(then) {
+          if (turnsOpen === 0) then();
+          else afterTurns.push(then);
+        },
+      };
     }
     sitting.jobs.push(job);
     if (role === "interviewer") sitting.interviewer = job;
@@ -969,9 +997,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed; the Job is told,
    * with what is merged now, and the owner hears how it went at the next gap.
    */
-  const pullInMain = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
+  const pullInMain = (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     job.events.push("Pulling in main");
     changed();
+    // Not while the Job writes: the owner's words that asked for it are a turn of the Job's too,
+    // and a rebase takes the prototype folder away while it replays the branch.
+    job.prototype!.whenIdle(() => void pullInMainNow(record, sitting, job));
+  };
+
+  const pullInMainNow = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     let outcome: string;
     try {
       await job.prototype!.running.pullInMain();
@@ -981,7 +1015,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       if (job.status === "running")
         job.job.sendTurn(
           "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
-            `so files outside your prototype folder may have changed.\n\n${pulls}`,
+            `so files outside your prototype folder may have changed.\n\n${specContext(record)}\n\n${pulls}`,
         );
     } catch (error) {
       job.events.push(`Could not pull in main: ${errorText(error)}`);
@@ -1316,7 +1350,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (building.length === 0)
           return { ok: false, error: "No prototype is running, so there is no branch to pull main into." };
         decide(record, "Pull in main");
-        for (const job of building) void pullInMain(record, sitting, job);
+        for (const job of building) pullInMain(record, sitting, job);
         return done();
       },
       text(delta) {

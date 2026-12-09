@@ -89,7 +89,7 @@ describe("a prototype Job's prototype", () => {
         "only that folder is yours to write in. You cannot run commands there, so only write its files; " +
         "Riffbook commits and pushes them at the end of each of your turns. " +
         "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
-        "The branch starts from `main` as it was just fetched. Merges that land while you work are not pulled in until the owner says to.\n\n" +
+        "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to.\n\n" +
         "The Session has no Spec yet.\n\n" +
         "The pull requests merged into `main`, newest first:\n" +
         "- #5 feat: watering log (https://github.com/owner/plants/pull/5)\n" +
@@ -451,11 +451,15 @@ describe('"pull in main" (#37)', () => {
 
     expect(conductor().pullInMain()).toEqual({ ok: true });
     await settle();
+    expect(prototype.pulledIn).toBe(0);
+    builder.calls.turnEnded();
+    await settle();
 
     expect(prototype.pulledIn).toBe(1);
     expect(builder.turns.slice(before)).toEqual([
       "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
         "so files outside your prototype folder may have changed.\n\n" +
+        "The Session has no Spec yet.\n\n" +
         "The pull requests merged into `main`, newest first:\n" +
         "- #8 feat: reminders (https://github.com/owner/plants/pull/8)",
     ]);
@@ -470,6 +474,7 @@ describe('"pull in main" (#37)', () => {
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     fakes.prototypes.running()[0]!.pullFailing = "main conflicts with the prototype's branch riffbook/s1";
     const builder = jobFor(PROTOTYPE);
+    builder.calls.turnEnded();
     const before = builder.turns.length;
 
     conductor().pullInMain();
@@ -483,6 +488,29 @@ describe('"pull in main" (#37)', () => {
     expect(agentLines(engine)).toContain(
       'Could not pull main into "the watering screen": main conflicts with the prototype\'s branch riffbook/s1',
     );
+  });
+
+  it("waits until the Job's turns have ended, so it does not rebase what the Job is writing", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    // Its first turn, then the owner's words that asked for the pull, which it is sent too.
+    engine.typedTurn("pull in main");
+    expect(conductor().pullInMain()).toEqual({ ok: true });
+
+    builder.calls.turnEnded();
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+    expect(prototype.saved).toHaveLength(1);
+
+    builder.calls.turnEnded();
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
+    // Its next turn, the news of the pull, does not pull again when it ends.
+    builder.calls.turnEnded();
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
   });
 
   it("is refused while no prototype runs", () => {

@@ -846,7 +846,12 @@ describe("handing the renderer's port from process to process", () => {
       message: { content: "Your prototype reports an error; fix it:\nRuntime error:\nError: boom" },
     });
     // "Pull in main": the Conductor's tool rebases the branch onto fresh main with the owner's git,
-    // pushes it in place of the old one, and tells the Job (#37).
+    // pushes it in place of the old one, and tells the Job (#37). It waits for the Job's turns to
+    // end (the engine's tests show the waiting), so they end first here.
+    writeFileSync(logFile, "");
+    builder.emit({ type: "result", subtype: "success", is_error: false, result: "", permission_denials: [] });
+    builder.emit({ type: "result", subtype: "success", is_error: false, result: "", permission_denials: [] });
+    await vi.waitFor(() => expect(log().match(/^push /gm)).toHaveLength(2), { timeout: 10_000 });
     writeFileSync(logFile, "");
     expect(await sdk.queries[1]!.tools.pull_in_main!({})).toEqual({
       content: [{ type: "text", text: "done" }],

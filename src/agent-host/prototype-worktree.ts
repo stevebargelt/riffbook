@@ -104,7 +104,7 @@ export async function pullInMain(git: RunGit, worktree: PrototypeWorktree, purpo
   } catch (error) {
     await git(["rebase", "--abort"], folder).catch(() => {});
     throw new Error(
-      `${MAIN} conflicts with the prototype's branch ${branch}, which is left as it was: ${errorText(error)}`,
+      `git could not rebase the prototype's branch ${branch} onto ${MAIN}, so it is left as it was: ${errorText(error)}`,
     );
   }
   // The rebased branch replaces the one on `origin`, unless something else pushed there since.
