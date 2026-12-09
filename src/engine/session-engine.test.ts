@@ -338,7 +338,15 @@ describe("Session engine: creating a Session", () => {
       project: { name: "recipes", path: RECIPES },
       session: { id: "1", title: "New Session", state: "Talking", startedAt: 7_000, readOnly: false },
       interview: { entries: [], live: "", notice: null },
-      work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
+      work: {
+        questions: { asked: [], queued: [] },
+        activity: [],
+        decisions: [],
+        interviewer: null,
+        spec: null,
+        tickets: [],
+        confirms: [],
+      },
     });
   });
 
@@ -977,6 +985,9 @@ describe("Session engine: the Interviewer belongs to the open Session", () => {
       activity: [],
       decisions: [],
       interviewer: null,
+      spec: null,
+      tickets: [],
+      confirms: [],
     });
   });
 

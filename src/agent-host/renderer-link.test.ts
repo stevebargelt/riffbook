@@ -5,9 +5,11 @@ import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine, type SessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
 import type { SpeechMessage } from "./azure-speech";
+import type { Screen } from "../engine/view-model";
 import { linkRenderer, type HostMessage, type SpeechPlayer } from "./renderer-link";
 
 type ViewModelMessage = Extract<HostMessage, { type: "view-model" }>;
+type SessionWork = Extract<Screen, { kind: "session" }>["work"];
 
 /** The agent's voice, at the link's edge: it records what the renderer reports and who is attached. */
 class StandInPlayer implements SpeechPlayer {
@@ -33,7 +35,15 @@ class StandInPlayer implements SpeechPlayer {
 const emptySession = {
   kind: "session",
   interview: { entries: [], live: "", notice: null },
-  work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
+  work: {
+    questions: { asked: [], queued: [] },
+    activity: [],
+    decisions: [],
+    interviewer: null,
+    spec: null,
+    tickets: [],
+    confirms: [],
+  },
 };
 
 // A real MessageChannel stands in for Electron's: the link only needs send and receive.
@@ -320,5 +330,34 @@ describe("agent host ↔ renderer link", () => {
       }),
     ]);
     expect(fakes.projects.created).toEqual([{ name: "plants", whatItIs: "A plant log" }]);
+  });
+
+  it("files the Spec when the renderer sends the owner's confirm, and drops one they decline", async () => {
+    const { engine, fakes, rendererSide, received, nextMessages } = setUp();
+    /** Waits for the view model the renderer is sent once `ok` holds of the open Session's work. */
+    const until = async (ok: (work: SessionWork) => boolean) => {
+      for (;;) {
+        const screen = received.at(-1)?.viewModel.screen;
+        if (screen?.kind === "session" && ok(screen.work)) return;
+        await nextMessages(received.length + 1);
+      }
+    };
+    engine.typedTurn("A recipe app");
+    const job = fakes.jobs.running().find((j) => j.spec.interviewer)!;
+    const confirmId = () => {
+      const screen = engine.viewModel().screen;
+      return screen.kind === "session" ? screen.work.confirms[0]!.id : "";
+    };
+
+    job.calls.writeSpec({ title: "Recipes", body: "Cook things." });
+    rendererSide.postMessage({ type: "confirm", id: 7 });
+    rendererSide.postMessage({ type: "decline", id: confirmId() });
+    await until((work) => work.confirms.length === 0);
+    expect(fakes.issues.issues).toEqual([]);
+
+    job.calls.writeSpec({ title: "Recipes", body: "Cook things." });
+    rendererSide.postMessage({ type: "confirm", id: confirmId() });
+    await until((work) => work.spec !== null);
+    expect(fakes.issues.issues).toMatchObject([{ number: 1, title: "Recipes", body: "Cook things." }]);
   });
 });

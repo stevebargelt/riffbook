@@ -1,8 +1,7 @@
 // The Session engine's only ways to reach the world. It has no vendor code of its own:
 // each real adapter lives in the agent host, and each has a fake in ./fakes for tests.
-// The engine uses the clock, turn events, keys, speech, Jobs, the Projects and app data today;
-// the others are given to it now so that the tickets that bring them (Spec and Tickets,
-// prototypes) fill them in without changing how the engine is built.
+// The engine uses every adapter but the prototype runner, which is given to it now so that the
+// ticket that brings prototypes fills it in without changing how the engine is built.
 
 /** Time, owned here so the engine never reads `Date` or timers itself. */
 export interface Clock {
@@ -109,6 +108,17 @@ export interface JobCalls {
    * said once at the next gap. The Job is then closed. Ignored from the Interviewer.
    */
   finished(spoken: string): void;
+  /**
+   * Writes the Session's Spec: its title and whole body, in Markdown. The first call puts the
+   * Spec's creation on screen for the owner to confirm; once it is filed, each call rewrites it in
+   * place, with a short update comment. One Spec per Session, never more.
+   */
+  writeSpec(spec: { title: string; body: string }): RouteResult;
+  /**
+   * Proposes one settled Ticket: filed as a sub-issue of the Spec and released to the agent runner
+   * (`ready-for-agent`) once the owner confirms it on screen. Refused before the Spec is filed.
+   */
+  fileTicket(ticket: { title: string; body: string }): RouteResult;
   /** The Job has stopped and will make no more calls. */
   failed(failure: JobFailure): void;
 }
@@ -183,8 +193,18 @@ export interface NewIssue {
   labels: string[];
 }
 
+/**
+ * The issue tracker of a Project's repo (GitHub, through the owner's `gh`). `repo` is the Project's
+ * folder, a clone of the repo. Each call rejects with an Error saying why when it fails.
+ */
 export interface IssueTracker {
-  createIssue(issue: NewIssue): Promise<{ number: number }>;
+  createIssue(repo: string, issue: NewIssue): Promise<{ number: number }>;
+  /** Replaces the issue's title and body. */
+  editIssue(repo: string, number: number, change: { title: string; body: string }): Promise<void>;
+  comment(repo: string, number: number, body: string): Promise<void>;
+  /** Makes `child` a native sub-issue of `parent`. */
+  addSubIssue(repo: string, parent: number, child: number): Promise<void>;
+  addLabels(repo: string, number: number, labels: string[]): Promise<void>;
 }
 
 /** Runs prototypes for the Web view. */
@@ -248,7 +268,24 @@ export interface SessionRecord {
   jobs: string[];
   /** The owner's overrides and pins, oldest first; absent on records written before they were kept. */
   decisions?: Decision[];
+  /** The Session's Spec issue, once filed; absent before, and on records written before Specs. */
+  spec?: FiledSpec;
+  /** The Tickets filed under the Spec, oldest first; absent before the first. */
+  tickets?: FiledTicket[];
   transcript: TranscriptEntry[];
+}
+
+/** A Session's Spec as filed: its issue number and what it says now. */
+export interface FiledSpec {
+  number: number;
+  title: string;
+  body: string;
+}
+
+/** A Ticket filed under a Spec: its issue number and title. */
+export interface FiledTicket {
+  number: number;
+  title: string;
 }
 
 /** An override or pin the owner made, as the Decisions tab lists it. */

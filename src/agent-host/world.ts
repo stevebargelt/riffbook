@@ -1,7 +1,7 @@
 // The real adapters the agent host gives the Session engine, and the one module in the
 // agent host that reads the clock, the console, the environment, the network and the
-// owner's files. The issue tracker and the prototype runner are not built yet: each does
-// nothing until the ticket that brings it.
+// owner's files. The prototype runner is not built yet: it does nothing until the ticket that
+// brings it.
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,6 +15,7 @@ import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./
 import { APP_DATA_ENV, CHOOSE_FOLDER, FOLDER_CHOSEN } from "../shared/ports";
 import { fileAppData } from "./app-data";
 import { fluxTurnEvents } from "./flux";
+import { ghIssueTracker } from "./gh-issues";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder, scanRepos } from "./project-folders";
 import { sdkJobs } from "./sdk-jobs";
@@ -163,9 +164,8 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
       claudeExecutable: claudeExecutable(),
       cwd: home(),
     }),
-    issues: {
-      createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),
-    },
+    // The Spec and its Tickets, in the Project's repo, through the owner's `gh`.
+    issues: ghIssueTracker(gh),
     prototypes: { start: () => {}, stop: () => {} },
   };
   return { adapters, speechPlayer: voice };

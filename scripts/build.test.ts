@@ -265,6 +265,8 @@ describe("handing the renderer's port from process to process", () => {
         "mcp__riff__drop",
         "mcp__riff__thinking",
         "mcp__riff__reply",
+        "mcp__riff__spec",
+        "mcp__riff__ticket",
       ]),
     );
     expect(options.settingSources).toEqual([]);
@@ -275,7 +277,15 @@ describe("handing the renderer's port from process to process", () => {
       { type: "local", path: "/plugins/pstack/1.0.0" },
     ]);
     expect(options.skills).toEqual(discovery.skills);
-    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "course", "thinking", "reply"]);
+    expect(Object.keys(query.tools)).toEqual([
+      "ask",
+      "drop",
+      "course",
+      "spec",
+      "ticket",
+      "thinking",
+      "reply",
+    ]);
 
     const asked = await query.tools.ask!({
       spoken: "Who waters the plants now? I'd guess you.",
@@ -415,7 +425,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(twin).toMatchObject({ isError: true });
     // A background Job: the Playbook's Skills, and a done tool in place of reply.
     expect(sdk.queries[2]!.options.skills).toEqual(discovery.skills);
-    expect(Object.keys(sdk.queries[2]!.tools)).toEqual(["ask", "drop", "course", "done"]);
+    expect(Object.keys(sdk.queries[2]!.tools)).toEqual(["ask", "drop", "course", "spec", "ticket", "done"]);
     expect(sdk.queries[2]!.options.allowedTools).toEqual(expect.arrayContaining(["mcp__riff__done"]));
 
     expect(await conductor.tools.pin!({ skill: null, line: "" })).toEqual({
@@ -697,6 +707,82 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
       project: { name: "plants", path: path.join(code, "plants") },
       sessions: [],
     });
+  });
+
+  it("the agent host files the Interviewer's Spec and Ticket with the owner's gh in the Project's folder, only on the owner's confirm", async () => {
+    const sdk = standInAgentSdk();
+    const home = ownerHome();
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for gh: logs its arguments and folder; `issue create` prints the next issue's URL,
+    // and `api` the issue's id.
+    writeFileSync(
+      path.join(bin, "gh"),
+      '#!/bin/sh\necho "$1 $2 $3 in $PWD" >> "$HOME/gh.log"\n' +
+        'if [ "$1 $2" = "issue create" ]; then n=$(grep -c "issue create" "$HOME/gh.log"); echo "https://github.com/owner/plants/issues/$n"; fi\n' +
+        'if [ "$1" = "api" ] && [ "$2" != "--method" ]; then echo 900; fi\n',
+      { mode: 0o755 },
+    );
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const { typeTurn, lastViewModel, port } = sessionHost(sdk, {
+      HOME: home,
+      SHELL: shell,
+      PATH: "/usr/bin:/bin",
+    });
+    /** Waits for the view model in which `ok` holds of the open Session's work. */
+    const until = (ok: (work: SessionScreen["work"]) => boolean) =>
+      new Promise<void>((resolve) => {
+        const post = port.postMessage;
+        const check = () => {
+          const last = port.sent.findLast((m) => (m as { type: string }).type === "view-model");
+          const { screen } = (last as { viewModel: ViewModel }).viewModel;
+          if (screen.kind === "session" && ok(screen.work)) resolve();
+        };
+        port.postMessage = (message: unknown) => {
+          const count = post(message);
+          check();
+          return count;
+        };
+        check();
+      });
+
+    typeTurn("A tiny plant-watering app");
+    const interviewer = sdk.queries[0]!;
+    expect(await interviewer.tools.spec!({ title: "Plant reminders", body: "Plants die." })).toMatchObject({
+      content: [{ text: expect.stringContaining("written") }],
+    });
+    typeTurn("yes");
+    await settle();
+    expect(existsSync(path.join(home, "gh.log"))).toBe(false);
+    const [spec] = lastViewModel().work.confirms;
+    port.receive({ type: "confirm", id: spec!.id });
+    await until((work) => work.spec !== null);
+
+    expect(await interviewer.tools.ticket!({ title: "Remind me", body: "Daily." })).toMatchObject({
+      content: [{ text: "waiting on the owner's on-screen confirm" }],
+    });
+    port.receive({ type: "confirm", id: lastViewModel().work.confirms[0]!.id });
+    await until((work) => work.tickets.length === 1);
+
+    const plants = path.join(home, "code", "plants");
+    expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
+      [
+        `issue create --title in ${plants}`,
+        `issue create --title in ${plants}`,
+        `api repos/{owner}/{repo}/issues/2 --jq in ${plants}`,
+        `api --method POST in ${plants}`,
+        `issue edit 2 in ${plants}`,
+        "",
+      ].join("\n"),
+    );
+    expect(lastViewModel().work.spec).toEqual({ number: 1, title: "Plant reminders", body: "Plants die." });
+    expect(lastViewModel().work.tickets).toEqual([{ number: 2, title: "Remind me" }]);
   });
 
   it('the agent host asks the main process for a folder when the owner clicks "Add folder…"', () => {

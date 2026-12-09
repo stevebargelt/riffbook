@@ -149,6 +149,7 @@
         </form>
       </section>
       <section class="pane work" aria-label="Work pane">
+        <ol class="send-offs" id="send-offs" aria-label="Waiting on your confirm"></ol>
         <nav class="tabs" role="tablist" aria-label="Work pane tabs">
           <button type="button" role="tab" id="tab-questions" aria-selected="true" aria-controls="questions">
             Questions <span class="count" id="question-count"></span>
@@ -158,6 +159,9 @@
           </button>
           <button type="button" role="tab" id="tab-activity" aria-selected="false" aria-controls="activity">
             Activity
+          </button>
+          <button type="button" role="tab" id="tab-spec" aria-selected="false" aria-controls="spec">
+            Spec
           </button>
         </nav>
         <div class="tab-panel" id="questions" role="tabpanel" aria-labelledby="tab-questions">
@@ -175,6 +179,15 @@
         </div>
         <div class="tab-panel" id="activity" role="tabpanel" aria-labelledby="tab-activity" hidden>
           <ol class="jobs" id="job-list"></ol>
+        </div>
+        <div class="tab-panel" id="spec" role="tabpanel" aria-labelledby="tab-spec" hidden>
+          <p class="empty" id="spec-empty">
+            The Spec appears here once you confirm it. It changes only as you talk.
+          </p>
+          <h2 class="group" id="spec-title" hidden></h2>
+          <pre class="spec-body" id="spec-body"></pre>
+          <h2 class="group" id="tickets-head" hidden>Tickets</h2>
+          <ol class="tickets" id="ticket-list"></ol>
         </div>
       </section>
       <aside

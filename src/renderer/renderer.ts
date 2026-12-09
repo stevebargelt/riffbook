@@ -3,7 +3,14 @@
 // Deepgram key. It never sees raw agent events, and sets all text as text, never as HTML.
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
-import type { JobView, QuestionView, Screen, SessionSummary, ViewModel } from "../engine/view-model";
+import type {
+  ConfirmView,
+  JobView,
+  QuestionView,
+  Screen,
+  SessionSummary,
+  ViewModel,
+} from "../engine/view-model";
 import { ENGINE_PORT } from "../shared/ports";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -52,6 +59,7 @@ const tabs = [
   { tab: byId("tab-questions"), panel: byId("questions") },
   { tab: byId("tab-decisions"), panel: byId("decisions") },
   { tab: byId("tab-activity"), panel: byId("activity") },
+  { tab: byId("tab-spec"), panel: byId("spec") },
 ];
 
 /** The talk key for hold-to-talk, when the focus is not in a text field. */
@@ -348,6 +356,47 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
     }),
   );
   byId("job-list").replaceChildren(...activity.map(jobItem));
+
+  // The Spec and its Tickets are read-only here: they change only by talking.
+  const { spec, tickets, confirms } = screen.work;
+  byId("spec-empty").hidden = spec !== null;
+  byId("spec-title").hidden = spec === null;
+  byId("spec-title").textContent = spec ? `#${spec.number} ${spec.title}` : "";
+  byId("spec-body").textContent = spec?.body ?? "";
+  byId("tickets-head").hidden = tickets.length === 0;
+  byId("ticket-list").replaceChildren(
+    ...tickets.map((ticket) => {
+      const item = document.createElement("li");
+      item.textContent = `#${ticket.number} ${ticket.title}`;
+      return item;
+    }),
+  );
+  byId("send-offs").replaceChildren(...confirms.map(confirmItem));
+}
+
+/** Something a Job wants to send to GitHub: filed only when the owner clicks, never by voice. */
+function confirmItem(confirm: ConfirmView): HTMLLIElement {
+  const item = document.createElement("li");
+  item.className = "send-off";
+  const head = document.createElement("p");
+  head.className = "send-off-head";
+  head.textContent =
+    confirm.kind === "spec"
+      ? `Create the Spec issue on GitHub: ${confirm.title}`
+      : `File this Ticket under the Spec and release it to the agent runner (ready-for-agent): ${confirm.title}`;
+  const body = document.createElement("pre");
+  body.className = "send-off-body";
+  body.textContent = confirm.body;
+  const yes = document.createElement("button");
+  yes.type = "button";
+  yes.textContent = confirm.kind === "spec" ? "Create Spec" : "File and release";
+  yes.addEventListener("click", () => send({ type: "confirm", id: confirm.id }));
+  const no = document.createElement("button");
+  no.type = "button";
+  no.textContent = "Not now";
+  no.addEventListener("click", () => send({ type: "decline", id: confirm.id }));
+  item.append(head, body, yes, no);
+  return item;
 }
 
 const ROLE_NAMES: Record<JobView["role"], string> = {
