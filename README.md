@@ -15,6 +15,8 @@ pnpm start      # builds into dist/ and opens the Riffbook window
 
 Riffbook opens on the Project picker: the git repos directly under `~/code`, and any folder added with "Add folder…". Picking one opens its Project home, which lists its Sessions (newest first, with their state) and starts a new one. A `Projects › Project › Session` breadcrumb runs along the top. A Session stays in the Project it was started in; a Done one opens to read, any other to continue (a Building one goes back to Talking).
 
+"New project…" on the picker asks for a repo name, then shows on screen what one click will do: create the **public** GitHub repo on your `gh` login (`gh repo create <name> --public --clone`), clone it to `~/code/<name>`, and add its pointer line, ``- <name>: `~/code/<name>`, <repo URL>``, to the end of `~/AGENTS.md` (made if missing). "Create public repo" does all three and opens the new Project's home; it is never done by voice, and the screen stays put until it has finished. Riffbook refuses, before anything is created, a name that is not 1 to 100 letters, digits, `-`, `_` or `.`, starts with `.` or `-`, or ends in `.git`, and a name already under `~/code`. A name already on your GitHub account is refused by `gh`. Whenever `gh` fails, the screen says why. If it made the repo but did not clone it (whether `gh` failed or not), the screen also gives the command that finishes the job, and if `~/AGENTS.md` cannot be written it gives the pointer line to add by hand.
+
 Each Session's record (Playbook, Jobs, Decisions) and transcript are kept in Riffbook's app data, Electron's `userData` folder (`~/Library/Application Support/riffbook` on a Mac), under `projects/<the Project's path, URI-encoded>/<Session id>.json`, with the added folders in `added-folders.json`. Nothing is written inside a Project, so none of it is ever committed, and audio is never stored.
 
 The Session window is layout A: the Interview pane at a fixed width, the Work pane, and the Web view as a thin rail. Type a turn in the box at the foot of the Interview pane (Enter sends, Shift-Enter adds a line) and it appears in the transcript, routed through the Session engine. The first turn starts the Interviewer, a `grilling` Job, and the Conductor beside it. The Interviewer's questions fill the Questions tab (blocking, then useful, then nice-to-know), and with no voice yet the top question is shown in the transcript after each of your turns, one per turn. After each turn the Conductor may switch the Interviewer (announced in one line before the new one's first question) or start and stop background Jobs. Say what you want in plain words ("let's grill this instead", "stop the research", "stay in grilling", "you can switch again"); each override or pin is listed in the Decisions tab. The Activity tab lists every Job and the Conductor with its purpose, what has happened to it in order (started, changed course, stopped or failed), and its text. Leaving the Session (the breadcrumb) closes its Interviewer, its background Jobs and its Conductor; its transcript is kept, and the next turn after reopening it starts a fresh Interviewer on the Playbook's first, given the transcript so far so it carries on from there.
@@ -23,11 +25,29 @@ The Session follows the Discovery Playbook in [`src/playbooks/discovery.json`](s
 
 Jobs run on your own `claude` login (any `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_PROFILE` is removed from their environment) and load stevieb-kit, mattpocock-skills and pstack from `~/.claude/plugins/installed_plugins.json`. With no login, the Interview pane asks you to run `claude auth login` in a terminal; Riffbook never signs you in itself. If the Interviewer's plugin (mattpocock-skills) is not installed, or a turn ends on any other error, the Interview pane says why the Interviewer stopped, and your next turn starts a fresh one.
 
+### Package it as a Mac app
+
+On an Apple silicon Mac:
+
+```sh
+pnpm package    # builds, then writes release/mac-arm64/Riffbook.app (signed ad hoc)
+```
+
+Open `release/mac-arm64/Riffbook.app` from the Finder by double-clicking it. It is signed ad hoc and not notarized. A copy you built yourself opens without a warning. A copy you downloaded may be blocked: then choose System Settings → Privacy & Security → **Open Anyway**. The Agent SDK and its darwin-arm64 `claude` binary are unpacked beside `app.asar`, in `app.asar.unpacked`, and Jobs run that binary from there. An app opened from the Finder gets a bare `PATH`, so each Job gets the one your interactive login shell (`$SHELL -ilc`) sets, and `git`, `gh` and `node` work in it.
+
+### Check the packaged app live
+
+Run `pnpm package`, open `release/mac-arm64/Riffbook.app` from the Finder and do the Interviewer check below in it. Then check a Job's tools: `ps -E -o command= -p $(pgrep -f 'app.asar.unpacked/.*claude' | head -1) | tr ' ' '\n' | grep '^PATH='` prints the Job's `PATH`, which matches `zsh -ilc 'echo PATH=$PATH'`, and running `PATH=<that value> sh -c 'command -v git gh node'` prints all three.
+
 ### Check the Interviewer live
 
-CI never runs the real Agent SDK. To check it, sign in (`claude auth status` shows you are), run `pnpm start`, type "A tiny app that reminds me to water my plants" and send it. Within about 20 seconds a question appears in the transcript and the Questions tab lists it with its tag, recommended answer and long form. Answer it; the next question appears after your turn.
+CI never runs the real Agent SDK. To check it, sign in (`claude auth status` shows you are), run `pnpm start`, pick a Project in the Project picker, click **New Session** on its Project home, type "A tiny app that reminds me to water my plants" and send it. Within about 20 seconds a question appears in the transcript and the Questions tab lists it with its tag, recommended answer and long form. Answer it; the next question appears after your turn.
 
 Then check the Conductor: send "stay in grilling". Within about 20 seconds the Decisions tab shows "Pin the Interviewer: grilling". Send "you can switch again, let's map this out with wayfinder": the Decisions tab adds the switch, the transcript says one line announcing it before the next question, and the Activity tab shows the grilling Job stopped and a wayfinder Job running.
+
+### Check "New project…" live
+
+CI runs it only against a stand-in `gh`. To check it, sign in to GitHub (`gh auth status` shows you are), run `pnpm start`, click "New project…", type a name you do not have yet (say `riffbook-check`) and click Next: the screen lists the three things it will do, and nothing exists yet (`gh repo view riffbook-check` fails). Click "Create public repo": the Project home for `riffbook-check` opens, `gh repo view riffbook-check --json visibility` says `PUBLIC`, `~/code/riffbook-check/.git` exists, and the last line of `~/AGENTS.md` is its pointer line. Delete the repo afterwards with `gh repo delete riffbook-check`, the folder, and the line.
 
 ## Test it
 
@@ -46,7 +66,7 @@ flowchart LR
   end
   subgraph host["agent host utilityProcess (src/agent-host)"]
     E["Session engine (src/engine)"]
-    A["adapters: clock, Projects, app data,<br/>turn events, speech, Jobs, issues, prototypes"]
+    A["adapters: clock, Projects (and gh), app data,<br/>turn events, speech, Jobs, issues, prototypes"]
     E --> A
   end
   subgraph renderer["renderer (src/renderer)"]
@@ -56,11 +76,11 @@ flowchart LR
   host -- "choose-folder" --> W
   W -- "folder-chosen" --> host
   W -. loads .-> renderer
-  P -- "the owner's moves: typed-turn, pick-project, add-folder, …" --> E
+  P -- "the owner's moves: typed-turn, pick-project, add-folder, new-project, …" --> E
   E -- "view-model only" --> P
 ```
 
 - **Main process** (`src/main`): opens the window, forks the agent host (telling it the app-data folder in `RIFFBOOK_APP_DATA`), shows the "Add folder…" dialog when the agent host asks for one, and joins the agent host to the renderer with a `MessageChannelMain`, a fresh one on each page load. The names the port travels under are in `src/shared/ports.ts`, shared by all three processes and the preload.
-- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder` and the rest) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock and the environment. The adapters it builds read and write the disk: `app-data.ts` keeps Sessions in the app-data folder, `project-folders.ts` finds Projects, and `world.ts` itself reads the installed plugins list. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop`, `reply` and `course` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. The Conductor is a query too, with no Skill or plugins, whose only tools are `start_job`, `stop_job`, `switch_interviewer`, `pin` and `unpin`. `job-setup.ts` builds each Job's environment, plugin list and voice contract. The SDK is kept out of the bundle and loaded from `node_modules`.
+- **Agent host** (`src/agent-host`): owns the Session engine. `renderer-link.ts` is all the renderer can say to it (the owner's moves: `typed-turn`, `pick-project`, `add-folder`, `new-project` and the rest) and all it says back (`view-model`). `world.ts` holds the real adapters and is the only reader of the clock and the environment. The adapters it builds read and write the disk: `app-data.ts` keeps Sessions in the app-data folder, `project-folders.ts` finds Projects, `new-project.ts` makes "New project…" with the owner's `gh` (found on their login shell's PATH), and `world.ts` itself reads the installed plugins list. `sdk-jobs.ts` is the Jobs adapter: each Job is one Agent SDK `query()` in streaming-input mode, whose `ask`, `drop`, `reply` and `course` tools (an in-process MCP server named `riff`) are its only way to put questions to the owner. The Conductor is a query too, with no Skill or plugins, whose only tools are `start_job`, `stop_job`, `switch_interviewer`, `pin` and `unpin`. `job-setup.ts` builds each Job's environment (with the `PATH` read from the login shell's output), plugin list and voice contract, and works out which `claude` binary a packaged Job runs. The SDK is kept out of the bundle and loaded from `node_modules`; in the packaged app, `world.ts` points each Job at the `claude` binary in `app.asar.unpacked`, since one inside `app.asar` cannot be run.
 - **Session engine** (`src/engine`): every Session rule, behind `createSessionEngine(adapters, playbook)`. It starts the open Session's Interviewer and Conductor, keeps the question queue, and enforces that only the Job that asked a question can drop it. It holds the Conductor's rules: no routing while the owner is talking (between the turn events' StartOfTurn and EndOfTurn, which only voice in will send; a typed turn arrives whole), exactly one Interviewer, a pinned Interviewer switched only at the owner's word, no two running Jobs with the same purpose, and a Decision for each override. It reaches the world only through the adapters in `adapters.ts`; `fakes.ts` has a fake for each, including a `FakeClock`, and the tests drive the engine through its interface with them.
 - **Renderer** (`src/renderer`): draws the view model, setting text as text, never HTML. It has no Node (`contextIsolation`, `sandbox`); its preload only forwards the port.

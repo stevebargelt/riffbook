@@ -1,5 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { jobEnv, jobPlugins, missingJobPlugins, VOICE_CONTRACT } from "./job-setup";
+import {
+  claudeExecutableOutsideAsar,
+  jobEnv,
+  jobPlugins,
+  missingJobPlugins,
+  PATH_MARKER,
+  pathFromShellOutput,
+  PRINT_PATH,
+  VOICE_CONTRACT,
+} from "./job-setup";
 
 describe("a Job's environment", () => {
   it("removes every variable that would replace the owner's Claude login", () => {
@@ -33,6 +43,52 @@ describe("a Job's environment", () => {
     jobEnv(own, undefined);
 
     expect(own).toEqual({ ANTHROPIC_API_KEY: "sk-ant-key" });
+  });
+});
+
+describe("the login shell's PATH", () => {
+  it("is read from between the markers, whatever the owner's startup files print around it", () => {
+    const output = `Welcome back!\n${PATH_MARKER}/opt/homebrew/bin:/Users/owner/.nvm/versions/node/v24/bin:/usr/bin${PATH_MARKER}\nbye`;
+
+    expect(pathFromShellOutput(output)).toBe(
+      "/opt/homebrew/bin:/Users/owner/.nvm/versions/node/v24/bin:/usr/bin",
+    );
+  });
+
+  it("is not read from output that lacks the markers or holds an empty PATH", () => {
+    expect(pathFromShellOutput("zsh: command not found: printf")).toBeUndefined();
+    expect(pathFromShellOutput(`${PATH_MARKER}/usr/bin`)).toBeUndefined();
+    expect(pathFromShellOutput(`${PATH_MARKER}${PATH_MARKER}`)).toBeUndefined();
+  });
+
+  it("is what a shell given the print command prints between the markers", () => {
+    const output = execFileSync("/bin/sh", ["-c", PRINT_PATH], {
+      encoding: "utf8",
+      env: { PATH: "/opt/homebrew/bin:/usr/bin:/bin" },
+    });
+
+    expect(pathFromShellOutput(output)).toBe("/opt/homebrew/bin:/usr/bin:/bin");
+  });
+});
+
+describe("the claude binary a Job runs", () => {
+  it("is run from app.asar.unpacked when the packaged app finds it inside app.asar", () => {
+    expect(
+      claudeExecutableOutsideAsar(
+        "/Applications/Riffbook.app/Contents/Resources/app.asar/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
+      ),
+    ).toBe(
+      "/Applications/Riffbook.app/Contents/Resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
+    );
+  });
+
+  it("is left to the Agent SDK outside a packaged app", () => {
+    expect(
+      claudeExecutableOutsideAsar(
+        "/Users/owner/code/riffbook/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
+      ),
+    ).toBeUndefined();
+    expect(claudeExecutableOutsideAsar("/Users/owner/app.asar.unpacked/claude")).toBeUndefined();
   });
 });
 

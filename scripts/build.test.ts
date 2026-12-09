@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PATH_MARKER } from "../src/agent-host/job-setup";
 import { sessionWindowOptions } from "../src/main/window-options";
 import type { ViewModel } from "../src/engine/view-model";
 import { APP_DATA_ENV, CHOOSE_FOLDER, ENGINE_PORT, FOLDER_CHOSEN, RENDERER_PORT } from "../src/shared/ports";
@@ -359,7 +360,129 @@ describe("handing the renderer's port from process to process", () => {
       ["stevieb-kit:wayfinder", "running"],
     ]);
   });
+
+  it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {
+    const sdk = standInAgentSdk();
+    const shell = path.join(ownerHome(), "fake-zsh");
+    // Stands in for the owner's shell: greets, then sets the PATH their startup files would.
+    writeFileSync(
+      shell,
+      '#!/bin/sh\n[ "$1" = -ilc ] || exit 1\necho "Welcome back"\nPATH=/opt/homebrew/bin:/usr/bin:/bin; export PATH\nexec /bin/sh -c "$2"\n',
+      { mode: 0o755 },
+    );
+    const { typeTurn } = sessionHost(sdk, { HOME: ownerHome(), SHELL: shell, PATH: "/usr/bin:/bin" });
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options.env).toMatchObject({ PATH: "/opt/homebrew/bin:/usr/bin:/bin" });
+  });
+
+  it("the agent host still starts the Job, on its own PATH, when the owner's shell hangs ignoring SIGTERM", () => {
+    const sdk = standInAgentSdk();
+    const shell = path.join(ownerHome(), "stuck-zsh");
+    // Stands in for an interactive shell stuck in a startup file: it ignores SIGTERM, as one does.
+    writeFileSync(shell, "#!/bin/sh\ntrap '' TERM\nwhile :; do :; done\n", { mode: 0o755 });
+    const { typeTurn } = sessionHost(sdk, { HOME: ownerHome(), SHELL: shell, PATH: "/usr/bin:/bin" });
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options.env).toMatchObject({ PATH: "/usr/bin:/bin" });
+  }, 30_000);
+
+  it("the packaged agent host runs the claude binary unpacked beside app.asar, not the one inside it", () => {
+    const sdk = standInAgentSdk();
+    const resources = packagedResources();
+    const { typeTurn } = sessionHost(
+      sdk,
+      { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
+      {
+        filename: path.join(resources, "app.asar", "dist", "agent-host.js"),
+        platform: "darwin",
+        arch: "arm64",
+      },
+    );
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options.pathToClaudeCodeExecutable).toBe(
+      path.join(
+        resources,
+        "app.asar.unpacked",
+        "node_modules",
+        "@anthropic-ai",
+        "claude-agent-sdk-darwin-arm64",
+        "claude",
+      ),
+    );
+  });
+
+  it("the agent host leaves the claude binary for the Agent SDK to find when it is not packaged", () => {
+    const sdk = standInAgentSdk();
+    // Run from the repository's dist/, as `pnpm start` does, where the real SDK is installed.
+    const { typeTurn } = sessionHost(
+      sdk,
+      { HOME: ownerHome(), SHELL: "/nonexistent/shell" },
+      { filename: path.join(root, "dist", "agent-host.js"), platform: process.platform, arch: process.arch },
+    );
+
+    typeTurn("hi");
+
+    expect(sdk.queries[0]!.options).not.toHaveProperty("pathToClaudeCodeExecutable");
+  });
 });
+
+describe("packaging the Mac app", () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+
+  it("builds the bundles first, then an arm64 Riffbook.app from them", () => {
+    expect(pkg.scripts.package).toBe("pnpm build && electron-builder --mac --arm64 --publish never");
+    expect(pkg.build.productName).toBe("Riffbook");
+    expect(pkg.build.files).toContain("dist/**/*");
+    expect(pkg.build.mac.target).toEqual([{ target: "dir", arch: ["arm64"] }]);
+  });
+
+  it("signs the app ad hoc, without the hardened runtime an ad-hoc signature cannot launch with", () => {
+    expect(pkg.build.mac).toMatchObject({ identity: "-", hardenedRuntime: false });
+  });
+
+  it("unpacks the Agent SDK and its darwin-arm64 claude binary from app.asar, and keeps the SDK out of the bundles", () => {
+    expect(pkg.build.asar).toBe(true);
+    expect(pkg.build.asarUnpack).toEqual([
+      "node_modules/@anthropic-ai/claude-agent-sdk/**",
+      "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
+    ]);
+    const agentHost = readFileSync(path.join(outdir, "agent-host.js"), "utf8");
+    expect(agentHost).toContain('require("@anthropic-ai/claude-agent-sdk")');
+  });
+});
+
+/**
+ * The Resources folder of a packaged app as electron-builder lays it out: the SDK and its
+ * darwin-arm64 binary inside app.asar (here a plain folder) and unpacked beside it.
+ */
+function packagedResources(): string {
+  const resources = ownerHome();
+  for (const archive of ["app.asar", "app.asar.unpacked"]) {
+    const modules = path.join(resources, archive, "node_modules", "@anthropic-ai");
+    mkdirSync(path.join(modules, "claude-agent-sdk"), { recursive: true });
+    writeFileSync(
+      path.join(modules, "claude-agent-sdk", "package.json"),
+      JSON.stringify({
+        name: "@anthropic-ai/claude-agent-sdk",
+        main: "sdk.mjs",
+        exports: { ".": { default: "./sdk.mjs" } },
+      }),
+    );
+    writeFileSync(path.join(modules, "claude-agent-sdk", "sdk.mjs"), "");
+    mkdirSync(path.join(modules, "claude-agent-sdk-darwin-arm64"), { recursive: true });
+    writeFileSync(
+      path.join(modules, "claude-agent-sdk-darwin-arm64", "package.json"),
+      JSON.stringify({ name: "@anthropic-ai/claude-agent-sdk-darwin-arm64" }),
+    );
+    writeFileSync(path.join(modules, "claude-agent-sdk-darwin-arm64", "claude"), "");
+  }
+  return resources;
+}
 
 describe("Projects and Sessions: app data and the folder dialog", () => {
   it("the main process tells the agent host to keep app data in Electron's userData folder", async () => {
@@ -391,6 +514,56 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
       viewModel: { screen: { interview: { entries: { text: string }[] } } };
     };
     expect(last.viewModel.screen.interview.entries.map((e) => e.text)).toEqual(["kept across restarts"]);
+  });
+
+  it('the agent host makes "New project…" with the owner\'s gh, in ~/code, and opens it', async () => {
+    const home = tempDir("riffbook-home-");
+    writeFileSync(path.join(home, "AGENTS.md"), "# Home\n");
+    const bin = tempDir("riffbook-bin-");
+    // Stands in for gh: logs its arguments and folder, clones (makes `<name>/.git`) and prints the URL.
+    writeFileSync(
+      path.join(bin, "gh"),
+      '#!/bin/sh\necho "$* in $PWD, GH_PROMPT_DISABLED=$GH_PROMPT_DISABLED" >> "$HOME/gh.log"\nmkdir -p "$3/.git"\necho "https://github.com/owner/$3"\n',
+      { mode: 0o755 },
+    );
+    // Stands in for the owner's login shell: only its PATH has gh, as for an app opened from the Finder.
+    const shell = path.join(tempDir("riffbook-shell-"), "zsh");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\nprintf '%s%s%s' ${PATH_MARKER} "${bin}:/usr/bin:/bin" ${PATH_MARKER}\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const host = runAgentHost({ env: { HOME: home, SHELL: shell, PATH: "/usr/bin:/bin" } });
+    const port = host.rendererPort();
+    const opened = new Promise<void>((resolve) => {
+      const post = port.postMessage;
+      port.postMessage = (message: unknown) => {
+        const count = post(message);
+        if ((message as { viewModel: ViewModel }).viewModel.screen.kind === "project") resolve();
+        return count;
+      };
+    });
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    port.receive({ type: "new-project" });
+    port.receive({ type: "name-new-project", name: "plants" });
+    port.receive({ type: "create-new-project" });
+    await opened;
+
+    const code = path.join(home, "code");
+    expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
+      `repo create plants --public --clone in ${code}, GH_PROMPT_DISABLED=1\n`,
+    );
+    expect(readFileSync(path.join(home, "AGENTS.md"), "utf8")).toBe(
+      "# Home\n- plants: `~/code/plants`, https://github.com/owner/plants\n",
+    );
+    expect((port.sent.at(-1) as { viewModel: ViewModel }).viewModel.screen).toEqual({
+      kind: "project",
+      project: { name: "plants", path: path.join(code, "plants") },
+      sessions: [],
+    });
   });
 
   it('the agent host asks the main process for a folder when the owner clicks "Add folder…"', () => {
@@ -567,10 +740,16 @@ function standInAgentSdk() {
 
 /**
  * Runs the bundled agent host with a stand-in parent port; app data goes to `appData`. `sdk`
- * stands in for the Agent SDK (else the real one is loaded, and never queried).
+ * stands in for the Agent SDK (else the real one is loaded, and never queried); `where` is the
+ * file, platform and arch the bundle runs as.
  */
 function runAgentHost(
-  options: { appData?: string; env?: Record<string, string>; sdk?: ReturnType<typeof standInAgentSdk> } = {},
+  options: {
+    appData?: string;
+    env?: Record<string, string>;
+    sdk?: ReturnType<typeof standInAgentSdk>;
+    where?: { filename: string; platform: string; arch: string };
+  } = {},
 ) {
   const appData = options.appData ?? tempDir("riffbook-appdata-");
   const parentHandlers: Array<(event: { data: unknown; ports: unknown[] }) => void> = [];
@@ -584,7 +763,14 @@ function runAgentHost(
     "agent-host.js",
     {},
     {
-      process: { parentPort, env: { ...options.env, [APP_DATA_ENV]: appData } },
+      process: {
+        parentPort,
+        env: { ...options.env, [APP_DATA_ENV]: appData },
+        platform: options.where?.platform,
+        arch: options.where?.arch,
+      },
+      // Where the bundle runs from; undefined (as in most tests) finds no SDK to resolve.
+      __filename: options.where?.filename,
       structuredClone,
       setTimeout,
       clearTimeout,
@@ -615,8 +801,12 @@ function runAgentHost(
 type SessionScreen = Extract<ViewModel["screen"], { kind: "session" }>;
 
 /** The agent host with a Session open in `~/code/plants`, ready for typed turns. */
-function sessionHost(sdk: ReturnType<typeof standInAgentSdk>, env: Record<string, string>) {
-  const host = runAgentHost({ env, sdk });
+function sessionHost(
+  sdk: ReturnType<typeof standInAgentSdk>,
+  env: Record<string, string>,
+  where?: { filename: string; platform: string; arch: string },
+) {
+  const host = runAgentHost({ env, sdk, where });
   const port = host.rendererPort();
   host.parentSends({ type: RENDERER_PORT }, [port]);
   port.receive({ type: "pick-project", path: path.join(env.HOME!, "code", "plants") });

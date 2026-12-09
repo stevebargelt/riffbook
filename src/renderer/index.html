@@ -16,7 +16,39 @@
       <h1>Pick a Project</h1>
       <p class="hint">Git repos under ~/code, and folders you have added.</p>
       <ul class="list" id="project-list"></ul>
-      <button type="button" id="add-folder">Add folder…</button>
+      <div class="actions">
+        <button type="button" id="new-project">New project…</button>
+        <button type="button" id="add-folder">Add folder…</button>
+      </div>
+    </main>
+    <main class="screen new-project" id="new-project-screen" hidden>
+      <h1>New project</h1>
+      <p class="hint">A public GitHub repo, cloned to ~/code, with its pointer line in ~/AGENTS.md.</p>
+      <form class="name-form" id="new-project-form">
+        <input
+          id="new-project-name"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Repo name"
+          aria-label="Repo name"
+        />
+        <button type="submit" id="new-project-next">Next</button>
+      </form>
+      <p class="notice" id="new-project-error" role="alert" hidden></p>
+      <section class="confirm" id="new-project-confirm" aria-label="Confirm the new project" hidden>
+        <p>One click will, all at once:</p>
+        <ul>
+          <li>
+            create the <strong>public</strong> GitHub repo <code id="confirm-name"></code> on your account
+          </li>
+          <li>clone it to <code id="confirm-path"></code></li>
+          <li>add its pointer line to <code>~/AGENTS.md</code></li>
+        </ul>
+        <div class="actions">
+          <button type="button" id="new-project-create">Create public repo</button>
+          <button type="button" id="new-project-back">Change name</button>
+        </div>
+      </section>
     </main>
     <main class="screen home" id="project-screen" hidden>
       <div class="home-head">

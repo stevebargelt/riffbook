@@ -22,6 +22,34 @@ export function jobEnv(
   return clean;
 }
 
+/** Marks where the PATH starts and ends in a login shell's output, which may hold other noise. */
+export const PATH_MARKER = "__RIFFBOOK_PATH__";
+
+/** The shell command that prints the login shell's PATH between two markers. */
+export const PRINT_PATH = `printf '%s%s%s' ${PATH_MARKER} "$PATH" ${PATH_MARKER}`;
+
+/**
+ * The PATH from what the owner's interactive login shell printed for PRINT_PATH: their
+ * startup files may print greetings or warnings around it. Undefined if it is not there.
+ */
+export function pathFromShellOutput(output: string): string | undefined {
+  const start = output.indexOf(PATH_MARKER);
+  const end = output.indexOf(PATH_MARKER, start + PATH_MARKER.length);
+  if (start < 0 || end < 0) return undefined;
+  return output.slice(start + PATH_MARKER.length, end).trim() || undefined;
+}
+
+/**
+ * Where to run the `claude` binary from. The packaged app keeps it unpacked beside
+ * `app.asar` (a file inside the archive cannot be run), so a binary found inside the
+ * archive is run from `app.asar.unpacked`. Undefined outside an archive: the Agent SDK
+ * finds its own binary there.
+ */
+export function claudeExecutableOutsideAsar(binary: string): string | undefined {
+  const inside = /([\\/])app\.asar([\\/])/;
+  return inside.test(binary) ? binary.replace(inside, "$1app.asar.unpacked$2") : undefined;
+}
+
 /**
  * The local plugin folders to load, from the text of `~/.claude/plugins/installed_plugins.json`.
  * Keys there are `<plugin>@<marketplace>`, each with a list of installs; the first is used.

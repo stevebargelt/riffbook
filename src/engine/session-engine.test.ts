@@ -150,6 +150,153 @@ describe("Session engine: the Project picker", () => {
   });
 });
 
+describe('Session engine: "New project…"', () => {
+  const PLANTS = "/Users/owner/code/plants";
+
+  /** From the picker: "New project…", named `name`, at its on-screen confirm. */
+  function named(engine: SessionEngine, name = "plants") {
+    engine.newProject();
+    engine.nameNewProject(name);
+    return screen(engine, "new-project");
+  }
+
+  it("asks for a name, then shows on screen what one click will create, creating nothing yet", () => {
+    const { engine, fakes } = setUp();
+
+    engine.newProject();
+    expect(screen(engine, "new-project")).toEqual({
+      kind: "new-project",
+      name: "",
+      confirm: null,
+      creating: false,
+      error: null,
+    });
+    engine.nameNewProject("  plants ");
+
+    expect(screen(engine, "new-project")).toEqual({
+      kind: "new-project",
+      name: "plants",
+      confirm: { path: PLANTS },
+      creating: false,
+      error: null,
+    });
+    expect(fakes.projects.created).toEqual([]);
+  });
+
+  it("creates the repo, clone and pointer line in one action on confirm, and opens the new Project ready for a Session", async () => {
+    const { engine, fakes } = setUp();
+    named(engine);
+
+    await engine.createNewProject();
+
+    expect(fakes.projects.created).toEqual(["plants"]);
+    expect(screen(engine, "project")).toEqual({
+      kind: "project",
+      project: { name: "plants", path: PLANTS },
+      sessions: [],
+    });
+    engine.newSession();
+    expect(screen(engine, "session").project.path).toBe(PLANTS);
+    engine.showProjects();
+    expect(screen(engine, "projects").projects.map((p) => p.name)).toEqual(["ledger", "plants", "recipes"]);
+  });
+
+  it("creates nothing without the on-screen confirm: not before a name, and not after leaving the screen", async () => {
+    const { engine, fakes } = setUp();
+    await engine.createNewProject();
+    engine.newProject();
+    await engine.createNewProject();
+    engine.nameNewProject("plants");
+    engine.showProjects();
+    await engine.createNewProject();
+
+    expect(fakes.projects.created).toEqual([]);
+    expect(screen(engine, "projects").projects.map((p) => p.name)).toEqual(["ledger", "recipes"]);
+  });
+
+  it("creates once however often the confirm is clicked, showing that it is creating", async () => {
+    const { engine, fakes } = setUp();
+    named(engine);
+
+    const first = engine.createNewProject();
+    expect(screen(engine, "new-project").creating).toBe(true);
+    const second = engine.createNewProject();
+    await Promise.all([first, second]);
+
+    expect(fakes.projects.created).toEqual(["plants"]);
+  });
+
+  it("refuses a name GitHub or ~/code would not take, or one already under ~/code, and says why", () => {
+    const { engine } = setUp();
+
+    for (const name of ["", "my app", ".dotfiles", "..", "a/b", "-foo", "foo.git", "x".repeat(101)]) {
+      const shown = named(engine, name);
+      expect(shown.confirm).toBeNull();
+      expect(shown.error).toMatch(/letters, digits/);
+      engine.showProjects();
+    }
+    const taken = named(engine, "recipes");
+    expect(taken.confirm).toBeNull();
+    expect(taken.error).toBe("~/code/recipes already exists.");
+  });
+
+  it("goes back to the name from the confirm, keeping it, so a typo can be fixed", () => {
+    const { engine } = setUp();
+    named(engine, "plnats");
+
+    engine.newProject();
+
+    expect(screen(engine, "new-project")).toMatchObject({ name: "plnats", confirm: null });
+    engine.nameNewProject("plants");
+    expect(screen(engine, "new-project").confirm).toEqual({ path: PLANTS });
+  });
+
+  it("shows why creating failed on the confirm screen, so it can be tried again", async () => {
+    const { engine, fakes } = setUp();
+    named(engine);
+    fakes.projects.createFailure = "gh: not logged in to github.com";
+
+    await engine.createNewProject();
+
+    expect(screen(engine, "new-project")).toMatchObject({
+      creating: false,
+      confirm: { path: PLANTS },
+      error: "Could not create plants: gh: not logged in to github.com",
+    });
+    fakes.projects.createFailure = undefined;
+    await engine.createNewProject();
+    expect(screen(engine, "project").project.path).toBe(PLANTS);
+  });
+
+  it("keeps the owner on the confirm while creating, so how it ends is never missed", async () => {
+    const { engine, fakes } = setUp();
+    named(engine);
+    fakes.projects.createFailure = "HTTP 502";
+
+    const creating = engine.createNewProject();
+    engine.showProjects();
+    engine.pickProject(RECIPES);
+    engine.newProject();
+    await creating;
+
+    expect(screen(engine, "new-project")).toMatchObject({
+      name: "plants",
+      creating: false,
+      error: "Could not create plants: HTTP 502",
+    });
+  });
+
+  it('is offered on the picker only: "New project…" anywhere else is ignored', () => {
+    const { engine } = setUp();
+    engine.pickProject(RECIPES);
+
+    engine.newProject();
+    engine.nameNewProject("plants");
+
+    expect(screen(engine, "project").project.path).toBe(RECIPES);
+  });
+});
+
 describe("Session engine: creating a Session", () => {
   it("opens an empty Project home for a picked Project", () => {
     const { engine } = setUp();

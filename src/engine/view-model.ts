@@ -49,6 +49,18 @@ export type Screen =
   /** A Project's home: its Sessions, newest first. */
   | { kind: "project"; project: ProjectRef; sessions: SessionSummary[] }
   /**
+   * "New project…": the owner names the repo, then confirms on screen. `confirm` is set once the
+   * name is good, with where it will be cloned; `creating` while the repo is being made.
+   */
+  | {
+      kind: "new-project";
+      name: string;
+      confirm: { path: string } | null;
+      creating: boolean;
+      /** Why the name was refused or creating failed; null when neither. */
+      error: string | null;
+    }
+  /**
    * An open Session. `readOnly` when it is Done: its transcript can be read, not added to.
    */
   | {

@@ -11,6 +11,7 @@ const crumbs = byId("crumbs");
 const screens = {
   projects: byId("projects-screen"),
   project: byId("project-screen"),
+  "new-project": byId("new-project-screen"),
   session: byId("session-screen"),
 };
 const projectList = byId<HTMLUListElement>("project-list");
@@ -22,6 +23,10 @@ const form = byId<HTMLFormElement>("turn-form");
 const textBox = byId<HTMLTextAreaElement>("turn-text");
 const sendButton = form.querySelector("button") as HTMLButtonElement;
 const notice = byId<HTMLParagraphElement>("notice");
+const newProjectForm = byId<HTMLFormElement>("new-project-form");
+const newProjectName = byId<HTMLInputElement>("new-project-name");
+const createButton = byId<HTMLButtonElement>("new-project-create");
+const changeNameButton = byId<HTMLButtonElement>("new-project-back");
 const tabs = [
   { tab: byId("tab-questions"), panel: byId("questions") },
   { tab: byId("tab-decisions"), panel: byId("decisions") },
@@ -29,6 +34,8 @@ const tabs = [
 ];
 
 let engine: MessagePort | undefined;
+/** The kind of screen last drawn, to tell arriving on a screen from redrawing it. */
+let shown: Screen["kind"] | undefined;
 
 const send = (message: RendererMessage) => engine?.postMessage(message);
 
@@ -46,6 +53,8 @@ window.addEventListener("message", (event) => {
 function render({ screen }: ViewModel): void {
   for (const [kind, element] of Object.entries(screens)) element.hidden = kind !== screen.kind;
   renderCrumbs(screen);
+  const arrived = shown !== screen.kind;
+  shown = screen.kind;
   switch (screen.kind) {
     case "projects":
       return projectList.replaceChildren(
@@ -57,6 +66,8 @@ function render({ screen }: ViewModel): void {
       projectName.textContent = screen.project.name;
       noSessions.hidden = screen.sessions.length > 0;
       return sessionList.replaceChildren(...screen.sessions.map(sessionRow));
+    case "new-project":
+      return renderNewProject(screen, arrived);
     case "session":
       return renderSession(screen);
   }
@@ -65,7 +76,10 @@ function render({ screen }: ViewModel): void {
 /** `Projects › Project › Session`: each crumb but the last goes back to its screen. */
 function renderCrumbs(screen: Screen): void {
   const parts: Array<[string, RendererMessage]> = [["Projects", { type: "show-projects" }]];
-  if (screen.kind !== "projects") parts.push([screen.project.name, { type: "show-project" }]);
+  if (screen.kind === "new-project") parts.push(["New project", { type: "new-project" }]);
+  if (screen.kind === "project" || screen.kind === "session") {
+    parts.push([screen.project.name, { type: "show-project" }]);
+  }
   if (screen.kind === "session") parts.push([sessionLabel(screen.session), { type: "show-project" }]);
   crumbs.replaceChildren(
     ...parts.flatMap(([label, message], index) => {
@@ -108,6 +122,24 @@ function listButton(label: string, detail: string, message: RendererMessage): HT
 
 function sessionLabel(session: SessionSummary): string {
   return `Session ${new Date(session.startedAt).toLocaleString()}`;
+}
+
+/** The name, then the on-screen confirm of what one click creates. Nothing is created by voice. */
+function renderNewProject(screen: Extract<Screen, { kind: "new-project" }>, arrived: boolean): void {
+  const named = screen.confirm !== null;
+  // While the owner is typing, their text stays; otherwise the box shows the engine's name.
+  if (arrived || named || screen.creating) newProjectName.value = screen.name;
+  newProjectName.disabled = named || screen.creating;
+  byId("new-project-next").hidden = named;
+  const error = byId("new-project-error");
+  error.hidden = screen.error === null;
+  error.textContent = screen.error ?? "";
+  byId("new-project-confirm").hidden = !named;
+  byId("confirm-name").textContent = screen.name;
+  byId("confirm-path").textContent = screen.confirm?.path ?? "";
+  createButton.disabled = changeNameButton.disabled = screen.creating;
+  createButton.textContent = screen.creating ? "Creating…" : "Create public repo";
+  if (arrived) newProjectName.focus();
 }
 
 function renderSession(screen: Extract<Screen, { kind: "session" }>): void {
@@ -214,6 +246,13 @@ function sendTurn(): void {
 }
 
 byId<HTMLButtonElement>("add-folder").addEventListener("click", () => send({ type: "add-folder" }));
+byId<HTMLButtonElement>("new-project").addEventListener("click", () => send({ type: "new-project" }));
+newProjectForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  send({ type: "name-new-project", name: newProjectName.value });
+});
+createButton.addEventListener("click", () => send({ type: "create-new-project" }));
+changeNameButton.addEventListener("click", () => send({ type: "new-project" }));
 byId<HTMLButtonElement>("new-session").addEventListener("click", () => send({ type: "new-session" }));
 
 form.addEventListener("submit", (event) => {

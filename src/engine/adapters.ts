@@ -153,6 +153,14 @@ export interface ProjectSource {
   inspect(path: string): ProjectRef | undefined;
   /** Asks the owner for a folder (the "Add folder…" dialog); undefined when they cancel. */
   chooseFolder(): Promise<string | undefined>;
+  /** Where "New project…" clones a repo named `name`: `~/code/<name>`. */
+  newProjectPath(name: string): string;
+  /**
+   * "New project…", all at once: creates the public GitHub repo `name`, clones it to
+   * `newProjectPath(name)` and adds its pointer line to home's `AGENTS.md`. Resolves to the new
+   * Project; rejects with an Error saying why when `~/code/<name>` exists or a step fails.
+   */
+  create(name: string): Promise<ProjectRef>;
 }
 
 export type SessionState = "Talking" | "Building" | "Done";
