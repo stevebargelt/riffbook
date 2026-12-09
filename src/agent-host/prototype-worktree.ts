@@ -148,13 +148,20 @@ export async function savePrototype(
 /**
  * "Pull in main": commits what its Job has written, as `savePrototype` does, rebases the branch
  * onto `origin`'s `main`, fetched just before, and pushes it in place of the branch `origin` had.
+ * Resolves to the subjects of the commits on `main` the branch lacked, newest first, however they
+ * got there (a merged pull request or a push straight to `main`): none when it had nothing new.
  * A rebase that stops on a conflict is undone, leaving the branch as it was, and rejects saying so.
  * Rejects with git's reason when another step fails.
  */
-export async function pullInMain(git: RunGit, worktree: PrototypeWorktree, purpose: string): Promise<void> {
+export async function pullInMain(
+  git: RunGit,
+  worktree: PrototypeWorktree,
+  purpose: string,
+): Promise<string[]> {
   const { path: folder, branch } = worktree;
   await commitPrototype(git, worktree, purpose);
   await git(["fetch", "origin", MAIN], folder);
+  const lacked = await git(["log", "--format=%s", `HEAD..origin/${MAIN}`], folder);
   try {
     // Past the Project's pre-rebase hook, as Riffbook's commits are past its other hooks; a file
     // the Job writes in the meantime is stashed and put back.
@@ -167,6 +174,7 @@ export async function pullInMain(git: RunGit, worktree: PrototypeWorktree, purpo
   }
   // The rebased branch replaces the one on `origin`, unless something else pushed there since.
   await git(["push", "--no-verify", "--force-with-lease", "origin", branch], folder);
+  return lacked.split("\n").filter((subject) => subject.trim() !== "");
 }
 
 /** Commits everything its Job has written, changed or deleted in the `prototype` folder, if anything. */

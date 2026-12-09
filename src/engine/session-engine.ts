@@ -44,6 +44,11 @@ export type MicChange = Partial<Omit<MicState, "live">>;
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] };
 
 const MAX_HOLD_MS = 10_000;
+/**
+ * How long a Job must be quiet (no turn sent or ended, no text) before what waits for its turns to
+ * end runs anyway: the Agent SDK can end two turns with one result, so a count of them can stick.
+ */
+const JOB_QUIET_MS = 60_000;
 /** "go ahead" as words of their own at the end of what was said, so "go ahead and add login" is not it. */
 const GO_AHEAD = /\bgo ahead\W*$/i;
 
@@ -282,8 +287,13 @@ interface JobRecord {
     running: Prototype;
     url: string | null;
     session: SessionRecord;
-    /** Runs `then` once the Job has no turn open: now, or when its last one ends. */
+    /**
+     * Runs `then` once the Job has no turn open: now, when its last one ends, when it has been
+     * quiet for JOB_QUIET_MS (one result can end two turns), or when the Job ends.
+     */
     whenIdle(then: () => void): void;
+    /** The Job has ended: what waits in `whenIdle` runs now. */
+    ended(): void;
   };
 }
 
@@ -663,6 +673,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (job.prototype) {
       // What the Job wrote before it stopped lands on the branch too.
       savePrototype(job);
+      // A "pull in main" that waited on its turns runs now, after that save.
+      job.prototype.ended();
       job.prototype.running.stop();
       // Its held Tickets wait on it no more, and a Ticket confirmed from now on is not held.
       const { purpose } = job;
@@ -711,9 +723,36 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const id = ++jobSeq;
     const job = {} as JobRecord;
     const live = () => job.status === "running";
-    // The turns sent to the Job that have not ended yet, and what waits until none is open.
+    // The turns sent to the Job that have not ended yet, and what waits until none is open. The
+    // Agent SDK folds a turn sent while another runs into that one, ending both with one result,
+    // so the count can stay above 0 with no turn open: what waits also runs once the Job has been
+    // quiet (no turn sent or ended, nothing from it: no text, no tool call) for JOB_QUIET_MS, and
+    // the count starts again from 0. A Job that ends runs what waits at once: it writes no more.
     let turnsOpen = 0;
     const afterTurns: (() => void)[] = [];
+    let lastActive = clock.now();
+    let cancelQuiet: (() => void) | null = null;
+    const markActive = () => {
+      lastActive = clock.now();
+    };
+    const runAfterTurns = () => {
+      cancelQuiet?.();
+      cancelQuiet = null;
+      for (const then of afterTurns.splice(0)) then();
+    };
+    const awaitQuiet = () => {
+      if (cancelQuiet) return;
+      cancelQuiet = clock.setTimeout(
+        () => {
+          cancelQuiet = null;
+          if (afterTurns.length === 0) return;
+          if (clock.now() - lastActive < JOB_QUIET_MS) return awaitQuiet();
+          turnsOpen = 0;
+          runAfterTurns();
+        },
+        Math.max(0, lastActive + JOB_QUIET_MS - clock.now()),
+      );
+    };
     const calls: JobCalls = {
       ask(question) {
         const asked: Question = {
@@ -757,8 +796,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       },
       text(delta) {
         if (!live()) return;
+        markActive();
         job.text += delta;
         changed();
+      },
+      working() {
+        markActive();
       },
       changedCourse(why) {
         if (!live()) return;
@@ -810,10 +853,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       },
       turnEnded() {
         if (turnsOpen > 0) turnsOpen--;
+        markActive();
         if (!live() || !job.prototype) return;
         savePrototype(job);
         // After the save, in the same worktree queue, so the pull sees what this turn wrote.
-        if (turnsOpen === 0) for (const then of afterTurns.splice(0)) then();
+        if (turnsOpen === 0) runAfterTurns();
       },
       async screenshot() {
         if (!job.prototype)
@@ -858,6 +902,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const started: Job = {
       sendTurn(text) {
         turnsOpen++;
+        markActive();
         begun.sendTurn(text);
       },
       sendLiveWords: (text) => begun.sendLiveWords(text),
@@ -924,9 +969,11 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         url,
         session: record,
         whenIdle(then) {
-          if (turnsOpen === 0) then();
-          else afterTurns.push(then);
+          if (turnsOpen === 0 || !live()) return then();
+          afterTurns.push(then);
+          awaitQuiet();
         },
+        ended: runAfterTurns,
       };
     }
     sitting.jobs.push(job);
@@ -1120,8 +1167,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     );
 
   /**
-   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed; the Job is told,
-   * with what is merged now, and the owner hears how it went at the next gap.
+   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed; when that brought
+   * in commits, the Job (still running) is told them, with what is merged now, and the owner hears
+   * how it went at the next gap.
    */
   const pullInMain = (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     job.events.push("Pulling in main");
@@ -1134,15 +1182,20 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const pullInMainNow = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     let outcome: string;
     try {
-      await job.prototype!.running.pullInMain();
-      const pulls = await mergedPulls(record);
+      const brought = await job.prototype!.running.pullInMain();
       job.events.push("Pulled in main");
-      outcome = `Pulled main into "${job.purpose}".`;
-      if (job.status === "running")
-        job.job.sendTurn(
-          "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
-            `so files outside your prototype folder may have changed.\n\n${specContext(record)}\n\n${pulls}`,
-        );
+      if (brought.length === 0) {
+        outcome = `"${job.purpose}" already has everything on main, so there was nothing to pull in.`;
+      } else {
+        outcome = `Pulled main into "${job.purpose}".`;
+        const pulls = await mergedPulls(record);
+        if (job.status === "running")
+          job.job.sendTurn(
+            "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
+              "so files outside your prototype folder may have changed. The commits it brought in, newest first:\n" +
+              `${brought.map((subject) => `- ${oneLine(subject)}`).join("\n")}\n\n${specContext(record)}\n\n${pulls}`,
+          );
+      }
     } catch (error) {
       job.events.push(`Could not pull in main: ${errorText(error)}`);
       outcome = `Could not pull main into "${job.purpose}": ${errorText(error)}`;

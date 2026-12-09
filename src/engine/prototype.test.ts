@@ -762,6 +762,7 @@ describe('"pull in main" (#37)', () => {
     fakes.issues.merged[PLANTS] = [
       { number: 8, title: "feat: reminders", url: "https://github.com/owner/plants/pull/8" },
     ];
+    prototype.newOnMain = ["feat: reminders (#8)"];
 
     expect(conductor().pullInMain()).toEqual({ ok: true });
     await settle();
@@ -772,7 +773,8 @@ describe('"pull in main" (#37)', () => {
     expect(prototype.pulledIn).toBe(1);
     expect(builder.turns.slice(before)).toEqual([
       "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
-        "so files outside your prototype folder may have changed.\n\n" +
+        "so files outside your prototype folder may have changed. The commits it brought in, newest first:\n" +
+        "- feat: reminders (#8)\n\n" +
         "The Session has no Spec yet.\n\n" +
         "The pull requests merged into `main`, newest first:\n" +
         "- #8 feat: reminders (https://github.com/owner/plants/pull/8)",
@@ -781,6 +783,128 @@ describe('"pull in main" (#37)', () => {
     expect(activity.events).toEqual(expect.arrayContaining(["Pulling in main", "Pulled in main"]));
     expect(agentLines(engine)).toContain('Pulled main into "the watering screen".');
     expect(session(engine).work.decisions.map((d) => d.text)).toEqual(["Pull in main"]);
+  });
+
+  it("brings in a commit pushed straight to main, with no pull request, and tells the Job of it (#77)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    builder.calls.turnEnded();
+    const before = builder.turns.length;
+    prototype.newOnMain = ["chore: later merge"];
+
+    conductor().pullInMain();
+    await settle();
+
+    expect(prototype.pulledIn).toBe(1);
+    expect(builder.turns.slice(before)).toHaveLength(1);
+    expect(builder.turns.at(-1)).toContain(
+      "The commits it brought in, newest first:\n- chore: later merge\n\n",
+    );
+    expect(builder.turns.at(-1)).toContain("No pull requests are merged into `main` yet.");
+    const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
+    expect(activity.events.slice(-2)).toEqual(["Pulling in main", "Pulled in main"]);
+    expect(agentLines(engine)).toContain('Pulled main into "the watering screen".');
+  });
+
+  it("says so when main has nothing new, and leaves the Job untold (#77)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    builder.calls.turnEnded();
+    const before = builder.turns.length;
+
+    conductor().pullInMain();
+    await settle();
+
+    expect(prototype.pulledIn).toBe(1);
+    expect(builder.turns).toHaveLength(before);
+    const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
+    expect(activity.events.slice(-2)).toEqual(["Pulling in main", "Pulled in main"]);
+    expect(agentLines(engine)).toContain(
+      '"the watering screen" already has everything on main, so there was nothing to pull in.',
+    );
+  });
+
+  it("still pulls once the Job is quiet when one turn's end also ended a turn sent during it (#77)", async () => {
+    // The Agent SDK folds a turn sent while another runs into that one: both end with one result.
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    // Its first turn is still open, and the owner's words "pull in main" are sent to it too.
+    engine.typedTurn("pull in main");
+    expect(conductor().pullInMain()).toEqual({ ok: true });
+    builder.calls.turnEnded();
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+
+    fakes.clock.advance(59_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+    fakes.clock.advance(1_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
+  });
+
+  it("waits for the Job's quiet to last while it still writes (#77)", async () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    conductor().pullInMain();
+    fakes.clock.advance(50_000);
+    builder.calls.text("Still writing");
+    fakes.clock.advance(50_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+    fakes.clock.advance(10_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
+  });
+
+  it("waits while the Job's turn is all tool calls, with no text (#77)", async () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    conductor().pullInMain();
+    for (let i = 0; i < 4; i++) {
+      fakes.clock.advance(30_000);
+      builder.calls.working();
+    }
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+    fakes.clock.advance(60_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
+  });
+
+  it("still pulls, after the last save, when the Job stops while the pull waits (#77)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    const builder = jobFor(PROTOTYPE);
+    prototype.newOnMain = ["chore: later merge"];
+    const before = builder.turns.length;
+    conductor().pullInMain();
+    await settle();
+    expect(prototype.pulledIn).toBe(0);
+
+    conductor().stopJob({ purpose: "the watering screen", byOwner: true });
+    await settle();
+
+    expect(prototype.pulledIn).toBe(1);
+    expect(builder.turns).toHaveLength(before);
+    const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
+    expect(activity.events.slice(-1)).toEqual(["Pulled in main"]);
+    expect(agentLines(engine)).toContain('Pulled main into "the watering screen".');
+    // Nothing runs it a second time once the Job's quiet would have.
+    fakes.clock.advance(120_000);
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
   });
 
   it("says why when the rebase fails, and leaves the Job untold", async () => {
