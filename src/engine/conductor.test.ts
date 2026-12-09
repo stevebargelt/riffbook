@@ -457,7 +457,7 @@ describe("overrides and pins by voice", () => {
     expect(decisions()).toEqual(["Interviewer: grilling"]);
   });
 
-  it('stops a Job on a spoken "stop the research", only once the turn has ended', () => {
+  it('stops a Job on a spoken "stop the research", refused while the owner talks and heard once the hold runs out', () => {
     const { fakes, conductor, decisions } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
 
@@ -465,7 +465,9 @@ describe("overrides and pins by voice", () => {
     fakes.turnEvents.emit({ type: "Update", transcript: "stop the research" });
     expect(conductor().stopJob({ purpose: "research: sensors", byOwner: true })).toMatchObject({ ok: false });
     fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "Stop the research." });
-    fakes.clock.advance(1_500);
+    fakes.clock.advance(1_499);
+    expect(lastTurn(fakes)).not.toContain("Stop the research");
+    fakes.clock.advance(1);
 
     expect(lastTurn(fakes)).toMatch(/The owner's turn: Stop the research\.$/);
     expect(conductor().stopJob({ purpose: "research: sensors", byOwner: true })).toEqual({ ok: true });
