@@ -1,7 +1,6 @@
 // The Session engine's only ways to reach the world. It has no vendor code of its own:
 // each real adapter lives in the agent host, and each has a fake in ./fakes for tests.
-// The engine uses every adapter but the prototype runner, which is given to it now so that the
-// ticket that brings prototypes fills it in without changing how the engine is built.
+// The engine uses every one of them.
 
 /** Time, owned here so the engine never reads `Date` or timers itself. */
 export interface Clock {

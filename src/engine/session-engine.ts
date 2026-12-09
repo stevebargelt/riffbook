@@ -625,7 +625,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           return {
             ok: false,
             error:
-              "There is no Spec yet: write it with write_spec, and file Tickets once the owner has confirmed it.",
+              "There is no Spec yet: write it with the spec tool, and file Tickets once the owner has confirmed it.",
           };
         const ticket = { title: oneLine(title), body: body.trim() };
         if (ticket.title === "" || ticket.body === "")
@@ -797,6 +797,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     work.busy = true;
     try {
       await adapters.issues.editIssue(record.projectPath, filed.number, draft);
+    } catch (error) {
+      report(record, `Could not update the Spec (#${filed.number}): ${errorText(error)}`);
+      work.busy = false;
+      await pushSpec(record);
+      return;
+    }
+    try {
       const now = current(record);
       now.spec = { number: filed.number, ...draft };
       appData.saveSession(now);
@@ -807,7 +814,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         `Updated from Session ${day(clock.now())}.`,
       );
     } catch (error) {
-      report(record, `Could not update the Spec (#${filed.number}): ${errorText(error)}`);
+      report(record, `Updated the Spec (#${filed.number}), but could not comment on it: ${errorText(error)}`);
     } finally {
       work.busy = false;
     }
@@ -825,10 +832,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       appData.saveSession(now);
       changed();
     } catch (error) {
-      // Nothing was made: the confirm comes back, for the owner to try again.
+      // Nothing was made: the confirm comes back, for the owner to try again, showing the latest
+      // Spec a Job wrote, so that an older draft never lands on the Spec once it is created.
+      const latest = work.draft ?? spec;
+      work.draft = null;
       const sitting = openSitting(record);
       if (sitting && !sitting.confirms.some((c) => c.kind === "spec"))
-        sitting.confirms.unshift({ id: `confirm-${++confirmSeq}`, kind: "spec", ...spec });
+        sitting.confirms.unshift({ id: `confirm-${++confirmSeq}`, kind: "spec", ...latest });
       report(record, `Could not create the Spec: ${errorText(error)}`);
     } finally {
       work.busy = false;
@@ -841,22 +851,32 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const spec = filedSpec(record);
     if (!spec) return;
     const { projectPath } = record;
-    let number: number | undefined;
+    let number: number;
     try {
       ({ number } = await adapters.issues.createIssue(projectPath, { ...ticket, labels: [] }));
+    } catch (error) {
+      // Nothing was made: the confirm comes back, for the owner to try again.
+      openSitting(record)?.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "ticket", ...ticket });
+      report(record, `Could not file the Ticket "${ticket.title}": ${errorText(error)}`);
+      return;
+    }
+    // Made on GitHub: kept in the record whether or not it can be released, so that the Spec tab
+    // never loses track of it. A Ticket already made is never offered twice.
+    const keep = () => {
+      const now = current(record);
+      (now.tickets ??= []).push({ number, title: ticket.title });
+      appData.saveSession(now);
+      return now;
+    };
+    try {
       await adapters.issues.addSubIssue(projectPath, spec.number, number);
       await adapters.issues.addLabels(projectPath, number, [READY_FOR_AGENT]);
     } catch (error) {
-      // Nothing was made: the confirm comes back. A Ticket already made is never offered twice.
-      if (number === undefined)
-        openSitting(record)?.confirms.push({ id: `confirm-${++confirmSeq}`, kind: "ticket", ...ticket });
-      const which = number === undefined ? `"${ticket.title}"` : `#${number} (${ticket.title})`;
-      report(record, `Could not file the Ticket ${which}: ${errorText(error)}`);
+      keep();
+      report(record, `Could not file the Ticket #${number} (${ticket.title}): ${errorText(error)}`);
       return;
     }
-    const now = current(record);
-    (now.tickets ??= []).push({ number, title: ticket.title });
-    appData.saveSession(now);
+    const now = keep();
     const sitting = openSitting(record);
     if (sitting) {
       sitting.unsaid.push(`Filed Ticket ${number}: ${ticket.title}.`);

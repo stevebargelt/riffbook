@@ -131,6 +131,40 @@ describe("the Spec", () => {
     });
   });
 
+  it("offers its confirm again with the latest draft when creating it fails, never an older one", async () => {
+    const { fakes, interviewer, confirms, issues, click } = setUp();
+    interviewer().calls.writeSpec(SPEC);
+    fakes.issues.failing = "GitHub is down";
+    const creating = click("spec");
+    interviewer().calls.writeSpec({ ...SPEC, body: "Newer." });
+    await creating;
+    await settle();
+    expect(confirms()).toMatchObject([{ kind: "spec", body: "Newer." }]);
+
+    fakes.issues.failing = null;
+    interviewer().calls.writeSpec({ ...SPEC, body: "Newest." });
+    await click("spec");
+    await settle();
+
+    expect(issues()).toHaveLength(1);
+    expect(issues()[0]).toMatchObject({ body: "Newest.", comments: [] });
+  });
+
+  it("says a rewrite landed when only its update comment failed", async () => {
+    const { engine, fakes, interviewer, issues, click } = setUp();
+    interviewer().calls.writeSpec(SPEC);
+    await click("spec");
+    fakes.issues.comment = () => Promise.reject(new Error("comments are locked"));
+    interviewer().calls.writeSpec({ ...SPEC, body: "Rewritten." });
+    await settle();
+
+    expect(issues()[0]!.body).toBe("Rewritten.");
+    expect(session(engine).work.spec).toMatchObject({ body: "Rewritten." });
+    expect(session(engine).interview.notice).toBe(
+      "Updated the Spec (#1), but could not comment on it: comments are locked",
+    );
+  });
+
   it("stays the Session's one Spec when it is reopened in a later sitting", async () => {
     const appData = new FakeAppData();
     const { engine, interviewer, issues, click } = setUp(appData);
@@ -224,7 +258,8 @@ describe("Tickets", () => {
     interviewer().calls.writeSpec(SPEC);
     expect(interviewer().calls.fileTicket(TICKET)).toMatchObject({
       ok: false,
-      error: expect.stringContaining("Spec"),
+      // It names the Job's real tool for writing the Spec (`spec`), so the Job can do as it says.
+      error: expect.stringContaining("with the spec tool"),
     });
     expect(confirms().map((c) => c.kind)).toEqual(["spec"]);
   });
@@ -284,7 +319,9 @@ describe("Tickets", () => {
     await click("ticket");
 
     expect(issues()[1]!.labels).toEqual([]);
-    expect(session(engine).work.tickets).toEqual([]);
+    // It was made on GitHub, so the Spec tab still lists it rather than losing track of it.
+    expect(session(engine).work.tickets).toEqual([{ number: 2, title: "Remind me to water" }]);
+    expect(session(engine).work.confirms).toEqual([]);
     expect(session(engine).interview.notice).toBe(
       "Could not file the Ticket #2 (Remind me to water): sub-issues are not enabled",
     );
