@@ -62,3 +62,12 @@ export const BUILD_NOTICE = "build-notice";
 
 /** Agent host to main process: `{ type: DEV_URLS, urls }`, every dev URL home's `AGENTS.md` names now. */
 export const DEV_URLS = "dev-urls";
+
+// The Web view: the renderer draws its pane, and the main process, which owns the window's
+// views, lays the prototype's page over it. The page posts the preload a window message
+// `{ type: WEB_VIEW, url, bounds }`, which the preload sends on to the main process on the
+// IPC channel of the same name. `url` is the prototype to show, or null to hide the Web view;
+// the main process shows only a URL where a prototype's dev server it runs answers.
+
+/** Renderer to main process, through the preload: `{ type: WEB_VIEW, url, bounds }`. */
+export const WEB_VIEW = "web-view";

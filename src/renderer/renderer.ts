@@ -13,7 +13,7 @@ import type {
   SessionSummary,
   ViewModel,
 } from "../engine/view-model";
-import { ENGINE_PORT } from "../shared/ports";
+import { ENGINE_PORT, WEB_VIEW } from "../shared/ports";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -60,6 +60,7 @@ const createButton = byId<HTMLButtonElement>("new-project-create");
 const changeNameButton = byId<HTMLButtonElement>("new-project-back");
 const sessionScreen = byId("session-screen");
 const prototypeList = byId<HTMLOListElement>("prototype-list");
+const webFrame = byId("web-frame");
 const tabs = [
   { tab: byId("tab-questions"), panel: byId("questions") },
   { tab: byId("tab-decisions"), panel: byId("decisions") },
@@ -198,6 +199,9 @@ function voicePlayer() {
 function render(viewModel: ViewModel): void {
   current = viewModel;
   const { screen } = viewModel;
+  // The Web view shows the newest running prototype, laid over its pane once this draw is done.
+  webUrl = screen.kind === "session" ? (screen.web.prototypes.at(-1)?.url ?? null) : null;
+  queueMicrotask(placeWebView);
   for (const [kind, element] of Object.entries(screens)) element.hidden = kind !== screen.kind;
   renderCrumbs(screen);
   const arrived = shown !== screen.kind;
@@ -234,6 +238,31 @@ function render(viewModel: ViewModel): void {
       return renderSession(screen, viewModel.voice);
   }
 }
+
+/** The prototype the Web view shows, if any, and where it last told the main process to put it. */
+let webUrl: string | null = null;
+let webPlaced = "";
+
+/**
+ * Tells the main process, through the preload, which prototype to lay over the Web view's pane
+ * and where, or that none shows; only when that changes, so the page is never moved for nothing.
+ */
+function placeWebView(): void {
+  const { x, y, width, height } = webFrame.getBoundingClientRect();
+  const showing = webUrl !== null && width > 0 && height > 0;
+  const message = {
+    type: WEB_VIEW,
+    url: showing ? webUrl : null,
+    bounds: showing ? { x, y, width, height } : null,
+  };
+  const placed = JSON.stringify(message);
+  if (placed === webPlaced) return;
+  webPlaced = placed;
+  window.postMessage(message, "*");
+}
+
+new ResizeObserver(placeWebView).observe(webFrame);
+window.addEventListener("resize", placeWebView);
 
 /** `Projects › Project › Session`: each crumb but the last goes back to its screen. */
 function renderCrumbs(screen: Screen): void {
