@@ -5,9 +5,12 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionRecord } from "../engine/adapters";
+import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine } from "../engine/session-engine";
+import discovery from "../playbooks/discovery.json";
 import { createFakeAdapters } from "../engine/fakes";
 import { fileAppData } from "./app-data";
+import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder, scanRepos } from "./project-folders";
 
 const made: string[] = [];
@@ -82,6 +85,21 @@ describe("app data on disk", () => {
     expect(appData.sessionIds("/Users/owner/code/recipes").sort()).toEqual(["1", "2"]);
   });
 
+  it("reads a record's Decisions back, reads one kept before Decisions were, and skips Decisions that are not a list", () => {
+    const root = tempDir();
+    const appData = fileAppData(root);
+    const decided = record({
+      decisions: [{ id: "decision-1", text: "Pin the Interviewer: grilling", at: 2_000 }],
+    });
+    appData.saveSession(decided);
+    appData.saveSession(record({ id: "2" }));
+    const dir = path.join(root, "projects", encodeURIComponent("/Users/owner/code/recipes"));
+    writeFileSync(path.join(dir, "3.json"), JSON.stringify({ ...record({ id: "3" }), decisions: "pinned" }));
+
+    const sessions = appData.sessions("/Users/owner/code/recipes").sort((a, b) => a.id.localeCompare(b.id));
+    expect(sessions).toEqual([decided, record({ id: "2" })]);
+  });
+
   it("never numbers a new Session over a record it cannot read", () => {
     const root = tempDir();
     const code = tempDir();
@@ -122,11 +140,14 @@ describe("app data on disk", () => {
 /** An engine on the real app data under `root` and the real scan of `code`; the rest are fakes. */
 function startEngine(root: string, code: string) {
   const fakes = createFakeAdapters({ startAt: 1_000 });
-  return createSessionEngine({
-    ...fakes.adapters,
-    appData: fileAppData(root),
-    projects: { ...fakes.adapters.projects, scan: () => scanRepos(code), inspect: inspectFolder },
-  });
+  return createSessionEngine(
+    {
+      ...fakes.adapters,
+      appData: fileAppData(root),
+      projects: { ...fakes.adapters.projects, scan: () => scanRepos(code), inspect: inspectFolder },
+    },
+    parsePlaybook(discovery),
+  );
 }
 
 describe("Projects on disk", () => {
@@ -155,5 +176,271 @@ describe("Projects on disk", () => {
     expect(inspectFolder(dir)).toEqual({ name: path.basename(dir), path: dir });
     expect(inspectFolder(path.join(dir, "file.txt"))).toBeUndefined();
     expect(inspectFolder(path.join(dir, "missing"))).toBeUndefined();
+  });
+});
+
+/**
+ * Stands in for the owner's `gh`: records each call, and for `repo create <name> --clone` makes
+ * the clone (a folder holding `.git`) in the folder it runs in and prints the repo's URL, as the
+ * real one does when not on a terminal. `fail` makes `repo create` fail with that stderr instead,
+ * having made the repo when `made`. `repo view` succeeds only for a repo it made.
+ */
+function standInGh(options: { fail?: string; made?: boolean; clone?: boolean } = {}) {
+  const calls: Array<{ args: string[]; cwd: string }> = [];
+  const repos = new Set<string>();
+  const gh: RunGh = async (args, cwd) => {
+    calls.push({ args, cwd });
+    if (args[1] === "view") {
+      if (!repos.has(args[2]!)) throw new Error("GraphQL: Could not resolve to a Repository");
+      return "{}";
+    }
+    if (options.fail === undefined || options.made) repos.add(args[2]!);
+    if (options.fail) throw new Error(options.fail);
+    if (options.clone !== false) mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+    return `https://github.com/owner/${args[2]}\n`;
+  };
+  return { gh, calls };
+}
+
+/** Home's `AGENTS.md`: an `## Apps` list, then a paragraph that is not in it, then another section. */
+const HOME_AGENTS = [
+  "# Home",
+  "",
+  "Read me first.",
+  "",
+  "## Apps",
+  "",
+  "- recipes (A recipe box): `~/code/recipes`. Clone from git@github.com:owner/recipes.git if missing. Public.",
+  "- ledger (Household accounts): `~/code/ledger`. Clone from git@github.com:owner/ledger.git if missing.",
+  "  Private.",
+  "",
+  "Other repositories under `~/code` are not apps; leave them be.",
+  "",
+  "## Rules",
+  "",
+  "- Ask before pushing.",
+  "",
+].join("\n");
+
+/** A user home folder with `~/code` and the home repo at `~/code/home`, its `AGENTS.md` holding `agents` (none when null). */
+function homeWithRepo(agents: string | null = HOME_AGENTS) {
+  const home = tempDir();
+  const codeDir = path.join(home, "code");
+  const homeRepo = path.join(codeDir, "home");
+  mkdirSync(homeRepo, { recursive: true });
+  const agentsFile = path.join(homeRepo, "AGENTS.md");
+  if (agents !== null) writeFileSync(agentsFile, agents);
+  return { home, codeDir, homeRepo, agentsFile };
+}
+
+describe('"New project…" on disk', () => {
+  it("creates the public repo with gh, cloned into ~/code, and adds its pointer line as the last item of home's Apps list", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
+    const { gh, calls } = standInGh();
+
+    const project = await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh })(
+      "plants",
+      "A plant log",
+    );
+
+    expect(calls).toEqual([
+      {
+        args: ["repo", "create", "plants", "--public", "--clone", "--description", "A plant log"],
+        cwd: codeDir,
+      },
+    ]);
+    expect(project).toEqual({ name: "plants", path: path.join(codeDir, "plants") });
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      HOME_AGENTS.replace(
+        "  Private.\n",
+        "  Private.\n- plants (A plant log): `~/code/plants`. Clone from git@github.com:owner/plants.git if missing. Public.\n",
+      ),
+    );
+    expect(readdirSync(home)).toEqual(["code"]);
+    expect(scanRepos(codeDir).map((p) => p.name)).toEqual(["plants"]);
+  });
+
+  it("writes the remote as the URL gh printed when the Apps list shows no other form, keeping CRLF line ends", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo(
+      "## Apps\r\n\r\n- notes: `~/code/notes`\r\n\r\n## Rules\r\n",
+    );
+    const { gh } = standInGh();
+
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh })("plants", "A plant log");
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      "## Apps\r\n\r\n- notes: `~/code/notes`\r\n" +
+        "- plants (A plant log): `~/code/plants`. Clone from https://github.com/owner/plants if missing. Public.\r\n" +
+        "\r\n## Rules\r\n",
+    );
+  });
+
+  it("starts an empty Apps list right under its heading, at the end of a file with no newline", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo("# Home\n\n## Apps");
+    const { gh } = standInGh();
+
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh })("plants", "A plant log");
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      "# Home\n\n## Apps\n\n- plants (A plant log): `~/code/plants`. Clone from https://github.com/owner/plants if missing. Public.\n",
+    );
+  });
+
+  it("adds after the last item of a list with blank lines and indented paragraphs, in the first GitHub remote's form", async () => {
+    const before =
+      "## Apps\n\n" +
+      "- wiki (A wiki): `~/code/wiki`. Clone from https://gitlab.com/owner/wiki.git if missing. Public.\n\n" +
+      "  More about the wiki.\n\n" +
+      "- ledger (Accounts): `~/code/ledger`. Clone from git@github.com:owner/ledger.git if missing. Private.\n\n" +
+      "Other repositories under `~/code` are not apps.\n";
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo(before);
+
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: standInGh().gh })(
+      "plants",
+      "A plant log",
+    );
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      before.replace(
+        "Private.\n",
+        "Private.\n- plants (A plant log): `~/code/plants`. Clone from git@github.com:owner/plants.git if missing. Public.\n",
+      ),
+    );
+  });
+
+  it("keeps a paragraph right under an empty Apps list out of the new item", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo("## Apps\nNone yet.\n");
+
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: standInGh().gh })(
+      "plants",
+      "A plant log",
+    );
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(
+      "## Apps\n\n- plants (A plant log): `~/code/plants`. Clone from https://github.com/owner/plants if missing. Public.\n\nNone yet.\n",
+    );
+  });
+
+  it("does not add a second line for a repo the Apps list already points to", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
+
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: standInGh().gh })("recipes2", "Another");
+    const once = readFileSync(agentsFile, "utf8");
+    rmSync(path.join(codeDir, "recipes2"), { recursive: true });
+    await newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: standInGh().gh })("recipes2", "Again");
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(once);
+    expect(once.match(/- recipes2 /g)).toHaveLength(1);
+  });
+
+  it("refuses before gh runs when home's AGENTS.md is missing or has no Apps list, and makes neither", async () => {
+    const missing = homeWithRepo(null);
+    const { gh, calls } = standInGh();
+    await expect(
+      newProjectCreator({ ...missing, homeDir: missing.home, gh })("plants", "A plant log"),
+    ).rejects.toThrow("~/code/home/AGENTS.md is missing");
+    expect(readdirSync(missing.homeRepo)).toEqual([]);
+
+    const noApps = homeWithRepo("# Home\n\n## Rules\n\n- Ask before pushing.\n");
+    await expect(
+      newProjectCreator({ ...noApps, homeDir: noApps.home, gh })("plants", "A plant log"),
+    ).rejects.toThrow("~/code/home/AGENTS.md has no `## Apps` list");
+    expect(readFileSync(noApps.agentsFile, "utf8")).toBe("# Home\n\n## Rules\n\n- Ask before pushing.\n");
+
+    expect(calls).toEqual([]);
+    expect(readdirSync(missing.codeDir)).toEqual(["home"]);
+    expect(readdirSync(noApps.codeDir)).toEqual(["home"]);
+  });
+
+  it("refuses before touching GitHub when ~/code/<name> exists, the name is not one folder, or what it is is blank", async () => {
+    const { home, codeDir, homeRepo } = homeWithRepo();
+    mkdirSync(path.join(codeDir, "recipes"), { recursive: true });
+    const { gh, calls } = standInGh();
+    const create = newProjectCreator({ codeDir, homeDir: home, homeRepo, gh });
+
+    await expect(create("recipes", "A recipe box")).rejects.toThrow("~/code/recipes already exists");
+    for (const name of ["", "..", ".hidden", "a/b", "../escape", "-foo", "plants.git"]) {
+      await expect(create(name, "A plant log")).rejects.toThrow("A repo name is 1 to 100 letters");
+    }
+    await expect(create("plants", " \n ")).rejects.toThrow("Say in a few words what it is.");
+    expect(calls).toEqual([]);
+  });
+
+  it("says why when gh fails or does not clone, and adds no pointer line", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
+
+    const failing = newProjectCreator({
+      codeDir,
+      homeDir: home,
+      homeRepo,
+      gh: standInGh({ fail: "HTTP 401" }).gh,
+    });
+    await expect(failing("plants", "A plant log")).rejects.toThrow("HTTP 401");
+    const noClone = newProjectCreator({
+      codeDir,
+      homeDir: home,
+      homeRepo,
+      gh: standInGh({ clone: false }).gh,
+    });
+    await expect(noClone("plants", "A plant log")).rejects.toThrow(
+      "did not clone it to ~/code/plants. To finish, run `gh repo clone plants ~/code/plants` and add its " +
+        "pointer line to the `## Apps` list in ~/code/home/AGENTS.md.",
+    );
+
+    expect(readFileSync(agentsFile, "utf8")).toBe(HOME_AGENTS);
+  });
+
+  it("says how to finish when gh made the repo but failed to clone it", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
+    const { gh, calls } = standInGh({ fail: "Permission denied (publickey)", made: true });
+
+    await expect(
+      newProjectCreator({ codeDir, homeDir: home, homeRepo, gh })("plants", "A plant log"),
+    ).rejects.toThrow(
+      "gh made the repo but did not clone it (Permission denied (publickey)). To finish, run " +
+        "`gh repo clone plants ~/code/plants` and add its pointer line to the `## Apps` list in ~/code/home/AGENTS.md.",
+    );
+    expect(calls.map((c) => c.args)).toEqual([
+      ["repo", "create", "plants", "--public", "--clone", "--description", "A plant log"],
+      ["repo", "view", "plants", "--json", "url"],
+    ]);
+    expect(readFileSync(agentsFile, "utf8")).toBe(HOME_AGENTS);
+  });
+
+  it("says the repo and clone are made, and gives the line, when home's AGENTS.md cannot be written", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
+    const gh: RunGh = async (args, cwd) => {
+      mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+      rmSync(agentsFile, { force: true, recursive: true });
+      mkdirSync(agentsFile);
+      return `https://github.com/owner/${args[2]}\n`;
+    };
+
+    const failure = newProjectCreator({ codeDir, homeDir: home, homeRepo, gh })("plants", "A plant log");
+
+    await expect(failure).rejects.toThrow(
+      "made the repo and its clone in ~/code/plants, but could not add its pointer line to ~/code/home/AGENTS.md (",
+    );
+    await expect(failure).rejects.toThrow(
+      "Add `- plants (A plant log): `~/code/plants`. Clone from git@github.com:owner/plants.git if missing. Public.` " +
+        "to its `## Apps` list yourself.",
+    );
+    expect(scanRepos(codeDir).map((p) => p.name)).toEqual(["plants"]);
+  });
+
+  it("says the repo and clone are made, and adds no line, when gh prints no URL for the remote", async () => {
+    const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
+    const quiet: RunGh = async (args, cwd) => {
+      mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+      return "";
+    };
+
+    await expect(
+      newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: quiet })("plants", "A plant log"),
+    ).rejects.toThrow(
+      "made the repo and its clone in ~/code/plants, but gh did not say the repo's URL. " +
+        "Add its pointer line to the `## Apps` list in ~/code/home/AGENTS.md yourself.",
+    );
+    expect(readFileSync(agentsFile, "utf8")).toBe(HOME_AGENTS);
   });
 });

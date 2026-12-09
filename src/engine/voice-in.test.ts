@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import discovery from "../playbooks/discovery.json";
+import { parsePlaybook } from "./playbook";
 import { createSessionEngine } from "./session-engine";
 import { createFakeAdapters } from "./fakes";
 import type { Screen, ViewModel } from "./view-model";
 
 const RECIPES = "/Users/owner/code/recipes";
+const DISCOVERY = parsePlaybook(discovery);
 
 /** The open Session's Interview pane; fails the test if no Session is open. */
 function interview(viewModel: ViewModel) {
@@ -16,7 +19,7 @@ function interview(viewModel: ViewModel) {
 function setUp(startAt = 1_000) {
   const fakes = createFakeAdapters({ startAt });
   fakes.projects.repos = [RECIPES];
-  const engine = createSessionEngine(fakes.adapters);
+  const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   engine.pickProject(RECIPES);
   engine.newSession();
   const flux = fakes.turnEvents;
@@ -216,9 +219,23 @@ describe("Session engine: typed and spoken turns share one path", () => {
     fakes.clock.advance(1_500);
 
     expect(fakes.jobs.started.map((job) => job.spec)).toEqual([
-      { skill: "mattpocock-skills:grilling", interviewer: true },
+      { skill: "mattpocock-skills:grilling", purpose: "interview the owner", interviewer: true },
     ]);
     expect(fakes.jobs.started[0]!.turns).toEqual(["/mattpocock-skills:grilling A tiny plant app"]);
+    expect(fakes.jobs.conductor().turns.at(-1)).toMatch(/The owner's turn: A tiny plant app$/);
+  });
+
+  it('a turn ended by "go ahead" lets the Conductor route before Flux\'s own EndOfTurn', () => {
+    const { fakes, flux } = setUp();
+
+    flux.emit({ type: "StartOfTurn" });
+    flux.emit({ type: "Update", transcript: "A tiny plant app, go ahead" });
+
+    expect(
+      fakes.jobs
+        .conductor()
+        .calls.startJob({ skill: "mattpocock-skills:research", purpose: "plant sensors", byOwner: false }),
+    ).toEqual({ ok: true });
   });
 
   it("a typed turn and a spoken one land in the Interview pane and the Jobs alike", () => {
@@ -396,7 +413,7 @@ describe("Session engine: the Deepgram key", () => {
     const fakes = createFakeAdapters({ startAt: 0 });
     fakes.keys.setDeepgramKey("from-last-time");
 
-    const engine = createSessionEngine(fakes.adapters);
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
 
     expect(engine.viewModel().voice.hasDeepgramKey).toBe(true);
   });
@@ -406,7 +423,7 @@ describe("Session engine: the mic belongs to an open Session", () => {
   it("hears nothing on the Project picker or a Project home", () => {
     const fakes = createFakeAdapters({ startAt: 0 });
     fakes.projects.repos = [RECIPES];
-    const engine = createSessionEngine(fakes.adapters);
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
 
     engine.audio(frame());
     expect(engine.viewModel().voice.mic.live).toBe(false);
@@ -432,7 +449,7 @@ describe("Session engine: the mic belongs to an open Session", () => {
       jobs: [],
       transcript: [],
     });
-    const engine = createSessionEngine(fakes.adapters);
+    const engine = createSessionEngine(fakes.adapters, DISCOVERY);
     engine.pickProject(RECIPES);
     engine.openSession("1");
 

@@ -1,5 +1,7 @@
 import { MessageChannel, type MessagePort } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
+import discovery from "../playbooks/discovery.json";
+import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine, type SessionEngine } from "../engine/session-engine";
 import { createFakeAdapters } from "../engine/fakes";
 import { linkRenderer, type HostMessage } from "./renderer-link";
@@ -8,7 +10,7 @@ import { linkRenderer, type HostMessage } from "./renderer-link";
 const emptySession = {
   kind: "session",
   interview: { entries: [], live: "", notice: null },
-  work: { questions: { asked: [], queued: [] }, activity: "" },
+  work: { questions: { asked: [], queued: [] }, activity: [], decisions: [], interviewer: null },
 };
 
 // A real MessageChannel stands in for Electron's: the link only needs send and receive.
@@ -23,7 +25,7 @@ const RECIPES = "/Users/owner/code/recipes";
 function openEngine() {
   const fakes = createFakeAdapters({ startAt: 0 });
   fakes.projects.repos = [RECIPES];
-  const engine = createSessionEngine(fakes.adapters);
+  const engine = createSessionEngine(fakes.adapters, parsePlaybook(discovery));
   engine.pickProject(RECIPES);
   engine.newSession();
   return { engine, fakes };
@@ -203,5 +205,32 @@ describe("agent host ↔ renderer link", () => {
       kind: "project",
       project: { path: "/Volumes/work/side" },
     });
+  });
+
+  it('routes "New project…": the name, then the on-screen confirm, then the new Project\'s home', async () => {
+    const { fakes, rendererSide, nextMessages } = setUp();
+
+    rendererSide.postMessage({ type: "show-projects" });
+    rendererSide.postMessage({ type: "new-project" });
+    rendererSide.postMessage({ type: "name-new-project", name: 42, whatItIs: "A plant log" });
+    rendererSide.postMessage({ type: "name-new-project", name: "plants" });
+    rendererSide.postMessage({ type: "name-new-project", name: "plants", whatItIs: "A plant log" });
+    rendererSide.postMessage({ type: "create-new-project" });
+    const messages = await nextMessages(6);
+
+    expect(messages.slice(1).map((m) => m.viewModel.screen)).toEqual([
+      expect.objectContaining({ kind: "projects" }),
+      expect.objectContaining({ kind: "new-project", confirm: null }),
+      expect.objectContaining({
+        kind: "new-project",
+        confirm: { path: "/Users/owner/code/plants", whatItIs: "A plant log" },
+      }),
+      expect.objectContaining({ kind: "new-project", creating: true }),
+      expect.objectContaining({
+        kind: "project",
+        project: { name: "plants", path: "/Users/owner/code/plants" },
+      }),
+    ]);
+    expect(fakes.projects.created).toEqual([{ name: "plants", whatItIs: "A plant log" }]);
   });
 });

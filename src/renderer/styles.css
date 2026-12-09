@@ -110,9 +110,51 @@ body {
 }
 
 .screen > button,
-.home-head button {
+.home-head button,
+.screen .actions button,
+.name-form button {
   width: auto;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
   background: var(--owner);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.screen .actions {
+  display: flex;
+  gap: 8px;
+}
+
+.screen button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* "New project…": the name, then the on-screen confirm. */
+.name-form {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.name-form input {
+  flex: 1;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.confirm {
+  padding: 4px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
 }
 
 .list .detail {
@@ -307,6 +349,35 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
+}
+
+.jobs,
+.decisions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job,
+.decisions li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, #ddd);
+}
+
+.job-head {
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.job.stopped .job-head,
+.job.failed .job-head {
+  color: var(--muted);
+}
+
+.job-events {
+  margin: 0 0 4px;
+  padding-left: 16px;
+  color: var(--muted);
 }
 
 .web-rail {

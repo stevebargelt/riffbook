@@ -2,12 +2,14 @@
 // The main process hands it one end of a MessagePort for each renderer load.
 
 import type { MessagePortMain } from "electron";
+import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine } from "../engine/session-engine";
+import discovery from "../playbooks/discovery.json";
 import { RENDERER_PORT } from "../shared/ports";
 import { linkRenderer } from "./renderer-link";
 import { realAdapters } from "./world";
 
-const engine = createSessionEngine(realAdapters());
+const engine = createSessionEngine(realAdapters(), parsePlaybook(discovery));
 
 process.parentPort.on("message", (event: { data: unknown; ports: MessagePortMain[] }) => {
   const [port] = event.ports;

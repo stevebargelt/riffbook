@@ -4,6 +4,7 @@
 import type {
   AppData,
   Clock,
+  ConductorCalls,
   IssueTracker,
   Job,
   JobCalls,
@@ -21,6 +22,7 @@ import type {
   TurnEvent,
   TurnEvents,
 } from "./adapters";
+import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 
 /** A clock that moves only when the test calls `advance`, firing due timers in order. */
 export class FakeClock implements Clock {
@@ -155,8 +157,31 @@ export class FakeJob implements Job {
   }
 }
 
+/** The Conductor, scripted the same way: the test plays its routing calls through `calls`. */
+export class FakeConductor implements Job {
+  readonly turns: string[] = [];
+  closed = false;
+
+  constructor(readonly calls: ConductorCalls) {}
+
+  sendTurn(text: string): void {
+    if (this.closed) return;
+    this.turns.push(text);
+  }
+
+  /** The engine sends live words to the Interviewer only. */
+  sendLiveWords(): void {}
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
 export class FakeJobs implements Jobs {
+  /** The Skill Jobs, in the order they were started. */
   readonly started: FakeJob[] = [];
+  /** Every Conductor started, the latest last. */
+  readonly conductors: FakeConductor[] = [];
 
   start(spec: JobSpec, calls: JobCalls): FakeJob {
     const job = new FakeJob({ ...spec }, calls);
@@ -164,9 +189,22 @@ export class FakeJobs implements Jobs {
     return job;
   }
 
-  /** The Jobs not yet closed. */
+  startConductor(calls: ConductorCalls): FakeConductor {
+    const conductor = new FakeConductor(calls);
+    this.conductors.push(conductor);
+    return conductor;
+  }
+
+  /** The Skill Jobs not yet closed. */
   running(): FakeJob[] {
     return this.started.filter((job) => !job.closed);
+  }
+
+  /** The running Conductor; throws if there is none. */
+  conductor(): FakeConductor {
+    const latest = this.conductors.at(-1);
+    if (!latest || latest.closed) throw new Error("No Conductor is running.");
+    return latest;
   }
 }
 
@@ -217,7 +255,38 @@ export class FakeProjectSource implements ProjectSource {
   async chooseFolder(): Promise<string | undefined> {
     return this.choices.shift();
   }
+
+  /** The repos `create` made, in order. */
+  readonly created: Array<{ name: string; whatItIs: string }> = [];
+  /** When set, `create` fails with this message, as the real one does when `gh` fails. */
+  createFailure: string | undefined;
+
+  newProjectPath(name: string): string {
+    return `${CODE_DIR}/${name}`;
+  }
+
+  /**
+   * Like the real one (`newProjectCreator`), refuses a name `isRepoName` refuses, an empty
+   * `oneLine(whatItIs)` and a path already taken, with the same messages; else the clone is a
+   * repo the scan finds.
+   */
+  async create(name: string, whatItIsText: string): Promise<ProjectRef> {
+    if (!isRepoName(name)) throw new Error(`${JSON.stringify(name)}: ${BAD_REPO_NAME}`);
+    const whatItIs = oneLine(whatItIsText);
+    if (whatItIs === "") throw new Error(NO_WHAT_IT_IS);
+    const folder = this.newProjectPath(name);
+    if (this.repos.includes(folder) || this.folders.includes(folder)) {
+      throw new Error(`~/code/${name} already exists`);
+    }
+    if (this.createFailure !== undefined) throw new Error(this.createFailure);
+    this.created.push({ name, whatItIs });
+    this.repos.push(folder);
+    return asProject(folder);
+  }
 }
+
+/** The fake `~/code`. */
+const CODE_DIR = "/Users/owner/code";
 
 function asProject(path: string): ProjectRef {
   return { name: path.split("/").filter(Boolean).at(-1) ?? path, path };

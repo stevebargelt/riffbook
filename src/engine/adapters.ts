@@ -1,8 +1,8 @@
 // The Session engine's only ways to reach the world. It has no vendor code of its own:
 // each real adapter lives in the agent host, and each has a fake in ./fakes for tests.
-// The engine uses the clock, Jobs, the Projects, app data, turn events and keys today; the
-// others are given to it now so that the tickets that bring them (voice out, Spec and Tickets,
-// prototypes) fill them in without changing how the engine is built.
+// The engine uses the clock, turn events, keys, Jobs, the Projects and app data today; the
+// others are given to it now so that the tickets that bring them (voice out, Spec and
+// Tickets, prototypes) fill them in without changing how the engine is built.
 
 /** Time, owned here so the engine never reads `Date` or timers itself. */
 export interface Clock {
@@ -83,6 +83,8 @@ export interface JobCalls {
   reply(spoken: string): void;
   /** A piece of the Job's text output, for the Work pane. */
   text(delta: string): void;
+  /** The Job changes course because of something the owner said; shown in Activity. */
+  changedCourse(why: string): void;
   /** The Job has stopped and will make no more calls. */
   failed(failure: JobFailure): void;
 }
@@ -91,6 +93,8 @@ export interface JobCalls {
 export interface JobSpec {
   /** The Skill it runs, as `<plugin>:<skill>`. */
   skill: string;
+  /** What the Job is for, shown in the Activity tab. */
+  purpose: string;
   /** The Interviewer gets the voice contract appended to its system prompt. */
   interviewer: boolean;
 }
@@ -105,9 +109,40 @@ export interface Job {
   close(): void;
 }
 
+/** What one routing call gets back: done, or refused with why. */
+export type RouteResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * What the Conductor can do to the Session: its routing tools, its streamed notes and
+ * its end. Each routing call says whether the owner asked for it in so many words; an
+ * owner's override is recorded as a Decision. The engine refuses any routing while the
+ * owner is talking: the Conductor routes only at turn end.
+ */
+export interface ConductorCalls {
+  /** Starts a background Job on an allowed Skill, unless a running Job has the same purpose. */
+  startJob(job: { skill: string; purpose: string; byOwner: boolean }): RouteResult;
+  /** Stops the running background Job with this purpose. */
+  stopJob(job: { purpose: string; byOwner: boolean }): RouteResult;
+  /**
+   * Makes `skill` the Interviewer, announcing it with `line` before its first question.
+   * Refused while the Interviewer is pinned, unless the owner asked.
+   */
+  switchInterviewer(to: { skill: string; line: string; byOwner: boolean }): RouteResult;
+  /** The owner pins the current Interviewer (or `skill`, switching to it first). */
+  pin(to: { skill: string | null; line: string }): RouteResult;
+  /** The owner releases the pin. */
+  unpin(): RouteResult;
+  /** A piece of the Conductor's text output, for the Activity tab. */
+  text(delta: string): void;
+  /** The Conductor has stopped and will make no more calls. */
+  failed(failure: JobFailure): void;
+}
+
 /** Starts the Session's Jobs. */
 export interface Jobs {
   start(spec: JobSpec, calls: JobCalls): Job;
+  /** Starts the Conductor: no Skill of its own, only the routing tools. */
+  startConductor(calls: ConductorCalls): Job;
 }
 
 /** An issue to open in the Project's issue tracker. */
@@ -141,6 +176,16 @@ export interface ProjectSource {
   inspect(path: string): ProjectRef | undefined;
   /** Asks the owner for a folder (the "Add folder…" dialog); undefined when they cancel. */
   chooseFolder(): Promise<string | undefined>;
+  /** Where "New project…" clones a repo named `name`: `~/code/<name>`. */
+  newProjectPath(name: string): string;
+  /**
+   * "New project…", all at once: creates the public GitHub repo `name`, described as
+   * `whatItIs`, clones it to `newProjectPath(name)` and adds its pointer line to the `## Apps`
+   * list in the home repo's `AGENTS.md`. Resolves to the new Project; rejects with an Error
+   * saying why when `~/code/<name>` exists, home's `AGENTS.md` has no `## Apps` list, or a step
+   * fails.
+   */
+  create(name: string, whatItIs: string): Promise<ProjectRef>;
 }
 
 export type SessionState = "Talking" | "Building" | "Done";
@@ -165,7 +210,17 @@ export interface SessionRecord {
   playbook: string;
   /** The purposes of the Session's Jobs. */
   jobs: string[];
+  /** The owner's overrides and pins, oldest first; absent on records written before they were kept. */
+  decisions?: Decision[];
   transcript: TranscriptEntry[];
+}
+
+/** An override or pin the owner made, as the Decisions tab lists it. */
+export interface Decision {
+  id: string;
+  text: string;
+  /** Milliseconds since the epoch, from the engine's clock. */
+  at: number;
 }
 
 /** Riffbook's app data: kept outside every Project, so nothing in it is ever committed. */

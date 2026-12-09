@@ -1,7 +1,7 @@
 // What the renderer draws, and all it ever receives: plain data, never raw agent events.
 // Text is data too: the renderer sets it as text, never as HTML.
 
-import type { ProjectRef, QuestionTag, SessionState, TranscriptEntry } from "./adapters";
+import type { Decision, ProjectRef, QuestionTag, SessionState, TranscriptEntry } from "./adapters";
 
 export type { ProjectRef, SessionState };
 
@@ -46,11 +46,43 @@ export interface QuestionView {
   longForm: string;
 }
 
+/** One Job as the Activity tab shows it. */
+export interface JobView {
+  id: string;
+  role: "interviewer" | "background" | "conductor";
+  /** The Skill it runs; the Conductor runs none. */
+  skill: string | null;
+  purpose: string;
+  status: "running" | "stopped" | "failed";
+  /** What happened to it, oldest first: started, changed course, stopped. */
+  events: string[];
+  /** Its text output, as it streams. */
+  text: string;
+}
+
+/** An override or pin the owner made, as the Decisions tab shows it. */
+export type DecisionView = Decision;
+
 export type Screen =
   /** The Project picker: Riffbook opens here. */
   | { kind: "projects"; projects: ProjectRef[] }
   /** A Project's home: its Sessions, newest first. */
   | { kind: "project"; project: ProjectRef; sessions: SessionSummary[] }
+  /**
+   * "New project…": the owner names the repo and says what it is, then confirms on screen.
+   * `confirm` is set once both are good, with where it will be cloned and what it is; `creating`
+   * while the repo is being made.
+   */
+  | {
+      kind: "new-project";
+      name: string;
+      /** What it is, in a few words on one line: its GitHub description and in its pointer line. */
+      whatItIs: string;
+      confirm: { path: string; whatItIs: string } | null;
+      creating: boolean;
+      /** Why the name was refused or creating failed; null when neither. */
+      error: string | null;
+    }
   /**
    * An open Session. `readOnly` when it is Done: its transcript can be read, not added to.
    */
@@ -72,8 +104,12 @@ export type Screen =
           /** Questions waiting to be asked, in the order they will be asked. */
           queued: QuestionView[];
         };
-        /** The Activity tab: the Interviewer's text output, as it streams. */
-        activity: string;
+        /** The Activity tab: every Job of the Session, oldest first. */
+        activity: JobView[];
+        /** The Decisions tab, oldest first. */
+        decisions: DecisionView[];
+        /** The Skill the Interviewer runs, and whether the owner pinned it; null before the first turn. */
+        interviewer: { skill: string; pinned: boolean } | null;
       };
     };
 

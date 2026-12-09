@@ -11,8 +11,16 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { Job, JobCalls, JobFailure, Jobs, JobSpec } from "../engine/adapters";
-import { jobEnv, jobPlugins, missingJobPlugins, VOICE_CONTRACT } from "./job-setup";
+import type {
+  ConductorCalls,
+  Job,
+  JobCalls,
+  JobFailure,
+  Jobs,
+  JobSpec,
+  RouteResult,
+} from "../engine/adapters";
+import { CONDUCTOR_PROMPT, jobEnv, jobPlugins, missingJobPlugins, VOICE_CONTRACT } from "./job-setup";
 
 /** What the adapter reads from the world, given to it by world.ts. */
 export interface JobWorld {
@@ -27,7 +35,14 @@ export interface JobWorld {
   cwd: string;
 }
 
-const TOOLS = ["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply"];
+const TOOLS = ["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply", "mcp__riff__course"];
+const CONDUCTOR_TOOLS = [
+  "mcp__riff__start_job",
+  "mcp__riff__stop_job",
+  "mcp__riff__switch_interviewer",
+  "mcp__riff__pin",
+  "mcp__riff__unpin",
+];
 
 export function sdkJobs(world: JobWorld): Jobs {
   return {
@@ -36,6 +51,14 @@ export function sdkJobs(world: JobWorld): Jobs {
         return startQuery(world, spec, calls);
       } catch (error) {
         // Reported after `start` returns, as every other failure is.
+        queueMicrotask(() => calls.failed({ kind: "error", message: errorMessage(error) }));
+        return { sendTurn: () => {}, sendLiveWords: () => {}, close: () => {} };
+      }
+    },
+    startConductor(calls) {
+      try {
+        return startConductorQuery(world, calls);
+      } catch (error) {
         queueMicrotask(() => calls.failed({ kind: "error", message: errorMessage(error) }));
         return { sendTurn: () => {}, sendLiveWords: () => {}, close: () => {} };
       }
@@ -52,21 +75,43 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
   const plugin = spec.skill.split(":")[0]!;
   if (missingJobPlugins(installedPlugins).includes(plugin))
     throw new Error(`the ${plugin} plugin is not installed in Claude Code, so it cannot run ${spec.skill}`);
+  return runQuery(world, calls, {
+    plugins: jobPlugins(installedPlugins),
+    systemPrompt: spec.interviewer
+      ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
+      : { type: "preset", preset: "claude_code" },
+    mcpServers: { riff: riffServer(spec, calls) },
+    allowedTools: [...TOOLS, "Skill", "Read", "Glob", "Grep"],
+  });
+}
+
+/** The Conductor runs no Skill and loads no plugins: it only routes, through its tools. */
+function startConductorQuery(world: JobWorld, calls: ConductorCalls): Job {
+  return runQuery(world, calls, {
+    plugins: [],
+    systemPrompt: CONDUCTOR_PROMPT,
+    mcpServers: { riff: conductorServer(calls) },
+    allowedTools: CONDUCTOR_TOOLS,
+  });
+}
+
+type QueryOptions = NonNullable<Parameters<typeof query>[0]["options"]>;
+
+function runQuery(
+  world: JobWorld,
+  calls: Pick<JobCalls, "text" | "failed">,
+  options: Pick<QueryOptions, "plugins" | "systemPrompt" | "mcpServers" | "allowedTools">,
+): Job {
   const input = new TurnQueue();
   let closed = false;
   const conversation = query({
     prompt: input,
     options: {
+      ...options,
       cwd: world.cwd,
       ...(world.claudeExecutable && { pathToClaudeCodeExecutable: world.claudeExecutable }),
       env: jobEnv(world.env, world.loginShellPath()),
       settingSources: [],
-      plugins: jobPlugins(installedPlugins),
-      systemPrompt: spec.interviewer
-        ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
-        : { type: "preset", preset: "claude_code" },
-      mcpServers: { riff: riffServer(spec, calls) },
-      allowedTools: [...TOOLS, "Skill", "Read", "Glob", "Grep"],
       permissionMode: "dontAsk",
       includePartialMessages: true,
     },
@@ -141,6 +186,15 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
         return result.ok ? said("dropped") : { ...said(result.error), isError: true };
       },
     ),
+    tool(
+      "course",
+      "Call this when you change course because of something the owner said: one short line saying what you now do instead and why. It is shown in the Activity tab.",
+      { why: z.string() },
+      async (args) => {
+        calls.changedCourse(args.why);
+        return said("noted");
+      },
+    ),
   ];
   if (spec.interviewer) {
     tools.push(
@@ -155,6 +209,46 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
       ) as unknown as (typeof tools)[number],
     );
   }
+  return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });
+}
+
+function conductorServer(calls: ConductorCalls) {
+  const answer = (result: RouteResult) =>
+    result.ok
+      ? { content: [{ type: "text" as const, text: "done" }] }
+      : { content: [{ type: "text" as const, text: result.error }], isError: true };
+  const byOwner = z
+    .boolean()
+    .describe("true only when the owner asked for this in so many words; it is recorded as their Decision");
+  const tools = [
+    tool(
+      "start_job",
+      'Start a background Job on one Skill the Playbook allows, with a short stated purpose ("research: Deepgram end-of-turn latency"). Refused if a running Job has the same purpose.',
+      { skill: z.string(), purpose: z.string(), by_owner: byOwner },
+      async (args) =>
+        answer(calls.startJob({ skill: args.skill, purpose: args.purpose, byOwner: args.by_owner })),
+    ),
+    tool(
+      "stop_job",
+      "Stop the running background Job with this purpose.",
+      { purpose: z.string(), by_owner: byOwner },
+      async (args) => answer(calls.stopJob({ purpose: args.purpose, byOwner: args.by_owner })),
+    ),
+    tool(
+      "switch_interviewer",
+      'Make another Playbook interviewer Skill the Interviewer. `line` is the one spoken line that announces it, said before its first question ("Switching to prototype; I\'ll sketch that while we talk"). Refused while the Interviewer is pinned, unless the owner asked.',
+      { skill: z.string(), line: z.string(), by_owner: byOwner },
+      async (args) =>
+        answer(calls.switchInterviewer({ skill: args.skill, line: args.line, byOwner: args.by_owner })),
+    ),
+    tool(
+      "pin",
+      'The owner pins the Interviewer ("stay in grilling", "don\'t switch"). Give `skill` only when they name a different interviewer Skill, with `line` announcing the switch.',
+      { skill: z.string().nullable(), line: z.string() },
+      async (args) => answer(calls.pin({ skill: args.skill, line: args.line })),
+    ),
+    tool("unpin", "The owner releases the pin on the Interviewer.", {}, async () => answer(calls.unpin())),
+  ];
   return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });
 }
 

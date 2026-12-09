@@ -12,6 +12,9 @@ export type RendererMessage =
   | { type: "show-projects" }
   | { type: "pick-project"; path: string }
   | { type: "add-folder" }
+  | { type: "new-project" }
+  | { type: "name-new-project"; name: string; whatItIs: string }
+  | { type: "create-new-project" }
   | { type: "show-project" }
   | { type: "new-session" }
   | { type: "open-session"; id: string };
@@ -59,6 +62,12 @@ function act(engine: SessionEngine, message: RendererMessage): void {
       return engine.pickProject(message.path);
     case "add-folder":
       return void engine.addFolder();
+    case "new-project":
+      return engine.newProject();
+    case "name-new-project":
+      return engine.nameNewProject(message.name, message.whatItIs);
+    case "create-new-project":
+      return void engine.createNewProject();
     case "show-project":
       return engine.showProjectHome();
     case "new-session":
@@ -72,7 +81,7 @@ function act(engine: SessionEngine, message: RendererMessage): void {
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, frame, change, key } = message;
+  const { text, path, id, frame, change, key, name, whatItIs } = message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
@@ -89,8 +98,14 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return typeof path === "string" ? { type: "pick-project", path } : undefined;
     case "open-session":
       return typeof id === "string" ? { type: "open-session", id } : undefined;
+    case "name-new-project":
+      return typeof name === "string" && typeof whatItIs === "string"
+        ? { type: "name-new-project", name, whatItIs }
+        : undefined;
     case "show-projects":
     case "add-folder":
+    case "new-project":
+    case "create-new-project":
     case "show-project":
     case "new-session":
       return { type: message.type };
