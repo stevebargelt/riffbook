@@ -22,7 +22,7 @@ function session(viewModel: ViewModel) {
 /** A Session open in a Project, its first turn typed, so its Interviewer is running. */
 function setUp() {
   const fakes = createFakeAdapters({ startAt: 1_000 });
-  fakes.projects.repos = [RECIPES];
+  fakes.projects.listed = [RECIPES];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   engine.pickProject(RECIPES);
   engine.newSession();

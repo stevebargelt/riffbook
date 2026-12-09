@@ -21,11 +21,13 @@ import {
   PROTOTYPE_START,
   PROTOTYPE_STOP,
 } from "../shared/ports";
+import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
 import { fluxTurnEvents } from "./flux";
 import { ghIssueTracker } from "./gh-issues";
+import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
-import { inspectFolder, scanRepos } from "./project-folders";
+import { inspectFolder } from "./project-folders";
 import { prototypeWorktree, type RunGit } from "./prototype-worktree";
 import { sdkJobs } from "./sdk-jobs";
 
@@ -157,9 +159,12 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
   const adapters: SessionAdapters = {
     clock: systemClock,
     projects: {
-      scan: () => scanRepos(codeDir),
+      apps: () => listApps(path.join(homeRepo, "AGENTS.md"), home()),
       inspect: inspectFolder,
       chooseFolder: folderDialog(),
+      githubRemote: (folder) => githubRemote(folder, run(30_000)),
+      // The installer fetches, pushes and opens a pull request: it can take minutes.
+      adopt: repoAdopter({ homeDir: home(), homeRepo, run: run(600_000) }),
       newProjectPath: (name) => path.join(codeDir, name),
       create: newProjectCreator({ codeDir, homeDir: home(), homeRepo, gh }),
     },
@@ -209,26 +214,31 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
 /** Riffbook's prototype template, which the build copies beside the agent host's bundle. */
 const PROTOTYPE_TEMPLATE_DIR = path.join(__dirname, "prototype-template");
 
-/** The owner's `gh`, found on their login shell's PATH, never prompting: it fails instead. */
-const gh: RunGh = (args, cwd) =>
-  new Promise((resolve, reject) => {
-    const env = { ...process.env, PATH: loginShellPath() ?? process.env.PATH, GH_PROMPT_DISABLED: "1" };
-    execFile("gh", args, { cwd, env, timeout: 120_000 }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout);
-      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-      reject(new Error(missing ? "the GitHub CLI (gh) is not installed" : stderr.trim() || error.message));
+/**
+ * Runs the owner's tools (`git`, `gh`, the Kit's installer) on their login shell's PATH, with no
+ * terminal to prompt on, giving up after `timeout` ms.
+ */
+const run =
+  (timeout: number): RunTool =>
+  (file, args, options) =>
+    new Promise((resolve, reject) => {
+      const env = { ...process.env, PATH: loginShellPath() ?? process.env.PATH, ...options.env };
+      const child = execFile(file, args, { cwd: options.cwd, env, timeout }, (error, stdout, stderr) => {
+        if (!error) return resolve(stdout);
+        const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+        reject(new Error(missing ? `${file} is not installed` : stderr.trim() || error.message));
+      });
+      child.stdin?.end();
     });
+
+/** The owner's `gh`, never prompting: it fails instead. */
+const gh: RunGh = (args, cwd) =>
+  run(120_000)("gh", args, { cwd, env: { GH_PROMPT_DISABLED: "1" } }).catch((error: Error) => {
+    throw error.message === "gh is not installed" ? new Error("the GitHub CLI (gh) is not installed") : error;
   });
 
-/** The owner's `git`, found on their login shell's PATH, never prompting: it fails instead. */
-const git: RunGit = (args, cwd) =>
-  new Promise((resolve, reject) => {
-    const env = { ...process.env, PATH: loginShellPath() ?? process.env.PATH, GIT_TERMINAL_PROMPT: "0" };
-    execFile("git", args, { cwd, env, timeout: 120_000 }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout);
-      reject(new Error(stderr.trim() || error.message));
-    });
-  });
+/** The owner's `git`, never prompting: it fails instead. */
+const git: RunGit = (args, cwd) => run(120_000)("git", args, { cwd, env: { GIT_TERMINAL_PROMPT: "0" } });
 
 /**
  * Asks the main process, which owns the prototype runners, to run a prototype's dev server in

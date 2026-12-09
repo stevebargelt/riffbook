@@ -1,7 +1,7 @@
 // The main process: owns windows and dialogs, and joins each renderer to the agent host with
 // a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
 // app data lives (Electron's userData folder, which also holds the owner's keys), shows the
-// "Add folder…" dialog for it, and runs the prototypes' dev servers it asks for, each sandboxed.
+// "Adopt repo…" folder dialog for it, and runs the prototypes' dev servers it asks for, each sandboxed.
 
 import {
   app,
@@ -81,14 +81,14 @@ function startAgentHost(): UtilityProcess {
       return;
     }
     if (message?.type !== CHOOSE_FOLDER) return;
-    const options = { title: "Add folder", properties: ["openDirectory" as const] };
+    const options = { title: "Adopt repo", properties: ["openDirectory" as const] };
     const window = BrowserWindow.getFocusedWindow();
     // Always answer, with no folder when the dialog fails, so the agent host never waits forever.
     void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
       .then(
         (result) => (result.canceled ? undefined : result.filePaths[0]),
         (error: unknown) => {
-          console.error("Riffbook could not show the Add folder dialog", error);
+          console.error("Riffbook could not show the Adopt repo dialog", error);
           return undefined;
         },
       )

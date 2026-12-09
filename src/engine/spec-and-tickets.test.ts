@@ -27,7 +27,7 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function setUp(appData = new FakeAppData()) {
   const fakes = createFakeAdapters({ startAt: START, appData });
-  fakes.projects.repos = [PLANTS];
+  fakes.projects.listed = [PLANTS];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   engine.pickProject(PLANTS);
   engine.newSession();
@@ -165,7 +165,7 @@ describe("the Spec", () => {
       transcript: [{ id: "entry-1", speaker: "owner", text: "earlier", at: 500 }],
     });
     const fakes = createFakeAdapters({ startAt: START, appData });
-    fakes.projects.repos = [PLANTS];
+    fakes.projects.listed = [PLANTS];
     const engine = createSessionEngine(fakes.adapters, DISCOVERY);
     engine.pickProject(PLANTS);
     engine.openSession("4");

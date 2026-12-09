@@ -64,15 +64,22 @@ const NO_LINE = "A new Interviewer needs its one line announcing it.";
  * not Done.
  */
 export interface SessionEngine {
-  /** Back to the Project picker, rescanning `~/code`. */
+  /** Back to the Project picker, reading home's `AGENTS.md` again. */
   showProjects(): void;
   /** Opens the home of a Project in the picker's list. Any other path is ignored. */
   pickProject(path: string): void;
   /**
-   * "Add folder…" on the picker: asks the owner for a folder, adds it to the list and opens its
-   * home. Ignored on any other screen.
+   * "Adopt repo…" on the picker: asks the owner for a local clone. One already in the list opens
+   * its home; one with no GitHub remote is refused, saying why; any other comes up for the
+   * on-screen confirm. Ignored on any other screen.
    */
-  addFolder(): Promise<void>;
+  adoptRepo(): Promise<void>;
+  /**
+   * The adopt confirm, clicked: adds the repo's pointer line to home's `AGENTS.md` and runs the
+   * Kit's installer for it, then shows its pull request and what is left for the owner. Only
+   * from the confirm; never by voice.
+   */
+  confirmAdopt(): Promise<void>;
   /**
    * "New project…" on the picker: asks for the new repo's name and what it is. From its confirm,
    * goes back to them, keeping them. Ignored on any other screen.
@@ -134,9 +141,11 @@ type Place =
   | { kind: "projects"; projects: ProjectRef[] }
   | { kind: "project"; project: ProjectRef }
   | NewProject
+  | Adopt
   | { kind: "session"; project: ProjectRef; record: SessionRecord; sitting: Sitting };
 
 type NewProject = Extract<Screen, { kind: "new-project" }>;
+type Adopt = Extract<Screen, { kind: "adopt" }>;
 
 /** What an open Session holds while it is open, and drops when the owner leaves it. */
 interface Sitting {
@@ -268,13 +277,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const liveWords = () => join(held, speaking);
 
+  /** The apps in home's `AGENTS.md`, once per folder, sorted by name. */
   const listProjects = (): ProjectRef[] => {
     const found = new Map<string, ProjectRef>();
-    for (const project of projects.scan()) found.set(project.path, project);
-    for (const path of appData.addedFolders()) {
-      const project = projects.inspect(path);
-      if (project && !found.has(path)) found.set(path, project);
-    }
+    for (const project of projects.apps()) if (!found.has(project.path)) found.set(project.path, project);
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
   };
 
@@ -317,6 +323,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       case "projects":
         return { kind: "projects", projects: place.projects };
       case "new-project":
+      case "adopt":
         return place;
       case "project":
         return {
@@ -1032,8 +1039,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     return self;
   };
 
-  /** While "New project…" is creating, the owner waits on its confirm, to see how it ends. */
-  const creatingProject = () => place.kind === "new-project" && place.creating;
+  /** While "New project…" creates or "Adopt repo…" adopts, the owner waits on its confirm, to see how it ends. */
+  const creatingProject = () =>
+    (place.kind === "new-project" && place.creating) || (place.kind === "adopt" && place.adopting);
 
   /**
    * Typed and spoken turns alike end here, in the open Session: the first starts its
@@ -1167,21 +1175,50 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const project = listProjects().find((p) => p.path === path);
       if (project) go({ kind: "project", project });
     },
-    async addFolder() {
-      // "Add folder…" is on the picker only: an open Session is never left for the dialog.
+    async adoptRepo() {
+      // "Adopt repo…" is on the picker only: an open Session is never left for the dialog.
       if (place.kind !== "projects") return;
       const asked = place;
       const path = await projects.chooseFolder();
       const project = path === undefined ? undefined : projects.inspect(path);
       if (!project) return;
-      const added = appData.addedFolders();
-      if (!added.includes(project.path) && !projects.scan().some((p) => p.path === project.path)) {
-        appData.setAddedFolders([...added, project.path]);
+      const listed = listProjects().find((p) => p.path === project.path);
+      // A repo already in home's AGENTS.md is a Project already: it is not adopted again.
+      const remote = listed ? undefined : await projects.githubRemote(project.path);
+      // The owner moved on while Riffbook asked: leave them be.
+      if (place !== asked) return;
+      if (listed) return go({ kind: "project", project: listed });
+      go({
+        kind: "adopt",
+        project,
+        remote: remote ?? null,
+        adopting: false,
+        error: remote
+          ? null
+          : `${project.path} has no GitHub remote: it is not the top of a git clone, or its origin is not on github.com. The agent runner builds only GitHub repos, so Riffbook adopts only their clones.`,
+        adopted: null,
+      });
+    },
+    async confirmAdopt() {
+      if (place.kind !== "adopt" || !place.remote || place.adopting || place.adopted) return;
+      const { project, remote } = place;
+      const adopting: Adopt = { ...place, adopting: true, error: null };
+      go(adopting);
+      try {
+        const installed = await projects.adopt(project, remote);
+        go({
+          ...adopting,
+          adopting: false,
+          adopted: {
+            prUrl: installed.prUrl ?? null,
+            output: installed.output,
+            checklist: ownerChecklist(remote),
+          },
+        });
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        go({ ...adopting, adopting: false, error: `Could not adopt ${project.name}: ${why}` });
       }
-      // Open the folder's home only if the owner is still where they asked from; else leave
-      // them be, refreshing the picker if that is what shows.
-      if (place === asked) go({ kind: "project", project });
-      else if (place.kind === "projects") showProjects();
     },
     newProject() {
       if (place.kind === "projects") {
@@ -1197,7 +1234,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const path = projects.newProjectPath(name);
       const error = !isRepoName(name)
         ? BAD_REPO_NAME
-        : projects.inspect(path) || projects.scan().some((p) => p.path === path)
+        : projects.inspect(path) || projects.apps().some((p) => p.path === path)
           ? `~/code/${name} already exists.`
           : whatItIs === ""
             ? NO_WHAT_IT_IS
@@ -1377,6 +1414,19 @@ function firstTurn(skill: string, earlier: TranscriptEntry[], turn: string): str
   if (earlier.length === 0) return `${command} ${turn}`;
   const lines = earlier.map(transcriptLine);
   return `${command} Continuing this Session. Its transcript so far:\n\n${lines.join("\n")}\n\nThe owner's turn now: ${turn}`;
+}
+
+/**
+ * What adopting leaves for the owner, which Riffbook cannot do for them (the Kit's runner setup
+ * doc, steps 3, 4 and 7), for the repo at `remote` (`https://github.com/<owner>/<repo>`).
+ */
+function ownerChecklist(remote: string): string[] {
+  const repo = remote.replace(/^https:\/\/github\.com\//, "");
+  return [
+    "Merge the installer's pull request once its checks are green.",
+    `Set the repo's secrets CLAUDE_CODE_OAUTH_TOKEN and WORKFLOW_INSTALL_TOKEN, pasting each at the prompt of \`gh secret set <name> --repo ${repo}\` in a terminal.`,
+    `Turn on auto-merge (the Kit's runner setup doc, step 7): \`gh api -X PATCH repos/${repo} -F allow_auto_merge=true\`, a branch rule on main that requires the CI checks, then \`gh variable set AGENT_AUTOMERGE --body true --repo ${repo}\`.`,
+  ];
 }
 
 /** One transcript line as Jobs read it; a line the owner cut off says so. */

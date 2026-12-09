@@ -83,7 +83,7 @@ export interface ConfirmView {
 }
 
 export type Screen =
-  /** The Project picker: Riffbook opens here. */
+  /** The Project picker, listing the apps in home's `AGENTS.md`: Riffbook opens here. */
   | { kind: "projects"; projects: ProjectRef[] }
   /** A Project's home: its Sessions, newest first. */
   | { kind: "project"; project: ProjectRef; sessions: SessionSummary[] }
@@ -101,6 +101,27 @@ export type Screen =
       creating: boolean;
       /** Why the name was refused or creating failed; null when neither. */
       error: string | null;
+    }
+  /**
+   * "Adopt repo…": a clone the owner picked, not yet in home's `AGENTS.md`. `remote` is its GitHub
+   * repo, or null when it has none and Riffbook refuses it. Nothing is written or run before the
+   * on-screen confirm; `adopting` while it runs, `adopted` once it has.
+   */
+  | {
+      kind: "adopt";
+      project: ProjectRef;
+      remote: string | null;
+      adopting: boolean;
+      /** Why the repo was refused or adopting failed; null when neither. */
+      error: string | null;
+      adopted: {
+        /** The installer's pull request; null when it opened none. */
+        prUrl: string | null;
+        /** What the installer printed. */
+        output: string;
+        /** What is left for the owner, which Riffbook cannot do. */
+        checklist: string[];
+      } | null;
     }
   /**
    * An open Session. `readOnly` when it is Done: its transcript can be read, not added to.

@@ -1,5 +1,6 @@
 // The Electron wiring no unit test can run: these read what is registered instead.
 
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -53,6 +54,14 @@ const temporary: string[] = [];
 afterAll(() => {
   for (const dir of [outdir, ...temporary]) rmSync(dir, { recursive: true, force: true });
 });
+
+/** Writes `text` as home's `AGENTS.md`, in the home repo at `<home>/code/home`, and returns its path. */
+function writeHomeAgents(home: string, text: string): string {
+  const file = path.join(home, "code", "home", "AGENTS.md");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return file;
+}
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
@@ -773,7 +782,7 @@ function packagedResources(): string {
   return resources;
 }
 
-describe("Projects and Sessions: app data and the folder dialog", () => {
+describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialog", () => {
   it("the main process tells the agent host to keep app data in Electron's userData folder", async () => {
     const { forks } = await runMain();
 
@@ -783,17 +792,18 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
 
   it("the agent host keeps Sessions where the main process says, so they outlive a restart", async () => {
     const appData = tempDir("riffbook-appdata-");
-    const repo = tempDir("riffbook-repo-");
-    const first = runAgentHost({ appData });
+    const home = tempDir("riffbook-home-");
+    const repo = path.join(home, "code", "recipes");
+    mkdirSync(path.join(repo, ".git"), { recursive: true });
+    writeHomeAgents(home, "## Apps\n\n- recipes: `~/code/recipes`\n");
+    const first = runAgentHost({ appData, env: { HOME: home } });
     const port = first.rendererPort();
     first.parentSends({ type: RENDERER_PORT }, [port]);
-    port.receive({ type: "add-folder" });
-    first.parentSends({ type: FOLDER_CHOSEN, id: 1, path: repo });
-    await settled();
+    port.receive({ type: "pick-project", path: repo });
     port.receive({ type: "new-session" });
     port.receive({ type: "typed-turn", text: "kept across restarts" });
 
-    const again = runAgentHost({ appData });
+    const again = runAgentHost({ appData, env: { HOME: home } });
     const next = again.rendererPort();
     again.parentSends({ type: RENDERER_PORT }, [next]);
     next.receive({ type: "pick-project", path: repo });
@@ -939,12 +949,112 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     expect(lastViewModel().work.tickets).toEqual([{ number: 2, title: "Remind me" }]);
   });
 
-  it('the agent host asks the main process for a folder when the owner clicks "Add folder…"', () => {
+  it("the agent host lists the apps in ~/code/home's AGENTS.md on the picker, and no other repo under ~/code", () => {
+    const home = tempDir("riffbook-home-");
+    for (const name of ["recipes", "scratch"])
+      mkdirSync(path.join(home, "code", name, ".git"), { recursive: true });
+    writeHomeAgents(
+      home,
+      "# Home\n\n## Apps\n\n- recipes (A recipe box): `~/code/recipes`. Clone from git@github.com:owner/recipes.git if missing. Public.\n",
+    );
+    const host = runAgentHost({ env: { HOME: home } });
+    const port = host.rendererPort();
+
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    expect((port.sent.at(-1) as { viewModel: ViewModel }).viewModel.screen).toEqual({
+      kind: "projects",
+      projects: [{ name: "recipes", path: path.join(home, "code", "recipes") }],
+    });
+  });
+
+  it("the agent host adopts a picked clone: its origin read by git, then on confirm its pointer line and the Kit's installer", async () => {
+    const home = tempDir("riffbook-home-");
+    const agents = writeHomeAgents(home, "# Home\n\n## Apps\n\n## Rules\n");
+    const clone = path.join(home, "work", "side");
+    mkdirSync(clone, { recursive: true });
+    execFileSync("git", ["init", "-q", clone]);
+    execFileSync("git", ["-C", clone, "remote", "add", "origin", "git@github.com:owner/side.git"]);
+    // Stands in for the Kit's installer: logs its argument, folder and environment, and prints a PR link.
+    const installer = path.join(
+      home,
+      "code",
+      "stevieb-kit",
+      "runners",
+      "github-actions",
+      "bin",
+      "install-agent-action",
+    );
+    mkdirSync(path.dirname(installer), { recursive: true });
+    writeFileSync(
+      installer,
+      '#!/bin/sh\necho "$1 in $PWD, AGENT_CLONE_ROOT=$AGENT_CLONE_ROOT AGENT_HELPERS=$AGENT_HELPERS" >> "$HOME/installer.log"\necho "workflows: https://github.com/owner/side/pull/3"\n',
+      { mode: 0o755 },
+    );
+    // Stands in for gh: says what GitHub knows of the repo.
+    const bin = path.join(home, "stand-in-bin");
+    mkdirSync(bin);
+    writeFileSync(
+      path.join(bin, "gh"),
+      `#!/bin/sh\necho "$*" >> "$HOME/gh.log"\necho '{"description":"A side project","visibility":"PUBLIC"}'\n`,
+      { mode: 0o755 },
+    );
+    const host = runAgentHost({
+      env: { HOME: home, SHELL: "/nonexistent", PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` },
+    });
+    const port = host.rendererPort();
+    const screenOf = (message: unknown) => (message as { viewModel: ViewModel }).viewModel.screen;
+    const reached = (done: (screen: ViewModel["screen"]) => boolean) =>
+      new Promise<void>((resolve) => {
+        const post = port.postMessage;
+        port.postMessage = (message: unknown) => {
+          const count = post(message);
+          if (done(screenOf(message))) resolve();
+          return count;
+        };
+      });
+    host.parentSends({ type: RENDERER_PORT }, [port]);
+
+    const confirming = reached((screen) => screen.kind === "adopt");
+    port.receive({ type: "adopt-repo" });
+    host.parentSends({ type: FOLDER_CHOSEN, id: 1, path: clone });
+    await confirming;
+    expect(screenOf(port.sent.at(-1))).toMatchObject({
+      kind: "adopt",
+      remote: "https://github.com/owner/side",
+    });
+    expect(readFileSync(agents, "utf8")).toBe("# Home\n\n## Apps\n\n## Rules\n");
+    const adopted = reached((screen) => screen.kind === "adopt" && screen.adopted !== null);
+    port.receive({ type: "confirm-adopt" });
+    await adopted;
+
+    expect(readFileSync(agents, "utf8")).toBe(
+      "# Home\n\n## Apps\n\n- side (A side project): `~/work/side`. Clone from https://github.com/owner/side if missing. Public.\n\n## Rules\n",
+    );
+    expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(
+      "repo view https://github.com/owner/side --json description,visibility\n",
+    );
+    expect(existsSync(path.join(home, "AGENTS.md"))).toBe(false);
+    expect(readFileSync(path.join(home, "installer.log"), "utf8")).toBe(
+      `side in ${home}, AGENT_CLONE_ROOT=${path.join(home, "work")} AGENT_HELPERS=${path.join(home, "code", "home", "bin")}\n`,
+    );
+    expect(screenOf(port.sent.at(-1))).toMatchObject({
+      kind: "adopt",
+      adopted: { prUrl: "https://github.com/owner/side/pull/3" },
+    });
+    port.receive({ type: "pick-project", path: clone });
+    expect(screenOf(port.sent.at(-1))).toMatchObject({
+      kind: "project",
+      project: { name: "side", path: clone },
+    });
+  });
+
+  it('the agent host asks the main process for a folder when the owner clicks "Adopt repo…"', () => {
     const host = runAgentHost();
     const port = host.rendererPort();
     host.parentSends({ type: RENDERER_PORT }, [port]);
 
-    port.receive({ type: "add-folder" });
+    port.receive({ type: "adopt-repo" });
 
     expect(host.toParent).toEqual([{ type: CHOOSE_FOLDER, id: 1 }]);
   });
@@ -960,7 +1070,10 @@ describe("Projects and Sessions: app data and the folder dialog", () => {
     host.emit("message", { type: CHOOSE_FOLDER, id: 2 });
     await settled();
 
-    expect(dialogs.map((options) => options.properties)).toEqual([["openDirectory"], ["openDirectory"]]);
+    expect(dialogs).toEqual([
+      { title: "Adopt repo", properties: ["openDirectory"] },
+      { title: "Adopt repo", properties: ["openDirectory"] },
+    ]);
     expect(host.posts).toEqual([
       [{ type: FOLDER_CHOSEN, id: 1, path: "/Volumes/work/side" }],
       [{ type: FOLDER_CHOSEN, id: 2, path: undefined }],
@@ -1098,12 +1211,12 @@ async function runMain(
   const pagePosts: unknown[][] = [];
   const loadHandlers: Array<() => void> = [];
   const forks: FakeFork[] = [];
-  const dialogs: Array<{ properties?: string[] }> = [];
+  const dialogs: Array<{ title?: string; properties?: string[] }> = [];
   let channels = 0;
   const electron = {
     app: { whenReady: () => Promise.resolve(), on: () => {}, getPath: (name: string) => `/${name}` },
     dialog: {
-      showOpenDialog: (options: { properties?: string[] }) => {
+      showOpenDialog: (options: { title?: string; properties?: string[] }) => {
         dialogs.push(options);
         const answer = dialogAnswers.shift();
         return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
@@ -1173,8 +1286,9 @@ function ownerHome(
   const home = mkdtempSync(path.join(tmpdir(), "riffbook-home-"));
   mkdirSync(path.join(home, ".claude", "plugins"), { recursive: true });
   writeFileSync(path.join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
-  // One repo under ~/code, for the Session the Interviewer runs in.
+  // One app in home's AGENTS.md, for the Session the Interviewer runs in.
   mkdirSync(path.join(home, "code", "plants", ".git"), { recursive: true });
+  writeHomeAgents(home, "## Apps\n\n- plants: `~/code/plants`\n");
   homes.push(home);
   return home;
 }

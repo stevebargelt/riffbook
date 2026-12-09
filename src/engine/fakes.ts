@@ -5,6 +5,7 @@ import type {
   AppData,
   Clock,
   ConductorCalls,
+  Installed,
   IssueTracker,
   Job,
   JobCalls,
@@ -349,28 +350,54 @@ export class FakePrototypeRunner implements PrototypeRunner {
 }
 
 /**
- * `~/code` and the folders on disk. `repos` are what a scan finds; `folders` are other folders
- * that exist. Like the real one (`inspectFolder`), a path is a Project only if it is absolute and
- * a folder; its path loses any trailing slash and it is named for its last segment.
+ * Home's `AGENTS.md` and the folders on disk. `listed` are the folders with a pointer line in
+ * home's `AGENTS.md`; `folders` are other folders that exist; `remotes` maps a folder to its
+ * GitHub repo. Like the real one (`inspectFolder`), a path is a Project only if it is absolute
+ * and a folder; its path loses any trailing slash and it is named for its last segment.
  * `chooseFolder` answers with the next of `choices` (undefined: the owner cancelled).
  */
 export class FakeProjectSource implements ProjectSource {
-  repos: string[] = [];
+  listed: string[] = [];
   folders: string[] = [];
+  remotes: Record<string, string> = {};
   choices: Array<string | undefined> = [];
 
-  scan(): ProjectRef[] {
-    return this.repos.map(asProject);
+  apps(): ProjectRef[] {
+    return this.listed.map(asProject);
   }
 
   inspect(path: string): ProjectRef | undefined {
     if (!path.startsWith("/")) return undefined;
     const folder = path.replace(/(.)\/+$/, "$1");
-    return this.repos.includes(folder) || this.folders.includes(folder) ? asProject(folder) : undefined;
+    return this.listed.includes(folder) || this.folders.includes(folder) ? asProject(folder) : undefined;
   }
 
   async chooseFolder(): Promise<string | undefined> {
     return this.choices.shift();
+  }
+
+  async githubRemote(path: string): Promise<string | undefined> {
+    return this.remotes[path];
+  }
+
+  /** Each `adopt`, in order. */
+  readonly adopted: Array<{ project: ProjectRef; remote: string }> = [];
+  /** When set, `adopt` fails with this message, as the real one does when the installer fails. */
+  adoptFailure: string | undefined;
+  /** What the installer printed; its pull request is the first URL in it, as for the real one. */
+  installerOutput =
+    "workflows: https://github.com/owner/side-project/pull/1\nlabel ready-for-agent: created\n";
+
+  /**
+   * Like the real one (`repoAdopter`): the pointer line is added (once) before the installer
+   * runs, so a failing installer still leaves the repo listed.
+   */
+  async adopt(project: ProjectRef, remote: string): Promise<Installed> {
+    this.adopted.push({ project: { ...project }, remote });
+    if (!this.listed.includes(project.path)) this.listed.push(project.path);
+    if (this.adoptFailure !== undefined) throw new Error(this.adoptFailure);
+    const prUrl = this.installerOutput.match(/https:\/\/github\.com\/\S+?\/pull\/\d+/)?.[0];
+    return { prUrl, output: this.installerOutput };
   }
 
   /** The repos `create` made, in order. */
@@ -384,20 +411,20 @@ export class FakeProjectSource implements ProjectSource {
 
   /**
    * Like the real one (`newProjectCreator`), refuses a name `isRepoName` refuses, an empty
-   * `oneLine(whatItIs)` and a path already taken, with the same messages; else the clone is a
-   * repo the scan finds.
+   * `oneLine(whatItIs)` and a path already taken, with the same messages; else the clone is
+   * listed in home's `AGENTS.md`.
    */
   async create(name: string, whatItIsText: string): Promise<ProjectRef> {
     if (!isRepoName(name)) throw new Error(`${JSON.stringify(name)}: ${BAD_REPO_NAME}`);
     const whatItIs = oneLine(whatItIsText);
     if (whatItIs === "") throw new Error(NO_WHAT_IT_IS);
     const folder = this.newProjectPath(name);
-    if (this.repos.includes(folder) || this.folders.includes(folder)) {
+    if (this.listed.includes(folder) || this.folders.includes(folder)) {
       throw new Error(`~/code/${name} already exists`);
     }
     if (this.createFailure !== undefined) throw new Error(this.createFailure);
     this.created.push({ name, whatItIs });
-    this.repos.push(folder);
+    this.listed.push(folder);
     return asProject(folder);
   }
 }
@@ -415,16 +442,7 @@ function asProject(path: string): ProjectRef {
  * for closing and reopening Riffbook.
  */
 export class FakeAppData implements AppData {
-  private folders: string[] = [];
   private records: SessionRecord[] = [];
-
-  addedFolders(): string[] {
-    return [...this.folders];
-  }
-
-  setAddedFolders(paths: string[]): void {
-    this.folders = [...paths];
-  }
 
   sessions(projectPath: string): SessionRecord[] {
     return this.records.filter((r) => r.projectPath === projectPath).map((r) => structuredClone(r));

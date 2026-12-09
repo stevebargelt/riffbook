@@ -1,13 +1,55 @@
 // The `## Apps` list in the home repo's `AGENTS.md`: where every Project's pointer line lives.
-// "New project…" adds to it; "Adopt repo…" (#46) will too.
+// "New project…" and "Adopt repo…" add to it; the Project picker reads it.
 
 import { readFileSync, writeFileSync } from "node:fs";
+import * as path from "node:path";
+import type { ProjectRef } from "../engine/adapters";
+import { inspectFolder } from "./project-folders";
+
+/** `file` as the owner writes it: `~/…` when it is under `homeDir`. */
+export function shownPath(homeDir: string, file: string): string {
+  const relative = path.relative(homeDir, file);
+  return relative === "" || relative.startsWith("..") || path.isAbsolute(relative) ? file : `~/${relative}`;
+}
+
+/**
+ * A list pointer line (`` - <name> (<what it is>): `<folder>` … ``, as "New project…" and "Adopt
+ * repo…" write it, the `(<what it is>)` optional and free to hold parentheses of its own) or a
+ * table row (``| <name> | `<folder>` |``, as the Kit's create-home writes).
+ */
+const POINTER = /^\s*[-*]\s+([^:`|(]+?)(?:\s+\(.*?\))?:\s+`([^`]+)`/;
+const TABLE_ROW = /^\s*\|\s*([^|`]+?)\s*\|\s*`([^`]+)`\s*\|/;
+
+/**
+ * The apps in home's `AGENTS.md` (`file`), in its order: each pointer line in its `## Apps`
+ * section (up to the next heading) whose folder (absolute, or under `~/`, read from `homeDir`)
+ * exists, named as the line names it. None when there is no such file or section.
+ */
+export function listApps(file: string, homeDir: string): ProjectRef[] {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  const lines = text.split(/\r?\n/);
+  const heading = lines.findIndex((line) => /^##\s+Apps\s*$/.test(line));
+  if (heading === -1) return [];
+  const next = lines.findIndex((line, i) => i > heading && /^#{1,2}\s/.test(line));
+  return lines.slice(heading + 1, next === -1 ? undefined : next).flatMap((line) => {
+    const [, name, where] = line.match(POINTER) ?? line.match(TABLE_ROW) ?? [];
+    if (!name || !where) return [];
+    const folder = where.startsWith("~/") ? path.join(homeDir, where.slice(2)) : where;
+    const project = inspectFolder(folder);
+    return project ? [{ name: name.trim(), path: project.path }] : [];
+  });
+}
 
 /** A repo, as its pointer line in home's `## Apps` list tells it. */
 export interface App {
   name: string;
-  /** What it is, in a few words on one line. */
-  whatItIs: string;
+  /** What it is, in a few words on one line; left out of the line when not known (an adopted repo). */
+  whatItIs?: string;
   /** Its clone, as written in the line: `~/code/<name>`. */
   folder: string;
   /** Its GitHub URL, as `gh` prints it: `https://github.com/<owner>/<name>`. */
@@ -20,7 +62,8 @@ export interface HomeApps {
    * The pointer line for `app`, in the form home's Apps list asks for:
    * `` - <name> (<what it is>): `~/code/<name>`. Clone from <remote> if missing. Public. ``
    * The remote takes the form of the list's other lines (`git@github.com:<owner>/<name>.git`,
-   * say), or is `app.url` when they show none.
+   * say), or is `app.url` when they show none. With no `whatItIs`, the line has no
+   * `(<what it is>)`.
    */
   lineFor(app: App): string;
   /**
@@ -43,7 +86,7 @@ export function homeApps(file: string, shown: string): HomeApps {
   return {
     lineFor(app) {
       return (
-        `- ${app.name} (${app.whatItIs}): \`${app.folder}\`. ` +
+        `- ${app.name}${app.whatItIs ? ` (${app.whatItIs})` : ""}: \`${app.folder}\`. ` +
         `Clone from ${remote(app.url, examples)} if missing. ${app.visibility}.`
       );
     },

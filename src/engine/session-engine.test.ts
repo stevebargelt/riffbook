@@ -13,7 +13,7 @@ const ELSEWHERE = "/Volumes/work/side-project";
 
 function setUp(options: { startAt?: number; appData?: FakeAppData; folders?: string[] } = {}) {
   const fakes = createFakeAdapters({ startAt: options.startAt ?? 1_000, appData: options.appData });
-  fakes.projects.repos = [RECIPES, LEDGER];
+  fakes.projects.listed = [RECIPES, LEDGER];
   fakes.projects.folders = options.folders ?? [];
   const engine = createSessionEngine(fakes.adapters, DISCOVERY);
   return { engine, fakes };
@@ -35,7 +35,7 @@ function startSession(engine: SessionEngine, projectPath = RECIPES) {
 }
 
 describe("Session engine: the Project picker", () => {
-  it("opens on the picker, listing the git repos under ~/code by name", () => {
+  it("opens on the picker, listing the apps in home's AGENTS.md by name", () => {
     const { engine } = setUp();
 
     expect(screen(engine, "projects").projects).toEqual([
@@ -44,101 +44,35 @@ describe("Session engine: the Project picker", () => {
     ]);
   });
 
-  it('accepts a folder from "Add folder…", lists it, and opens its Project home', async () => {
-    const { engine, fakes } = setUp();
-    fakes.projects.folders = [ELSEWHERE];
-    fakes.projects.choices = [ELSEWHERE];
+  it("lists no other folder, not even another repo under ~/code", () => {
+    const { engine } = setUp({ folders: ["/Users/owner/code/scratch", ELSEWHERE] });
 
-    await engine.addFolder();
-
-    expect(screen(engine, "project").project).toEqual({ name: "side-project", path: ELSEWHERE });
-    engine.showProjects();
-    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES, ELSEWHERE]);
+    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES]);
+    engine.pickProject("/Users/owner/code/scratch");
+    expect(engine.viewModel().screen.kind).toBe("projects");
   });
 
-  it("keeps an added folder in the list after Riffbook is closed and reopened", async () => {
-    const appData = new FakeAppData();
-    const first = setUp({ appData });
-    first.fakes.projects.folders = [ELSEWHERE];
-    first.fakes.projects.choices = [ELSEWHERE];
-    await first.engine.addFolder();
-
-    const { engine } = setUp({ appData, folders: [ELSEWHERE] });
-
-    expect(screen(engine, "projects").projects.map((p) => p.path)).toContain(ELSEWHERE);
-  });
-
-  it("adds a folder chosen after the owner has moved on, without pulling them out of their Session", async () => {
+  it("lists an app once when home's AGENTS.md points at it twice", () => {
     const { engine, fakes } = setUp();
-    fakes.projects.folders = [ELSEWHERE];
-    fakes.projects.choices = [ELSEWHERE];
+    fakes.projects.listed = [RECIPES, LEDGER, RECIPES];
 
-    const adding = engine.addFolder();
-    const id = startSession(engine, RECIPES);
-    await adding;
-
-    expect(screen(engine, "session").session.id).toBe(id);
-    expect(screen(engine, "session").project.path).toBe(RECIPES);
-    engine.showProjects();
-    expect(screen(engine, "projects").projects.map((p) => p.path)).toContain(ELSEWHERE);
-  });
-
-  it("takes a chosen folder with a trailing slash as the same Project, and refuses a relative path", async () => {
-    const { engine, fakes } = setUp();
-    fakes.projects.folders = [ELSEWHERE];
-    fakes.projects.choices = [`${ELSEWHERE}/`, "side-project"];
-
-    await engine.addFolder();
-    expect(screen(engine, "project").project.path).toBe(ELSEWHERE);
-    engine.showProjects();
-    await engine.addFolder();
-
-    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES, ELSEWHERE]);
-  });
-
-  it('ignores "Add folder…" while a Session is open, so its Interviewer keeps running', async () => {
-    const { engine, fakes } = setUp();
-    fakes.projects.folders = [ELSEWHERE];
-    fakes.projects.choices = [ELSEWHERE];
-    const id = startSession(engine, RECIPES);
-    engine.typedTurn("hi");
-
-    await engine.addFolder();
-
-    expect(screen(engine, "session").session.id).toBe(id);
-    expect(fakes.jobs.running()).toHaveLength(1);
-    expect(fakes.projects.choices).toEqual([ELSEWHERE]);
-  });
-
-  it("stays on the picker when the owner cancels the folder dialog", async () => {
-    const { engine, fakes } = setUp();
-    fakes.projects.choices = [undefined];
-
-    await engine.addFolder();
-
-    expect(screen(engine, "projects").projects).toHaveLength(2);
-  });
-
-  it("lists a folder once when it is added again, or is already a repo under ~/code", async () => {
-    const { engine, fakes } = setUp();
-    fakes.projects.folders = [ELSEWHERE];
-    fakes.projects.choices = [ELSEWHERE, ELSEWHERE, RECIPES];
-
-    await engine.addFolder();
-    await engine.addFolder();
-    await engine.addFolder();
     engine.showProjects();
 
-    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES, ELSEWHERE]);
+    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES]);
   });
 
-  it("drops an added folder that is gone from disk", () => {
-    const appData = new FakeAppData();
-    appData.setAddedFolders([ELSEWHERE]);
+  it("reads home's AGENTS.md again on the way back to the picker, so an app added by hand shows", () => {
+    const { engine, fakes } = setUp();
+    engine.pickProject(RECIPES);
+    fakes.projects.listed.push(ELSEWHERE);
 
-    const { engine } = setUp({ appData });
+    engine.showProjects();
 
-    expect(screen(engine, "projects").projects.map((p) => p.path)).not.toContain(ELSEWHERE);
+    expect(screen(engine, "projects").projects.map((p) => p.name)).toEqual([
+      "ledger",
+      "recipes",
+      "side-project",
+    ]);
   });
 
   it("ignores a pick of a path that is not in the list", () => {
@@ -147,6 +81,182 @@ describe("Session engine: the Project picker", () => {
     engine.pickProject("/etc");
 
     expect(engine.viewModel().screen.kind).toBe("projects");
+  });
+});
+
+describe('Session engine: "Adopt repo…"', () => {
+  const REMOTE = "https://github.com/owner/side-project";
+  const SIDE = { name: "side-project", path: ELSEWHERE };
+
+  /** The picker, with a clone of a GitHub repo at ELSEWHERE that the owner picks in the dialog. */
+  function withClone(remote: string | null = REMOTE) {
+    const set = setUp({ folders: [ELSEWHERE] });
+    if (remote) set.fakes.projects.remotes[ELSEWHERE] = remote;
+    set.fakes.projects.choices = [ELSEWHERE];
+    return set;
+  }
+
+  it("asks for an on-screen confirm before anything is written or run", async () => {
+    const { engine, fakes } = withClone();
+
+    await engine.adoptRepo();
+
+    expect(screen(engine, "adopt")).toEqual({
+      kind: "adopt",
+      project: SIDE,
+      remote: REMOTE,
+      adopting: false,
+      error: null,
+      adopted: null,
+    });
+    expect(fakes.projects.adopted).toEqual([]);
+    expect(fakes.projects.listed).not.toContain(ELSEWHERE);
+  });
+
+  it("adopts nothing without the confirm click: not by a typed or spoken turn, and not after leaving the confirm", async () => {
+    const { engine, fakes } = withClone();
+    await engine.confirmAdopt();
+    await engine.adoptRepo();
+    engine.typedTurn("yes");
+    engine.showProjects();
+    await engine.confirmAdopt();
+
+    expect(fakes.projects.adopted).toEqual([]);
+    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES]);
+  });
+
+  it("refuses a folder with no GitHub remote, says why, and offers no confirm", async () => {
+    const { engine, fakes } = withClone(null);
+
+    await engine.adoptRepo();
+    await engine.confirmAdopt();
+
+    expect(screen(engine, "adopt")).toMatchObject({ project: SIDE, remote: null, adopted: null });
+    expect(screen(engine, "adopt").error).toBe(
+      `${ELSEWHERE} has no GitHub remote: it is not the top of a git clone, or its origin is not on github.com. The agent runner builds only GitHub repos, so Riffbook adopts only their clones.`,
+    );
+    expect(fakes.projects.adopted).toEqual([]);
+  });
+
+  it("on confirm adds the pointer line and runs the installer, then shows its PR link and the owner's checklist", async () => {
+    const { engine, fakes } = withClone();
+    await engine.adoptRepo();
+
+    await engine.confirmAdopt();
+
+    expect(fakes.projects.adopted).toEqual([{ project: SIDE, remote: REMOTE }]);
+    const { adopted, error } = screen(engine, "adopt");
+    expect(error).toBeNull();
+    expect(adopted?.prUrl).toBe("https://github.com/owner/side-project/pull/1");
+    expect(adopted?.output).toBe(fakes.projects.installerOutput);
+    expect(adopted?.checklist).toEqual([
+      "Merge the installer's pull request once its checks are green.",
+      "Set the repo's secrets CLAUDE_CODE_OAUTH_TOKEN and WORKFLOW_INSTALL_TOKEN, pasting each at the prompt of `gh secret set <name> --repo owner/side-project` in a terminal.",
+      "Turn on auto-merge (the Kit's runner setup doc, step 7): `gh api -X PATCH repos/owner/side-project -F allow_auto_merge=true`, a branch rule on main that requires the CI checks, then `gh variable set AGENT_AUTOMERGE --body true --repo owner/side-project`.",
+    ]);
+  });
+
+  it("lists the adopted repo in the picker, ready for a Session", async () => {
+    const { engine } = withClone();
+    await engine.adoptRepo();
+    await engine.confirmAdopt();
+
+    engine.showProjects();
+    expect(screen(engine, "projects").projects.map((p) => p.path)).toEqual([LEDGER, RECIPES, ELSEWHERE]);
+    engine.pickProject(ELSEWHERE);
+    engine.newSession();
+    expect(screen(engine, "session").project).toEqual(SIDE);
+  });
+
+  it("shows no PR link when the installer opened none", async () => {
+    const { engine, fakes } = withClone();
+    fakes.projects.installerOutput = "workflows: up to date on origin/main\n";
+    await engine.adoptRepo();
+
+    await engine.confirmAdopt();
+
+    expect(screen(engine, "adopt").adopted).toMatchObject({
+      prUrl: null,
+      output: "workflows: up to date on origin/main\n",
+    });
+  });
+
+  it("does not adopt an already-listed repo again: it skips the confirm and the install and opens its home", async () => {
+    const { engine, fakes } = setUp();
+    fakes.projects.remotes[RECIPES] = "https://github.com/owner/recipes";
+    fakes.projects.choices = [`${RECIPES}/`];
+
+    await engine.adoptRepo();
+    await engine.confirmAdopt();
+
+    expect(screen(engine, "project").project).toEqual({ name: "recipes", path: RECIPES });
+    expect(fakes.projects.adopted).toEqual([]);
+  });
+
+  it("adopts once however often the confirm is clicked, holding the owner on it while adopting", async () => {
+    const { engine, fakes } = withClone();
+    await engine.adoptRepo();
+
+    const first = engine.confirmAdopt();
+    expect(screen(engine, "adopt").adopting).toBe(true);
+    const second = engine.confirmAdopt();
+    engine.showProjects();
+    engine.pickProject(RECIPES);
+    await Promise.all([first, second]);
+
+    expect(fakes.projects.adopted).toHaveLength(1);
+    expect(screen(engine, "adopt").adopted).not.toBeNull();
+  });
+
+  it("shows why adopting failed, so it can be tried again", async () => {
+    const { engine, fakes } = withClone();
+    fakes.projects.adoptFailure =
+      "added its pointer line to ~/code/home/AGENTS.md, but install-agent-action failed: HTTP 401";
+    await engine.adoptRepo();
+
+    await engine.confirmAdopt();
+    expect(screen(engine, "adopt")).toMatchObject({
+      adopting: false,
+      adopted: null,
+      error:
+        "Could not adopt side-project: added its pointer line to ~/code/home/AGENTS.md, but install-agent-action failed: HTTP 401",
+    });
+    fakes.projects.adoptFailure = undefined;
+    await engine.confirmAdopt();
+
+    expect(fakes.projects.adopted).toHaveLength(2);
+    expect(screen(engine, "adopt")).toMatchObject({ error: null, adopted: { prUrl: expect.any(String) } });
+  });
+
+  it("stays on the picker when the owner cancels the dialog or picks something that is not a folder", async () => {
+    const { engine, fakes } = withClone();
+    fakes.projects.choices = [undefined, "side-project", "/nowhere"];
+
+    for (let i = 0; i < 3; i++) await engine.adoptRepo();
+
+    expect(screen(engine, "projects").projects).toHaveLength(2);
+  });
+
+  it('ignores "Adopt repo…" while a Session is open, so its Interviewer keeps running', async () => {
+    const { engine, fakes } = withClone();
+    const id = startSession(engine, RECIPES);
+    engine.typedTurn("hi");
+
+    await engine.adoptRepo();
+
+    expect(screen(engine, "session").session.id).toBe(id);
+    expect(fakes.jobs.running()).toHaveLength(1);
+    expect(fakes.projects.choices).toEqual([ELSEWHERE]);
+  });
+
+  it("leaves the owner where they are when they moved on while the dialog was open", async () => {
+    const { engine } = withClone();
+
+    const adopting = engine.adoptRepo();
+    const id = startSession(engine, RECIPES);
+    await adopting;
+
+    expect(screen(engine, "session").session.id).toBe(id);
   });
 });
 

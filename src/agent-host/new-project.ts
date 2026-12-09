@@ -5,7 +5,7 @@ import { mkdirSync, statSync } from "node:fs";
 import * as path from "node:path";
 import type { ProjectRef } from "../engine/adapters";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "../engine/repo-name";
-import { homeApps } from "./home-apps";
+import { homeApps, shownPath } from "./home-apps";
 
 /** Runs the GitHub CLI with `args` in `cwd`; resolves to its stdout, rejects with why it failed. */
 export type RunGh = (args: string[], cwd: string) => Promise<string>;
@@ -25,10 +25,7 @@ export function newProjectCreator(options: {
   gh: RunGh;
 }) {
   const { codeDir, homeDir, homeRepo, gh } = options;
-  const shown = (file: string) => {
-    const relative = path.relative(homeDir, file);
-    return relative.startsWith("..") || path.isAbsolute(relative) ? file : `~/${relative}`;
-  };
+  const shown = (file: string) => shownPath(homeDir, file);
 
   return async (name: string, whatItIsText: string): Promise<ProjectRef> => {
     const folder = path.join(codeDir, name);
