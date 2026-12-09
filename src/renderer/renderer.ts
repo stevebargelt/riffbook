@@ -3,7 +3,14 @@
 // Deepgram key. It never sees raw agent events, and sets all text as text, never as HTML.
 
 import type { HostMessage, RendererMessage } from "../agent-host/renderer-link";
-import type { JobView, QuestionView, Screen, SessionSummary, ViewModel } from "../engine/view-model";
+import type {
+  JobView,
+  KeyStatus,
+  QuestionView,
+  Screen,
+  SessionSummary,
+  ViewModel,
+} from "../engine/view-model";
 import { ENGINE_PORT } from "../shared/ports";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -366,8 +373,8 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   stopButton.disabled = screen.session.readOnly;
   voiceMute.setAttribute("aria-pressed", String(voice.speech.muted));
   voiceMute.textContent = voice.speech.muted ? "Unmute voice" : "Mute voice";
-  keyLabel.textContent = hasDeepgramKey ? "Deepgram key (saved)" : "Deepgram key";
-  azureLabel.textContent = voice.hasAzureSpeechKey ? "Azure Speech key (saved)" : "Azure Speech key";
+  showKey(keyForm, keyLabel, "Deepgram key", voice.keys.deepgram);
+  showKey(azureForm, azureLabel, "Azure Speech key", voice.keys.azureSpeech);
   const editing = document.activeElement;
   if (editing !== holdBox) holdBox.value = String(settings.holdMs / 1000);
   if (editing !== thresholdBox) thresholdBox.value = String(settings.eotThreshold);
@@ -515,6 +522,13 @@ window.addEventListener("keyup", (event) => {
 window.addEventListener("blur", () => holding(false));
 
 // ---- settings and the key ----
+
+/** A key's form: where the key comes from, and read-only when a higher place sets it. */
+function showKey(form: HTMLFormElement, label: HTMLLabelElement, name: string, key: KeyStatus): void {
+  label.textContent = `${name} (${key.note})`;
+  for (const field of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button"))
+    field.disabled = !key.editable;
+}
 
 keyForm.addEventListener("submit", (event) => {
   event.preventDefault();

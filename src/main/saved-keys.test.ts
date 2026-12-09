@@ -1,0 +1,81 @@
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+import { describe, expect, it } from "vitest";
+import { savedKeys, type Encryption } from "./saved-keys";
+
+/**
+ * Stands in for Electron's `safeStorage`: reverses and tags the text, so what is on disk is not
+ * the plain key, and fails to decrypt anything it did not encrypt, as the real one does.
+ */
+function standInSafeStorage(available = true): Encryption {
+  return {
+    isEncryptionAvailable: () => available,
+    encryptString: (plain) => Buffer.from(`enc:${[...plain].reverse().join("")}`),
+    decryptString(encrypted) {
+      const text = encrypted.toString();
+      if (!text.startsWith("enc:")) throw new Error("Error while decrypting the ciphertext");
+      return [...text.slice(4)].reverse().join("");
+    },
+  };
+}
+
+const appDataDir = () => mkdtempSync(path.join(tmpdir(), "riffbook-keys-"));
+
+describe("keys saved in Voice settings", () => {
+  it("are encrypted on disk, readable only by the owner, and read back", () => {
+    const appData = appDataDir();
+    const store = savedKeys(appData, standInSafeStorage());
+
+    store.save({ DEEPGRAM_API_KEY: "dg-secret" });
+    store.save({ AZURE_SPEECH_KEY: "az-secret", AZURE_SPEECH_REGION: "westeurope" });
+
+    const file = path.join(appData, "keys.enc");
+    expect(readFileSync(file, "utf8")).not.toContain("dg-secret");
+    expect(readFileSync(file, "utf8")).not.toContain("az-secret");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({
+      DEEPGRAM_API_KEY: "dg-secret",
+      AZURE_SPEECH_KEY: "az-secret",
+      AZURE_SPEECH_REGION: "westeurope",
+    });
+  });
+
+  it("moves an earlier Riffbook's plain-JSON keys into the encrypted file, once, and removes it", () => {
+    const appData = appDataDir();
+    const old = path.join(appData, "keys.json");
+    writeFileSync(old, JSON.stringify({ deepgram: "dg-old", azureSpeech: "az-old", azureRegion: "eastus" }));
+
+    const keys = savedKeys(appData, standInSafeStorage()).read();
+
+    const expected = {
+      DEEPGRAM_API_KEY: "dg-old",
+      AZURE_SPEECH_KEY: "az-old",
+      AZURE_SPEECH_REGION: "eastus",
+    };
+    expect(keys).toEqual(expected);
+    expect(existsSync(old)).toBe(false);
+    expect(readFileSync(path.join(appData, "keys.enc"), "utf8")).not.toContain("dg-old");
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual(expected);
+  });
+
+  it("keeps the plain-JSON keys, unmoved, where nothing can encrypt them, and saves nothing unencrypted", () => {
+    const appData = appDataDir();
+    const old = path.join(appData, "keys.json");
+    writeFileSync(old, JSON.stringify({ deepgram: "dg-old" }));
+    const store = savedKeys(appData, standInSafeStorage(false));
+
+    expect(store.read()).toEqual({ DEEPGRAM_API_KEY: "dg-old" });
+    expect(existsSync(old)).toBe(true);
+    expect(() => store.save({ DEEPGRAM_API_KEY: "dg-new" })).toThrow(/cannot encrypt/);
+    expect(existsSync(path.join(appData, "keys.enc"))).toBe(false);
+  });
+
+  it("reads no keys from a file it cannot decrypt, and has none before any is saved", () => {
+    const appData = appDataDir();
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({});
+
+    writeFileSync(path.join(appData, "keys.enc"), "not ours");
+    expect(savedKeys(appData, standInSafeStorage()).read()).toEqual({});
+  });
+});

@@ -36,3 +36,13 @@ export const PROTOTYPE_READY = "prototype-ready";
 
 /** Main process to agent host: `{ type: PROTOTYPE_ERROR, id, message }`, for the prototype's Job. */
 export const PROTOTYPE_ERROR = "prototype-error";
+
+// The keys saved in Voice settings: only the main process can encrypt them (Electron's
+// `safeStorage`), so it reads them for the agent host and saves what the owner enters there.
+// They go over the parent port, never into an environment.
+
+/** Main process to agent host, first of all: `{ type: SAVED_KEYS, keys }`. The agent host waits for it. */
+export const SAVED_KEYS = "saved-keys";
+
+/** Agent host to main process: `{ type: SAVE_KEYS, keys }`, keys entered in Voice settings. */
+export const SAVE_KEYS = "save-keys";

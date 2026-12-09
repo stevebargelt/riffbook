@@ -12,6 +12,7 @@ import type {
   Jobs,
   JobSpec,
   Keys,
+  KeyValues,
   NewIssue,
   ProjectRef,
   ProjectSource,
@@ -98,26 +99,40 @@ export class FakeTurnEvents implements TurnEvents {
   }
 }
 
-/** Holds the key in memory, as the real store holds it on disk. */
+/**
+ * The keys in each place they can be set, in memory. Saving merges over what was saved, as the
+ * real store does; tests set `environment` and `envFileKeys` to stand for the other two places.
+ */
 export class FakeKeys implements Keys {
-  deepgramKey: string | undefined;
+  environmentKeys: KeyValues = {};
+  envFileKeys: KeyValues = {};
+  savedKeys: KeyValues = {};
 
-  hasDeepgramKey(): boolean {
-    return this.deepgramKey !== undefined;
+  environment(): KeyValues {
+    return { ...this.environmentKeys };
   }
 
-  setDeepgramKey(key: string): void {
-    this.deepgramKey = key;
+  envFile(): KeyValues {
+    return { ...this.envFileKeys };
   }
 
-  azureSpeechKey: { key: string; region: string } | undefined;
-
-  hasAzureSpeechKey(): boolean {
-    return this.azureSpeechKey !== undefined;
+  saved(): KeyValues {
+    return { ...this.savedKeys };
   }
 
-  setAzureSpeechKey(key: string, region: string): void {
-    this.azureSpeechKey = { key, region };
+  save(change: KeyValues): void {
+    this.savedKeys = { ...this.savedKeys, ...change };
+  }
+
+  /** The Deepgram key saved in Voice settings. */
+  get deepgramKey(): string | undefined {
+    return this.savedKeys.DEEPGRAM_API_KEY;
+  }
+
+  /** The Azure Speech key and region saved in Voice settings. */
+  get azureSpeechKey(): { key: string; region: string } | undefined {
+    const { AZURE_SPEECH_KEY: key, AZURE_SPEECH_REGION: region } = this.savedKeys;
+    return key && region ? { key, region } : undefined;
   }
 }
 

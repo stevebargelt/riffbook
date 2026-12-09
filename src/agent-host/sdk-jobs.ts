@@ -36,6 +36,8 @@ export interface JobWorld {
   cwd: string;
   /** The folder of every Session's prototype worktree: a prototype Job may write only in its own Session's `prototype` folder there. */
   prototypesDir: string;
+  /** Folders no Job's file tools may read or write: where the owner's keys are. */
+  hiddenDirs: string[];
 }
 
 const TOOLS = [
@@ -74,6 +76,14 @@ export function sdkJobs(world: JobWorld): Jobs {
       }
     },
   };
+}
+
+/**
+ * Deny rules for the file tools on each of `dirs` and all under it. Claude Code applies a `Read`
+ * rule to every tool that reads files (Glob and Grep too) and an `Edit` rule to every one that edits.
+ */
+function hiddenFolderRules(dirs: string[]): string[] {
+  return dirs.flatMap((dir) => ["Read", "Edit", "Write"].map((tool) => `${tool}(/${dir}/**)`));
 }
 
 function errorMessage(error: unknown): string {
@@ -143,6 +153,8 @@ function runQuery(
       ...(world.claudeExecutable && { pathToClaudeCodeExecutable: world.claudeExecutable }),
       env: jobEnv(world.env, world.loginShellPath()),
       settingSources: [],
+      // A permission rule's `//` prefix makes its path absolute.
+      disallowedTools: hiddenFolderRules(world.hiddenDirs),
       permissionMode: "dontAsk",
       includePartialMessages: true,
     },

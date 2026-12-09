@@ -129,10 +129,20 @@ describe("a prototype's dev server", () => {
     for (const s of started) {
       expect(s.rules.filesystem.allowWrite).toEqual([FOLDER]);
       expect(s.rules.filesystem.denyWrite).toEqual([]);
-      // The owner's credentials, and Riffbook's own keys.
+      // The owner's credentials, and Riffbook's own keys: their .env and the saved ones.
       expect(s.rules.filesystem.denyRead).toEqual(
-        expect.arrayContaining(["~/.ssh", "~/.claude", "~/.git-credentials", APP_DATA]),
+        expect.arrayContaining(["~/.ssh", "~/.claude", "~/.git-credentials", "~/.config/riffbook", APP_DATA]),
       );
+      // Only what it needs, so none of the owner's voice keys, wherever they were set.
+      expect(Object.keys(s.env).sort()).toEqual([
+        "FORCE_COLOR",
+        "HOME",
+        "NO_COLOR",
+        "PATH",
+        "npm_config_cache",
+        "npm_config_update_notifier",
+        "npm_config_userconfig",
+      ]);
       // So Vite can listen on the port, on macOS.
       expect(s.rules.network.allowLocalBinding).toBe(true);
     }

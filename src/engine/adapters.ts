@@ -38,13 +38,25 @@ export interface TurnEvents {
   configure(detection: TurnDetection): void;
 }
 
-/** The owner's vendor keys, kept outside the repo. The engine never reads a key back. */
+/** The names of the owner's vendor keys, the same in the environment, the `.env` file and the store. */
+export type KeyName = "DEEPGRAM_API_KEY" | "AZURE_SPEECH_KEY" | "AZURE_SPEECH_REGION";
+
+/** Some of the owner's vendor keys, by name. */
+export type KeyValues = Partial<Record<KeyName, string>>;
+
+/**
+ * The owner's vendor keys from each place they can be set, kept outside the repo and never in
+ * `process.env`. The engine decides which place wins (see `keys.ts`); it never sends a key out.
+ */
 export interface Keys {
-  hasDeepgramKey(): boolean;
-  setDeepgramKey(key: string): void;
-  hasAzureSpeechKey(): boolean;
-  /** The Azure Speech key and its region, such as `eastus`. */
-  setAzureSpeechKey(key: string, region: string): void;
+  /** Set in the environment Riffbook was started in. */
+  environment(): KeyValues;
+  /** Set in `~/.config/riffbook/.env`. */
+  envFile(): KeyValues;
+  /** Saved in Voice settings. */
+  saved(): KeyValues;
+  /** Saves keys entered in Voice settings, over those saved before. */
+  save(change: KeyValues): void;
 }
 
 /**

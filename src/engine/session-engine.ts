@@ -14,6 +14,7 @@ import type {
   TranscriptEntry,
   TurnEvent,
 } from "./adapters";
+import { azureSpeechKey, azureSpeechKeyStatus, deepgramKey, deepgramKeyStatus } from "./keys";
 import type { Playbook } from "./playbook";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 import type {
@@ -271,8 +272,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     voice: {
       settings: { ...settings, keyterms: [...settings.keyterms] },
       mic: { ...mic, live: micLive() },
-      hasDeepgramKey: keys.hasDeepgramKey(),
-      hasAzureSpeechKey: keys.hasAzureSpeechKey(),
+      hasDeepgramKey: deepgramKey(keys) !== undefined,
+      hasAzureSpeechKey: azureSpeechKey(keys) !== undefined,
+      keys: { deepgram: deepgramKeyStatus(keys), azureSpeech: azureSpeechKeyStatus(keys) },
       speech: {
         muted: voiceMuted,
         speaking: place.kind === "session" && (place.sitting.playing !== null || place.sitting.cueing),
@@ -1199,13 +1201,15 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       const trimmed = key.trim();
       const where = region.trim().toLowerCase();
       if (trimmed === "" || !/^[a-z0-9]+$/.test(where)) return;
-      keys.setAzureSpeechKey(trimmed, where);
+      if (!azureSpeechKeyStatus(keys).editable) return;
+      keys.save({ AZURE_SPEECH_KEY: trimmed, AZURE_SPEECH_REGION: where });
       changed();
     },
     setDeepgramKey(key) {
       const trimmed = key.trim();
       if (trimmed === "") return;
-      keys.setDeepgramKey(trimmed);
+      if (!deepgramKeyStatus(keys).editable) return;
+      keys.save({ DEEPGRAM_API_KEY: trimmed });
       changed();
     },
     viewModel,

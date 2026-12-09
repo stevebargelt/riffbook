@@ -5,12 +5,14 @@
 // dev server.
 
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { Clock, Keys, PrototypeCalls, SessionAdapters } from "../engine/adapters";
-import { azureSpeech, type AzureKey, type AzureSpeechWorld } from "./azure-speech";
+import type { Clock, Keys, KeyValues, PrototypeCalls, SessionAdapters } from "../engine/adapters";
+import { azureSpeechKey, deepgramKey, voiceKeys } from "../engine/keys";
+import { azureSpeech, type AzureSpeechWorld } from "./azure-speech";
+import { parseEnvFile } from "./env-file";
 import type { SpeechPlayer } from "./renderer-link";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
 import {
@@ -21,6 +23,7 @@ import {
   PROTOTYPE_READY,
   PROTOTYPE_START,
   PROTOTYPE_STOP,
+  SAVE_KEYS,
 } from "../shared/ports";
 import { githubRemote, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
@@ -87,42 +90,44 @@ function installedPlugins(): string | null {
   }
 }
 
-/** The owner's keys, in a file only they can read, in Riffbook's app data (never the repo). */
-function fileKeys(
-  file: string,
-): Keys & { deepgramKey(): string | undefined; azureKey(): AzureKey | undefined } {
-  const read = (): Record<string, string> => {
-    try {
-      return JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      return {};
-    }
-  };
-  const write = (change: Record<string, string>) => {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ ...read(), ...change }), { mode: 0o600 });
-    chmodSync(file, 0o600);
-  };
-  const azureKey = (): AzureKey | undefined => {
-    const { azureSpeech: key, azureRegion: region } = read();
-    return key && region ? { key, region } : undefined;
-  };
+/** The keys in `~/.config/riffbook/.env`, read once at start: none when it is missing. */
+function envFileKeys(): KeyValues {
+  try {
+    return voiceKeys(parseEnvFile(readFileSync(path.join(home(), ".config", "riffbook", ".env"), "utf8")));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The owner's keys from the environment, `~/.config/riffbook/.env` and Voice settings, held here
+ * and never put in `process.env`. The main process alone can encrypt saved keys: it sent the
+ * agent host those saved before, and saves each change it is sent.
+ */
+function keyStore(saved: KeyValues): Keys {
+  const environment = voiceKeys(process.env);
+  const envFile = envFileKeys();
+  let current = { ...saved };
   return {
-    deepgramKey: () => read().deepgram || undefined,
-    hasDeepgramKey: () => Boolean(read().deepgram),
-    setDeepgramKey: (key) => write({ deepgram: key }),
-    azureKey,
-    hasAzureSpeechKey: () => azureKey() !== undefined,
-    setAzureSpeechKey: (key, region) => write({ azureSpeech: key, azureRegion: region }),
+    environment: () => ({ ...environment }),
+    envFile: () => ({ ...envFile }),
+    saved: () => ({ ...current }),
+    save(change) {
+      current = { ...current, ...change };
+      process.parentPort.postMessage({ type: SAVE_KEYS, keys: change });
+    },
   };
 }
 
-/** App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`. */
-export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
+/**
+ * App data lives in Electron's userData folder, which the main process names in `RIFFBOOK_APP_DATA`.
+ * `savedKeys` are the keys saved in Voice settings, which the main process sends.
+ */
+export function realWorld(savedKeys: KeyValues): { adapters: SessionAdapters; speechPlayer: SpeechPlayer } {
   const appDataDir = process.env[APP_DATA_ENV];
   if (!appDataDir) throw new Error(`The agent host needs ${APP_DATA_ENV}, set by the main process.`);
   const codeDir = path.join(home(), "code");
-  const storedKeys = fileKeys(path.join(appDataDir, "keys.json"));
+  const storedKeys = keyStore(savedKeys);
   const turnEvents = fluxTurnEvents({
     openSocket(url, protocols, on) {
       const socket = new WebSocket(url, protocols);
@@ -133,22 +138,21 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
       socket.onerror = () => on.error();
       return socket;
     },
-    deepgramKey: storedKeys.deepgramKey,
+    deepgramKey: () => deepgramKey(storedKeys),
     log: (message) => console.error(message),
     now: () => systemClock.now(),
   });
   const keys: Keys = {
-    hasDeepgramKey: storedKeys.hasDeepgramKey,
-    setDeepgramKey(key) {
-      storedKeys.setDeepgramKey(key);
-      turnEvents.keyChanged();
+    ...storedKeys,
+    save(change) {
+      const before = deepgramKey(storedKeys);
+      storedKeys.save(change);
+      if (deepgramKey(storedKeys) !== before) turnEvents.keyChanged();
     },
-    hasAzureSpeechKey: storedKeys.hasAzureSpeechKey,
-    setAzureSpeechKey: storedKeys.setAzureSpeechKey,
   };
   const voice = azureSpeech({
     fetch: (url, init) => fetch(url, init) as unknown as ReturnType<AzureSpeechWorld["fetch"]>,
-    azureKey: storedKeys.azureKey,
+    azureKey: () => azureSpeechKey(storedKeys),
     now: () => systemClock.now(),
     log: (message) => console.error(message),
   });
@@ -181,6 +185,8 @@ export function realWorld(): { adapters: SessionAdapters; speechPlayer: SpeechPl
       claudeExecutable: claudeExecutable(),
       cwd: home(),
       prototypesDir: worktreesDir,
+      // The owner's keys: their `.env` and Riffbook's app data, where the saved ones are.
+      hiddenDirs: [path.join(home(), ".config", "riffbook"), appDataDir],
     }),
     issues: {
       createIssue: () => Promise.reject(new Error("The issue tracker is not connected yet.")),

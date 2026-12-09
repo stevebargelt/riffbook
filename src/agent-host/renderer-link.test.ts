@@ -106,6 +106,10 @@ describe("agent host ↔ renderer link", () => {
       mic: { muted: false, mode: "open", holding: false, live: true },
       hasDeepgramKey: false,
       hasAzureSpeechKey: false,
+      keys: {
+        deepgram: expect.objectContaining({ source: undefined, editable: true }),
+        azureSpeech: expect.objectContaining({ source: undefined, editable: true }),
+      },
       speech: { muted: false, speaking: false },
     });
   });

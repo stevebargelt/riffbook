@@ -1,0 +1,83 @@
+// The keys the owner saves in Voice settings, encrypted with Electron's `safeStorage` (the
+// macOS Keychain holds its key) in Riffbook's app-data folder. Only the main process can use
+// `safeStorage`, so it owns this file and hands the keys to the agent host.
+
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import * as path from "node:path";
+import { voiceKeys } from "../engine/keys";
+import type { KeyValues } from "../engine/adapters";
+
+/** The part of Electron's `safeStorage` the store uses. */
+export interface Encryption {
+  isEncryptionAvailable(): boolean;
+  encryptString(plain: string): Buffer;
+  decryptString(encrypted: Buffer): string;
+}
+
+/** The encrypted file, in the app-data folder. */
+export const SAVED_KEYS_FILE = "keys.enc";
+
+/** The plain-JSON file an earlier Riffbook saved keys in, with its own names for them. */
+export const OLD_KEYS_FILE = "keys.json";
+
+/**
+ * The saved keys in `appData`. `read` gives them, first moving any plain-JSON file an earlier
+ * Riffbook left into the encrypted one and removing it. `save` writes them over those saved
+ * before, encrypted; with no encryption to be had it saves nothing and says why.
+ */
+export function savedKeys(
+  appData: string,
+  encryption: Encryption,
+): { read(): KeyValues; save(change: KeyValues): void } {
+  const file = path.join(appData, SAVED_KEYS_FILE);
+  const oldFile = path.join(appData, OLD_KEYS_FILE);
+
+  const readEncrypted = (): KeyValues => {
+    try {
+      return voiceKeys(JSON.parse(encryption.decryptString(readFileSync(file))));
+    } catch {
+      return {};
+    }
+  };
+
+  const write = (values: KeyValues) => {
+    if (!encryption.isEncryptionAvailable())
+      throw new Error("Riffbook cannot encrypt keys here, so it saved none.");
+    mkdirSync(appData, { recursive: true });
+    const partial = `${file}.partial`;
+    writeFileSync(partial, encryption.encryptString(JSON.stringify(values)), { mode: 0o600 });
+    renameSync(partial, file);
+  };
+
+  return {
+    read() {
+      const saved = readEncrypted();
+      if (!existsSync(oldFile)) return saved;
+      const old = readOldKeys(oldFile);
+      const merged = { ...old, ...saved };
+      // Left in place, still plain, only when it cannot be encrypted: the keys are not lost.
+      if (!encryption.isEncryptionAvailable()) return merged;
+      write(merged);
+      rmSync(oldFile, { force: true });
+      return merged;
+    },
+    save(change) {
+      write({ ...readEncrypted(), ...voiceKeys(change) });
+    },
+  };
+}
+
+/** The keys in an earlier Riffbook's `keys.json`: `deepgram`, `azureSpeech` and `azureRegion`. */
+function readOldKeys(file: string): KeyValues {
+  try {
+    const old = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+    return voiceKeys({
+      DEEPGRAM_API_KEY: text(old.deepgram),
+      AZURE_SPEECH_KEY: text(old.azureSpeech),
+      AZURE_SPEECH_REGION: text(old.azureRegion),
+    });
+  } catch {
+    return {};
+  }
+}

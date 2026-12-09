@@ -1,6 +1,7 @@
 // The main process: owns windows and dialogs, and joins each renderer to the agent host with
 // a MessagePort. It never sees the Session itself. It tells the agent host where Riffbook's
-// app data lives (Electron's userData folder, which also holds the owner's keys), shows the
+// app data lives (Electron's userData folder, which also holds the owner's saved keys, which it
+// alone can decrypt and hands the agent host over its port), shows the
 // "Adopt repo…" folder dialog for it, and runs the prototypes' dev servers it asks for, each sandboxed.
 
 import {
@@ -8,6 +9,7 @@ import {
   BrowserWindow,
   dialog,
   MessageChannelMain,
+  safeStorage,
   utilityProcess,
   type UtilityProcess,
 } from "electron";
@@ -24,9 +26,12 @@ import {
   PROTOTYPE_START,
   PROTOTYPE_STOP,
   RENDERER_PORT,
+  SAVE_KEYS,
+  SAVED_KEYS,
 } from "../shared/ports";
 import { startPrototypeServer } from "./prototype-server";
 import { sandboxWorld } from "./sandbox";
+import { savedKeys } from "./saved-keys";
 import { sessionWindowOptions } from "./window-options";
 
 let agentHost: UtilityProcess | undefined;
@@ -70,30 +75,55 @@ function startAgentHost(): UtilityProcess {
     serviceName: "Riffbook agent host",
     env: { ...process.env, [APP_DATA_ENV]: app.getPath("userData") },
   });
-  host.on("message", (message: { type?: unknown; id?: unknown; folder?: unknown; PATH?: unknown } | null) => {
-    if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
-      startPrototype(host, message.id, message.folder, typeof message.PATH === "string" ? message.PATH : "");
-      return;
-    }
-    if (message?.type === PROTOTYPE_STOP) {
-      prototypeServers.get(message.id)?.stop();
-      prototypeServers.delete(message.id);
-      return;
-    }
-    if (message?.type !== CHOOSE_FOLDER) return;
-    const options = { title: "Adopt repo", properties: ["openDirectory" as const] };
-    const window = BrowserWindow.getFocusedWindow();
-    // Always answer, with no folder when the dialog fails, so the agent host never waits forever.
-    void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
-      .then(
-        (result) => (result.canceled ? undefined : result.filePaths[0]),
-        (error: unknown) => {
-          console.error("Riffbook could not show the Adopt repo dialog", error);
-          return undefined;
-        },
-      )
-      .then((folder) => host.postMessage({ type: FOLDER_CHOSEN, id: message.id, path: folder }));
-  });
+  const keys = savedKeys(app.getPath("userData"), safeStorage);
+  let saved = {};
+  try {
+    saved = keys.read();
+  } catch (error) {
+    console.error("Riffbook could not read its saved keys", error);
+  }
+  // First, before anything else: the agent host waits for it.
+  host.postMessage({ type: SAVED_KEYS, keys: saved });
+  host.on(
+    "message",
+    (message: { type?: unknown; id?: unknown; folder?: unknown; PATH?: unknown; keys?: unknown } | null) => {
+      if (message?.type === SAVE_KEYS && typeof message.keys === "object" && message.keys !== null) {
+        try {
+          keys.save(message.keys as Record<string, string>);
+        } catch (error) {
+          console.error("Riffbook could not save the keys", error);
+        }
+        return;
+      }
+      if (message?.type === PROTOTYPE_START && typeof message.folder === "string") {
+        startPrototype(
+          host,
+          message.id,
+          message.folder,
+          typeof message.PATH === "string" ? message.PATH : "",
+        );
+        return;
+      }
+      if (message?.type === PROTOTYPE_STOP) {
+        prototypeServers.get(message.id)?.stop();
+        prototypeServers.delete(message.id);
+        return;
+      }
+      if (message?.type !== CHOOSE_FOLDER) return;
+      const options = { title: "Adopt repo", properties: ["openDirectory" as const] };
+      const window = BrowserWindow.getFocusedWindow();
+      // Always answer, with no folder when the dialog fails, so the agent host never waits forever.
+      void (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+        .then(
+          (result) => (result.canceled ? undefined : result.filePaths[0]),
+          (error: unknown) => {
+            console.error("Riffbook could not show the Adopt repo dialog", error);
+            return undefined;
+          },
+        )
+        .then((folder) => host.postMessage({ type: FOLDER_CHOSEN, id: message.id, path: folder }));
+    },
+  );
   host.on("exit", (code) => {
     // Its prototypes went with it.
     stopPrototypeServers();
