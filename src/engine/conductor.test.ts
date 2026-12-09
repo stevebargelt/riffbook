@@ -433,6 +433,64 @@ describe("pins and the owner's overrides", () => {
   });
 });
 
+describe("overrides and pins by voice", () => {
+  /** The owner says `words` through Flux; the turn ends once the 1.5 s hold runs out. */
+  const say = (fakes: ReturnType<typeof setUp>["fakes"], words: string) => {
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    fakes.turnEvents.emit({ type: "Update", transcript: words });
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: words });
+    fakes.clock.advance(1_500);
+  };
+  const lastTurn = (fakes: ReturnType<typeof setUp>["fakes"]) => fakes.jobs.conductor().turns.at(-1)!;
+
+  it('hands a spoken "let\'s grill this instead" to the Conductor, whose switch lands in Decisions', () => {
+    const { fakes, conductor, interviewers, decisions } = setUp();
+    conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
+
+    say(fakes, "Let's grill this instead.");
+
+    expect(lastTurn(fakes)).toMatch(/The owner's turn: Let's grill this instead\.$/);
+    expect(conductor().switchInterviewer({ skill: GRILLING, line: "Grilling.", byOwner: true })).toEqual({
+      ok: true,
+    });
+    expect(interviewers().map((job) => job.spec.skill)).toEqual([GRILLING]);
+    expect(decisions()).toEqual(["Interviewer: grilling"]);
+  });
+
+  it('stops a Job on a spoken "stop the research", only once the turn has ended', () => {
+    const { fakes, conductor, decisions } = setUp();
+    conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
+
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    fakes.turnEvents.emit({ type: "Update", transcript: "stop the research" });
+    expect(conductor().stopJob({ purpose: "research: sensors", byOwner: true })).toMatchObject({ ok: false });
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "Stop the research." });
+    fakes.clock.advance(1_500);
+
+    expect(lastTurn(fakes)).toMatch(/The owner's turn: Stop the research\.$/);
+    expect(conductor().stopJob({ purpose: "research: sensors", byOwner: true })).toEqual({ ok: true });
+    expect(decisions()).toEqual(["Stop research: research: sensors"]);
+  });
+
+  it('pins on a spoken "don\'t switch", and releases the pin on a spoken word too', () => {
+    const { fakes, conductor, interviewers, decisions } = setUp();
+
+    say(fakes, "Don't switch.");
+    expect(lastTurn(fakes)).toMatch(/The owner's turn: Don't switch\.$/);
+    expect(conductor().pin({ skill: null, line: "" })).toEqual({ ok: true });
+    expect(
+      conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false }),
+    ).toMatchObject({ ok: false });
+
+    say(fakes, "OK, you can switch again.");
+    expect(lastTurn(fakes)).toContain(`Interviewer: ${GRILLING} (pinned by the owner)`);
+    expect(conductor().unpin()).toEqual({ ok: true });
+
+    expect(interviewers().map((job) => job.spec.skill)).toEqual([GRILLING]);
+    expect(decisions()).toEqual(["Pin the Interviewer: grilling", "Release the pin on grilling"]);
+  });
+});
+
 describe("background Jobs", () => {
   it("starts one on an allowed Skill with its purpose, opened with the Skill, purpose and conversation, and feeds it later turns", () => {
     const { engine, fakes, conductor } = setUp();
