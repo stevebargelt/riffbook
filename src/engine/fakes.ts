@@ -6,6 +6,7 @@ import type {
   Clock,
   ConductorCalls,
   Installed,
+  IssueOnGitHub,
   IssueTracker,
   Job,
   JobCalls,
@@ -292,6 +293,10 @@ export interface FakeIssue extends NewIssue {
   comments: string[];
   /** The issues filed as its sub-issues, in the order they were added. */
   subIssues: number[];
+  /** Why it was closed; null while open. Tests close Tickets by setting it. */
+  closedAs: IssueOnGitHub["closedAs"];
+  /** The pull requests that close it; tests open, draft and merge them here. */
+  pulls: IssueOnGitHub["pulls"];
 }
 
 /**
@@ -306,7 +311,16 @@ export class FakeIssueTracker implements IssueTracker {
   async createIssue(repo: string, issue: NewIssue): Promise<{ number: number }> {
     this.check();
     const number = this.issues.filter((i) => i.repo === repo).length + 1;
-    this.issues.push({ repo, number, ...issue, labels: [...issue.labels], comments: [], subIssues: [] });
+    this.issues.push({
+      repo,
+      number,
+      ...issue,
+      labels: [...issue.labels],
+      comments: [],
+      subIssues: [],
+      closedAs: null,
+      pulls: [],
+    });
     return { number };
   }
 
@@ -329,6 +343,25 @@ export class FakeIssueTracker implements IssueTracker {
   async addLabels(repo: string, number: number, labels: string[]): Promise<void> {
     const issue = this.issue(repo, number);
     issue.labels = [...new Set([...issue.labels, ...labels])];
+  }
+
+  async readIssue(repo: string, number: number): Promise<IssueOnGitHub> {
+    const { closedAs, labels, pulls } = this.issue(repo, number);
+    const name = repo.split("/").filter(Boolean).at(-1);
+    return {
+      url: `https://github.com/owner/${name}/issues/${number}`,
+      closedAs,
+      labels: [...labels],
+      pulls: pulls.map((p) => ({ ...p })),
+    };
+  }
+
+  /** The issues `closeIssue` closed, in order. */
+  readonly closed: number[] = [];
+
+  async closeIssue(repo: string, number: number): Promise<void> {
+    this.issue(repo, number).closedAs = "completed";
+    this.closed.push(number);
   }
 
   private check(): void {

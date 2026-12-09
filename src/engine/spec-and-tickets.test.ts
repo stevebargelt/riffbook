@@ -342,6 +342,6 @@ describe("Tickets", () => {
     await click("ticket");
     const kept = fakes.appData.sessions(PLANTS).find((s) => s.id === session(engine).session.id)!;
     expect(kept.spec).toEqual({ number: 1, ...SPEC });
-    expect(kept.tickets).toEqual([{ number: 2, title: TICKET.title }]);
+    expect(kept.tickets).toEqual([{ number: 2, title: TICKET.title, released: true }]);
   });
 });

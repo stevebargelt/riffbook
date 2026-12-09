@@ -223,7 +223,32 @@ export interface IssueTracker {
   /** Makes `child` a native sub-issue of `parent`. */
   addSubIssue(repo: string, parent: number, child: number): Promise<void>;
   addLabels(repo: string, number: number, labels: string[]): Promise<void>;
+  /** Where the issue stands on GitHub now, with the pull requests that will close it. */
+  readIssue(repo: string, number: number): Promise<IssueOnGitHub>;
+  /** Closes the issue as completed. */
+  closeIssue(repo: string, number: number): Promise<void>;
 }
+
+/** An issue as GitHub has it now. */
+export interface IssueOnGitHub {
+  url: string;
+  /** Why it was closed; null while it is open. */
+  closedAs: "completed" | "not-planned" | null;
+  labels: string[];
+  /** The pull requests that close it when merged, as GitHub lists them. */
+  pulls: PullOnGitHub[];
+}
+
+export interface PullOnGitHub {
+  number: number;
+  url: string;
+  draft: boolean;
+  state: "open" | "closed" | "merged";
+}
+
+/** Where a released Ticket is with the agent runner, as its Build row says. */
+export type BuildState =
+  "waiting" | "agent working" | "draft PR" | "in review" | "needs you" | "merged" | "parked";
 
 /** What a prototype is started for: its Job's purpose, in the open Session's Project. */
 export interface PrototypeRequest {
@@ -339,12 +364,35 @@ export interface FiledSpec {
   number: number;
   title: string;
   body: string;
+  /**
+   * The summary of what was built has been commented on it, so a retry of closing it never posts
+   * it twice. Absent before, and on records written before Specs were closed.
+   */
+  summarized?: true;
 }
 
 /** A Ticket filed under a Spec: its issue number and title. */
 export interface FiledTicket {
   number: number;
   title: string;
+  /**
+   * Released to the agent runner (`ready-for-agent`). Absent on a Ticket GitHub refused to make a
+   * sub-issue, and on records written before releases were kept: neither is followed in the Build tab.
+   */
+  released?: true;
+  /** Where it was on GitHub when last read; absent before the first read. */
+  build?: TicketBuild;
+}
+
+/** A released Ticket as last read from GitHub. */
+export interface TicketBuild {
+  state: BuildState;
+  /** The Ticket's issue. */
+  url: string;
+  /** Its open, or else merged, pull request; null when it has neither. */
+  pullUrl: string | null;
+  /** Closed as completed. */
+  completed: boolean;
 }
 
 /** An override or pin the owner made, as the Decisions tab lists it. */

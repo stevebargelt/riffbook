@@ -10,6 +10,8 @@
 
 **Done**: a **Session** whose **Spec** is closed, every Ticket built. A change after that is a new Session.
 
+**Build tab**: a **Session**'s read-only list of its released **Tickets**, one **Build row** each, saying where the agent runner has got to: waiting, agent working, draft PR, in review, needs you (`needs-owner`), merged, or parked (`ready-for-human`, or closed as not planned). The Project home shows the same rows as "Building now".
+
 **Project**: the one codebase a **Session** is about, either an existing app or a new one: an app listed in home's `AGENTS.md`, which the agent runner can build.
 _Avoid_: workspace
 
