@@ -19,6 +19,7 @@ const startingVoice = {
   settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
   mic: { muted: false, mode: "open", holding: false, live: false },
   hasDeepgramKey: false,
+  speech: { muted: false, speaking: false },
 };
 
 let outdir: string;
@@ -207,7 +208,12 @@ describe("handing the renderer's port from process to process", () => {
     expect((options.systemPrompt as { append: string }).append).toContain("mcp__riff__ask");
     expect(options.includePartialMessages).toBe(true);
     expect(options.allowedTools).toEqual(
-      expect.arrayContaining(["mcp__riff__ask", "mcp__riff__drop", "mcp__riff__reply"]),
+      expect.arrayContaining([
+        "mcp__riff__ask",
+        "mcp__riff__drop",
+        "mcp__riff__thinking",
+        "mcp__riff__reply",
+      ]),
     );
     expect(options.settingSources).toEqual([]);
     expect(options.cwd).toBe(home);
@@ -216,7 +222,7 @@ describe("handing the renderer's port from process to process", () => {
       { type: "local", path: "/plugins/mattpocock-skills/2.1.0" },
       { type: "local", path: "/plugins/pstack/1.0.0" },
     ]);
-    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "course", "reply"]);
+    expect(Object.keys(query.tools)).toEqual(["ask", "drop", "course", "thinking", "reply"]);
 
     const asked = await query.tools.ask!({
       spoken: "Who waters the plants now? I'd guess you.",
@@ -236,6 +242,15 @@ describe("handing the renderer's port from process to process", () => {
       },
     ]);
     expect(await query.tools.drop!({ id: "q9", reason: "stale" })).toMatchObject({ isError: true });
+
+    // With no voice connected yet, each line is over at once: the next one shows straight after it.
+    await query.tools.thinking!({});
+    await query.tools.reply!({ spoken: "A reminder app, then." });
+    expect(lastViewModel().interview.entries.map((e: { text: string }) => e.text)).toEqual([
+      "A tiny plant-watering app",
+      "Who waters the plants now? I'd guess you.",
+      "A reminder app, then.",
+    ]);
 
     query.emit({
       type: "stream_event",

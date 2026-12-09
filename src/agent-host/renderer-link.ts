@@ -9,6 +9,12 @@ export type RendererMessage =
   | { type: "mic"; change: MicChange }
   | { type: "settings"; change: Partial<VoiceSettings> }
   | { type: "deepgram-key"; key: string }
+  /** Esc: the agent stops speaking; work goes on. */
+  | { type: "hush" }
+  /** Shift-Esc or Stop: hush and halt the Interviewer's turn. */
+  | { type: "stop-turn" }
+  /** Mute for the agent's voice, apart from the mic's. */
+  | { type: "voice-mute"; muted: boolean }
   | { type: "show-projects" }
   | { type: "pick-project"; path: string }
   | { type: "add-folder" }
@@ -56,6 +62,12 @@ function act(engine: SessionEngine, message: RendererMessage): void {
       return engine.changeSettings(message.change);
     case "deepgram-key":
       return engine.setDeepgramKey(message.key);
+    case "hush":
+      return engine.hush();
+    case "stop-turn":
+      return engine.stopTurn();
+    case "voice-mute":
+      return engine.setVoiceMuted(message.muted);
     case "show-projects":
       return engine.showProjects();
     case "pick-project":
@@ -81,7 +93,7 @@ function act(engine: SessionEngine, message: RendererMessage): void {
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, frame, change, key, name, whatItIs } = message;
+  const { text, path, id, frame, change, key, name, whatItIs, muted } = message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
@@ -94,6 +106,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return isRecord(change) ? { type: "settings", change: change as Partial<VoiceSettings> } : undefined;
     case "deepgram-key":
       return typeof key === "string" ? { type: "deepgram-key", key } : undefined;
+    case "voice-mute":
+      return typeof muted === "boolean" ? { type: "voice-mute", muted } : undefined;
     case "pick-project":
       return typeof path === "string" ? { type: "pick-project", path } : undefined;
     case "open-session":
@@ -102,6 +116,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return typeof name === "string" && typeof whatItIs === "string"
         ? { type: "name-new-project", name, whatItIs }
         : undefined;
+    case "hush":
+    case "stop-turn":
     case "show-projects":
     case "add-folder":
     case "new-project":

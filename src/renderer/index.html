@@ -83,6 +83,22 @@
             Hold to talk
           </button>
         </div>
+        <div class="mic-bar" aria-label="The agent's voice">
+          <button type="button" id="voice-hush" title="Esc: the agent stops speaking; work goes on">
+            Hush
+          </button>
+          <button type="button" id="voice-stop" title="Shift-Esc: hush, and halt the agent's turn">
+            Stop
+          </button>
+          <button
+            type="button"
+            id="voice-mute"
+            aria-pressed="false"
+            title="Show the agent's lines without speaking them"
+          >
+            Mute voice
+          </button>
+        </div>
         <details class="voice-settings">
           <summary>Voice settings</summary>
           <form id="key-form" class="setting">

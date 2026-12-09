@@ -73,7 +73,31 @@ describe("agent host ↔ renderer link", () => {
       settings: { holdMs: 1_500, eotThreshold: 0.7, keyterms: [] },
       mic: { muted: false, mode: "open", holding: false, live: true },
       hasDeepgramKey: false,
+      speech: { muted: false, speaking: false },
     });
+  });
+
+  it("routes Hush, Stop and the voice's Mute from the renderer to the Session engine", async () => {
+    const { engine, fakes, rendererSide, nextMessages } = setUp();
+    await nextMessages(1);
+    rendererSide.postMessage({ type: "typed-turn", text: "hi" });
+    await nextMessages(2);
+    const interviewer = fakes.jobs.started[0]!;
+    interviewer.calls.ask({ spoken: "Who is it for?", tag: "useful", recommended: "Me", longForm: "" });
+    expect(engine.viewModel().voice.speech.speaking).toBe(true);
+    await nextMessages(3);
+
+    rendererSide.postMessage({ type: "hush" });
+    await nextMessages(4);
+    expect(fakes.speech.playing).toBeNull();
+
+    rendererSide.postMessage({ type: "stop-turn" });
+    await nextMessages(5);
+    expect(interviewer.interrupts).toBe(1);
+
+    rendererSide.postMessage({ type: "voice-mute", muted: true });
+    await nextMessages(6);
+    expect(engine.viewModel().voice.speech.muted).toBe(true);
   });
 
   it("passes mic audio from the renderer to speech-to-text", async () => {

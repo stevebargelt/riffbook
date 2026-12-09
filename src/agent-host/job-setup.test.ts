@@ -136,9 +136,10 @@ describe("a Job's plugins", () => {
 });
 
 describe("the voice contract", () => {
-  it("routes every question through ask, resolves with drop, and answers direct questions with reply first", () => {
+  it("routes every question through ask, resolves with drop, and answers direct questions behind the thinking cue", () => {
     expect(VOICE_CONTRACT).toContain("Every question for the owner goes through mcp__riff__ask");
     expect(VOICE_CONTRACT).toContain("mcp__riff__drop");
-    expect(VOICE_CONTRACT).toContain("call mcp__riff__reply FIRST");
+    expect(VOICE_CONTRACT).toContain("call mcp__riff__thinking FIRST");
+    expect(VOICE_CONTRACT).toContain("then call mcp__riff__reply");
   });
 });

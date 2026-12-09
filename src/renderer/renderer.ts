@@ -30,6 +30,9 @@ const micStart = byId<HTMLButtonElement>("mic-start");
 const micMute = byId<HTMLButtonElement>("mic-mute");
 const holdMode = byId<HTMLInputElement>("mic-hold-mode");
 const talkButton = byId<HTMLButtonElement>("mic-talk");
+const hushButton = byId<HTMLButtonElement>("voice-hush");
+const stopButton = byId<HTMLButtonElement>("voice-stop");
+const voiceMute = byId<HTMLButtonElement>("voice-mute");
 const keyForm = byId<HTMLFormElement>("key-form");
 const keyBox = byId<HTMLInputElement>("deepgram-key");
 const keyLabel = byId<HTMLLabelElement>("key-label");
@@ -179,8 +182,9 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   transcript.replaceChildren(
     ...screen.interview.entries.map((entry) => {
       const item = document.createElement("li");
-      item.className = `entry ${entry.speaker}`;
+      item.className = `entry ${entry.speaker}${entry.cut ? " cut" : ""}`;
       item.textContent = entry.text;
+      if (entry.cut) item.title = "You cut this line off here";
       return item;
     }),
   );
@@ -210,6 +214,10 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   holdMode.checked = mic.mode === "hold-to-talk";
   talkButton.hidden = mic.mode !== "hold-to-talk";
   talkButton.setAttribute("aria-pressed", String(mic.holding));
+  hushButton.disabled = !voice.speech.speaking;
+  stopButton.disabled = screen.session.readOnly;
+  voiceMute.setAttribute("aria-pressed", String(voice.speech.muted));
+  voiceMute.textContent = voice.speech.muted ? "Unmute voice" : "Mute voice";
   keyLabel.textContent = hasDeepgramKey ? "Deepgram key (saved)" : "Deepgram key";
   const editing = document.activeElement;
   if (editing !== holdBox) holdBox.value = String(settings.holdMs / 1000);
@@ -338,7 +346,15 @@ talkButton.addEventListener("pointerup", () => holding(false));
 talkButton.addEventListener("pointerleave", () => holding(false));
 const inTextField = (target: EventTarget | null) =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+hushButton.addEventListener("click", () => send({ type: "hush" }));
+stopButton.addEventListener("click", () => send({ type: "stop-turn" }));
+voiceMute.addEventListener("click", () => send({ type: "voice-mute", muted: !current?.voice.speech.muted }));
 window.addEventListener("keydown", (event) => {
+  // Esc hushes the agent and Shift-Esc stops its turn, wherever the focus is.
+  if (event.key === "Escape" && current?.screen.kind === "session") {
+    send({ type: event.shiftKey ? "stop-turn" : "hush" });
+    return;
+  }
   if (event.key === TALK_KEY && current?.voice.mic.mode === "hold-to-talk" && !inTextField(event.target)) {
     event.preventDefault();
     if (!event.repeat) holding(true);

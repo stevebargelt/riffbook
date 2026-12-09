@@ -134,7 +134,8 @@ export function realAdapters(): SessionAdapters {
     appData: fileAppData(appDataDir),
     turnEvents,
     keys,
-    speech: { speak: () => {}, stop: () => {} },
+    // Azure AI Speech is not connected yet: each line is shown, never spoken, and over at once.
+    speech: { speak: (_text, done) => done(), thinkingCue: () => {}, stop: () => 0 },
     // Jobs still run in the owner's home folder, with read-only tools, not in the Session's Project.
     jobs: sdkJobs({
       env: process.env,
