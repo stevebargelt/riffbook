@@ -1026,12 +1026,16 @@ describe("packaging the Mac app", () => {
 
   it("unpacks the Agent SDK and its darwin-arm64 claude binary from app.asar, and keeps the SDK out of the bundles", () => {
     expect(pkg.build.asar).toBe(true);
-    expect(pkg.build.asarUnpack).toEqual(
-      expect.arrayContaining([
-        "node_modules/@anthropic-ai/claude-agent-sdk/**",
-        "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
-      ]),
-    );
+    expect(pkg.build.asarUnpack).toEqual([
+      "node_modules/@anthropic-ai/claude-agent-sdk/**",
+      "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**",
+      // The sandbox runtime and what it loads: the next test reads why.
+      "node_modules/@anthropic-ai/sandbox-runtime/**",
+      "node_modules/@pondwader/socks5-server/**",
+      "node_modules/commander/**",
+      "node_modules/node-forge/**",
+      "node_modules/zod/**",
+    ]);
     const agentHost = readFileSync(path.join(outdir, "agent-host.js"), "utf8");
     expect(agentHost).toContain('require("@anthropic-ai/claude-agent-sdk")');
   });
@@ -1734,6 +1738,12 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
           "cli.js",
         ),
       );
+      // Nothing else the outside program is given (Node, its arguments, its folder, its
+      // environment, srt's rules) points inside the archive either.
+      const given = [run.command, ...run.args, run.options.cwd, ...Object.values(run.options.env)];
+      for (const value of [...given, JSON.stringify(run.settings)]) {
+        expect(value).not.toMatch(/[\\/]app\.asar[\\/]/);
+      }
     }
   });
 });
