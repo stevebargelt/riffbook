@@ -1,9 +1,18 @@
 // The real world a prototype's dev server runs in: each command in its own sandbox through the
 // `srt` command of `@anthropic-ai/sandbox-runtime` (Seatbelt on macOS), run by the owner's Node,
-// with a temp folder of its own, and a free port from the OS.
+// with a temp folder of its own, a watch on the prototype's folder, and a free port from the OS.
 
 import { spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import * as path from "node:path";
 import type { PrototypeServerWorld } from "./prototype-server";
@@ -90,6 +99,12 @@ export function sandboxWorld(options: { srt: string; temp: string }): PrototypeS
         onExit: (handler) => exits.push(handler),
         kill: () => child.kill("SIGTERM"),
       };
+    },
+    watch(folder, change) {
+      const watcher = watch(folder, { recursive: true }, (_event, file) => change(file));
+      // A watch that fails (its folder gone, say) only stops checking again.
+      watcher.on("error", () => watcher.close());
+      return { close: () => watcher.close() };
     },
     freePort: () =>
       new Promise((resolve, reject) => {

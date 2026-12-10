@@ -11,7 +11,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PACKAGE_REGISTRY, sandboxRules, type SandboxedProcess } from "./prototype-server";
 import { sandboxWorld } from "./sandbox";
 
@@ -135,4 +135,20 @@ describe("the sandbox a prototype's commands run in", () => {
     },
     60_000,
   );
+});
+
+describe("the watch on a prototype's folder", () => {
+  it("names each file that changes in it, in a folder within it too, relative to it", async () => {
+    const folder = tempDir("riffbook-watched-");
+    mkdirSync(path.join(folder, "src"));
+    const world = sandboxWorld({ srt, temp: tmpdir() });
+    const changed: Array<string | null> = [];
+    const watcher = world.watch(folder, (file) => changed.push(file));
+    try {
+      writeFileSync(path.join(folder, "src", "App.tsx"), 'const n: number = "x";\n');
+      await vi.waitFor(() => expect(changed).toContain(path.join("src", "App.tsx")));
+    } finally {
+      watcher.close();
+    }
+  });
 });

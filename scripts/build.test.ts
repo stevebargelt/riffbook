@@ -1707,6 +1707,7 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
       options: { cwd: string; env: Record<string, string> };
       settings: unknown;
       print(text: string): void;
+      exit(code: number): void;
       signals: string[];
     }> = [];
     const spawn = (
@@ -1715,6 +1716,7 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
       options: { cwd: string; env: Record<string, string> },
     ) => {
       const out: Array<(text: string) => void> = [];
+      const exits: Array<(code: number) => void> = [];
       const record = {
         command,
         args,
@@ -1722,6 +1724,7 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
         // The sandbox's rules, read now: the file goes when the command exits.
         settings: JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")),
         print: (text: string) => out.forEach((handler) => handler(text)),
+        exit: (code: number) => exits.forEach((handler) => handler(code)),
         signals: [] as string[],
       };
       spawned.push(record);
@@ -1732,14 +1735,16 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
           on: (_: string, handler: (text: string) => void) => out.push(handler),
         },
         stderr: { setEncoding: () => {}, on: () => {} },
-        on: () => {},
+        on: (event: string, handler: (code: number) => void) => {
+          if (event === "exit") exits.push(handler);
+        },
         kill: (signal: string) => record.signals.push(signal),
       };
     };
     return { spawned, module: { spawn } };
   }
 
-  it("runs Vite and tsc in the prototype's folder through the sandbox's srt, writing only there, and says when Vite answers", async () => {
+  it("runs Vite and tsc in the prototype's folder through the sandbox's srt, writing only there, says when Vite answers and checks TypeScript again when a file changes", async () => {
     const folder = tempDir("riffbook-prototype-");
     // Its packages already installed.
     mkdirSync(path.join(folder, "node_modules"));
@@ -1792,8 +1797,6 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     expect(tsc!.args.slice(tsc!.args.indexOf("--") + 1)).toEqual([
       path.join(folder, "node_modules", ".bin", "tsc"),
       "--noEmit",
-      "--watch",
-      "--preserveWatchOutput",
       "--pretty",
       "false",
     ]);
@@ -1808,20 +1811,31 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
       bounds: { x: 0, y: 0, width: 9, height: 9 },
     };
     vite!.print(`riffbook:pick ${JSON.stringify(element)}\n`);
+    const typeError = "src/App.tsx(2,7): error TS2322: Type 'string' is not assignable to type 'number'.";
+    tsc!.print(`${typeError}\n`);
+    tsc!.exit(1);
     expect(host.posts).toEqual([
       [{ type: PROTOTYPE_READY, id: 3, url }],
       [{ type: PROTOTYPE_ERROR, id: 3, message: "Runtime error:\nError: boom" }],
       [{ type: PROTOTYPE_PICK, id: 3, element }],
+      [{ type: PROTOTYPE_ERROR, id: 3, message: `TypeScript reports:\n${typeError}` }],
     ]);
 
+    // TypeScript 7's watch never checks again (#92): the main process watches the folder itself.
+    mkdirSync(path.join(folder, "src"));
+    writeFileSync(path.join(folder, "src", "App.tsx"), 'const n: number = "x";\n');
+    await vi.waitFor(() => expect(child.spawned).toHaveLength(3));
+    const again = child.spawned[2]!;
+    expect(again.args.slice(again.args.indexOf("--") + 2)).toEqual(["--noEmit", "--pretty", "false"]);
+
     host.emit("message", { type: PROTOTYPE_STOP, id: 3 });
-    expect([vite!.signals, tsc!.signals]).toEqual([["SIGTERM"], ["SIGTERM"]]);
+    expect([vite!.signals, again.signals]).toEqual([["SIGTERM"], ["SIGTERM"]]);
 
     // When the agent host exits, its prototypes' dev servers go with it.
     host.emit("message", { type: PROTOTYPE_START, id: 4, folder, PATH: pathWithNode() });
-    await vi.waitFor(() => expect(child.spawned).toHaveLength(4));
+    await vi.waitFor(() => expect(child.spawned).toHaveLength(5));
     host.emit("exit", 1);
-    expect(child.spawned.slice(2).map((run) => run.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
+    expect(child.spawned.slice(3).map((run) => run.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
   });
 
   it("the packaged main process runs the sandbox's srt unpacked beside app.asar, not the one inside it", async () => {

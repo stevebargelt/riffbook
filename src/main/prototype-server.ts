@@ -1,5 +1,5 @@
 // A prototype's dev server, which the main process runs: its packages installed, then Vite on a
-// port Riffbook picks with `tsc --noEmit --watch` beside it, each inside the sandbox
+// port Riffbook picks with `tsc --noEmit` beside it after each change, each inside the sandbox
 // (`@anthropic-ai/sandbox-runtime`: writes only to the prototype's folder, network only to an
 // allow-list). It reads what they print: the URL Vite answers at, the `riffbook:error` and
 // `riffbook:pick` lines Riffbook's Vite plugin prints, and `tsc`'s errors.
@@ -32,6 +32,11 @@ export interface PrototypeServerWorld {
     args: string[],
     options: { cwd: string; env: Record<string, string>; rules: SandboxRules },
   ): SandboxedProcess;
+  /**
+   * Watches `folder` and everything in it, calling `change` with the path, relative to `folder`, of
+   * each file that changes (or null when it cannot say which), until closed.
+   */
+  watch(folder: string, change: (file: string | null) => void): { close(): void };
   /** A free port on 127.0.0.1. */
   freePort(): Promise<number>;
   /** When `file` was last modified, in ms since the epoch, or `undefined` if it does not exist. */
@@ -71,11 +76,12 @@ const PICK_NAME_LIMIT = 500;
  * `npm` and `node` are; `HOME` is the owner's home folder, which the sandbox's `~` means;
  * `appData` is Riffbook's own, which holds the owner's keys and which the sandbox hides.
  * Installs the prototype's packages first, unless an install has finished since `package.json`
- * last changed; then runs Vite on a free port and `tsc --noEmit --watch` beside it. `ready` gets Vite's URL the
- * first time it prints it; `error` gets each build or runtime error the plugin reports, each round
- * of `tsc`'s errors, a failed install, Vite or `tsc` stopping on its own, and a command the sandbox
- * could not start at all. `stop` kills them
- * all, and no call comes after it.
+ * last changed; then runs Vite on a free port and, beside it, `tsc --noEmit` once and again after
+ * each change in the folder (outside `node_modules` and `.git`). `ready` gets Vite's URL the first
+ * time it prints it; `error` gets each build or runtime error the plugin reports, each check's
+ * errors (unless they are the last check's), a check that fails naming none, a failed install, Vite
+ * stopping on its own, and a command the sandbox could not start at all. `stop` kills them all and
+ * stops watching, and no call comes after it.
  */
 export function startPrototypeServer(
   world: PrototypeServerWorld,
@@ -84,6 +90,7 @@ export function startPrototypeServer(
 ): { stop(): void } {
   const { folder } = options;
   let stopped = false;
+  let stopWatching = () => {};
   const running = new Set<SandboxedProcess>();
   const env = {
     PATH: options.PATH,
@@ -151,18 +158,45 @@ export function startPrototypeServer(
       report(`The prototype's dev server stopped (exit code ${code}):\n${tail(viteOutput)}`),
     );
 
-    const tsc = run(bin("tsc"), ["--noEmit", "--watch", "--preserveWatchOutput", "--pretty", "false"], []);
-    let errors: string[] = [];
-    tsc.onOutput(
-      lines((line) => {
-        if (/Starting compilation|File change detected/.test(line)) errors = [];
-        else if (/Watching for file changes/.test(line)) {
-          if (errors.length) report(`TypeScript reports:\n${errors.join("\n")}`);
-          errors = [];
-        } else if (line.trim()) errors.push(line);
-      }),
-    );
-    tsc.onExit((code) => report(`TypeScript's watch stopped (exit code ${code}).`));
+    // TypeScript 7's `tsc --watch` never checks again after a file changes (#92), so Riffbook
+    // watches the folder and runs `tsc` once now and again after each change; changes made during
+    // a check make one more check after it. The same errors twice running are told once.
+    let checking = false;
+    let again = false;
+    let told = "";
+    const typecheck = () => {
+      if (stopped) return;
+      if (checking) {
+        again = true;
+        return;
+      }
+      checking = true;
+      const tsc = run(bin("tsc"), ["--noEmit", "--pretty", "false"], []);
+      const errors: string[] = [];
+      tsc.onOutput(
+        lines((line) => {
+          if (line.trim() && !/^Found \d+ errors?\b/.test(line)) errors.push(line);
+        }),
+      );
+      tsc.onExit((code) => {
+        checking = false;
+        if (code === null) return;
+        const message = errors.join("\n");
+        if (message && message !== told) report(`TypeScript reports:\n${message}`);
+        else if (!message && code !== 0)
+          report(`TypeScript could not check the prototype (exit code ${code}).`);
+        told = message;
+        if (again) {
+          again = false;
+          typecheck();
+        }
+      });
+    };
+    const watcher = world.watch(folder, (file) => {
+      if (file === null || !/^(node_modules|\.git)([\\/]|$)/.test(file)) typecheck();
+    });
+    stopWatching = () => watcher.close();
+    typecheck();
   };
   // The sandbox may fail to start a command at all (no temp folder for it, say): the Job hears why.
   serve().catch((cause: unknown) =>
@@ -174,6 +208,7 @@ export function startPrototypeServer(
   return {
     stop() {
       stopped = true;
+      stopWatching();
       for (const child of running) child.kill();
       running.clear();
     },

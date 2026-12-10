@@ -69,7 +69,7 @@ describe("the prototype's JSX source tags", () => {
 
   it("tags the app's .tsx and .jsx files, named from the prototype's root, and nothing in node_modules", () => {
     const plugin = riffbook({ report: () => {} });
-    plugin.configResolved({ root: "/proto" });
+    plugin.configResolved({ root: "/proto", logger: { error: () => {} } });
 
     expect(plugin.transform("export const A = () => <div />;", "/proto/src/A.tsx?v=1")?.code).toBe(
       'export const A = () => <div data-rb-loc="src/A.tsx:1:24" />;',
@@ -121,34 +121,48 @@ describe("the prototype's errors", () => {
     return page;
   }
 
-  it("sends a build error from the page to the dev server, which prints it on stdout for Riffbook", () => {
-    const { plugin, printed, listeners } = standInServer();
+  it("prints each build error Vite logs on stdout for Riffbook, with no page open, once for each file change", () => {
+    const { plugin, printed } = standInServer();
+    const logged: string[] = [];
+    const logger = { error: (msg: string, _options?: { error?: unknown }) => void logged.push(msg) };
+    plugin.configResolved({ root: "/proto", logger });
+    // As Vite 8 logs a module it cannot transform: before the page asks for it, then when it does.
+    const err = {
+      message: "Transform failed with 1 error:\n[PARSE_ERROR] Unexpected token.",
+      plugin: "vite:oxc",
+      id: "/proto/src/App.tsx",
+      loc: { file: "/proto/src/App.tsx", line: 2, column: 47 },
+      frame: "2 |   return <main>>",
+    };
+    logger.error("Pre-transform error: Transform failed with 1 error", { error: err });
+    logger.error("Internal server error: Transform failed with 1 error", { error: err });
+    // Something Vite logs with no cause is not a build error.
+    logger.error("ws error: closed");
+    // The owner fixes it, then breaks it the same way again.
+    plugin.watchChange();
+    logger.error("Internal server error: Transform failed with 1 error", {
+      error: { ...err, loc: undefined },
+    });
+    plugin.watchChange();
+    logger.error("Internal server error: Transform failed with 1 error", {
+      error: { ...err, loc: undefined },
+    });
+
+    // Vite still logs each itself.
+    expect(logged).toHaveLength(5);
+    const message = "[vite:oxc] Transform failed with 1 error:\n[PARSE_ERROR] Unexpected token.";
+    expect(printed.map((line) => JSON.parse(line.slice(ERROR_LINE.length + 1)))).toEqual([
+      { kind: "build", message: `${message}\n/proto/src/App.tsx:2:47\n2 |   return <main>>` },
+      { kind: "build", message: `${message}\n/proto/src/App.tsx\n2 |   return <main>>` },
+      { kind: "build", message: `${message}\n/proto/src/App.tsx\n2 |   return <main>>` },
+    ]);
+  });
+
+  it("leaves build errors to the dev server: the page sends none, so none is told twice", () => {
+    const { plugin } = standInServer();
     const page = runClient(plugin);
 
-    page.hotListeners.get("vite:error")!({
-      err: {
-        message: "Unexpected token",
-        plugin: "vite:react-babel",
-        loc: { file: "/proto/src/App.tsx", line: 3, column: 9 },
-        frame: "3 |   <main>>",
-      },
-    });
-    for (const { event, data } of page.sent) listeners.get(event)!(data);
-
-    expect(
-      printed.map((line) => [
-        line.slice(0, ERROR_LINE.length + 1),
-        JSON.parse(line.slice(ERROR_LINE.length + 1)),
-      ]),
-    ).toEqual([
-      [
-        "riffbook:error ",
-        {
-          kind: "build",
-          message: "[vite:react-babel] Unexpected token\n/proto/src/App.tsx:3:9\n3 |   <main>>",
-        },
-      ],
-    ]);
+    expect(page.hotListeners.has("vite:error")).toBe(false);
   });
 
   it("sends the page's uncaught errors and unhandled rejections the same way", () => {

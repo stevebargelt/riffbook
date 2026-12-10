@@ -3,9 +3,11 @@
 //
 // - It tags each HTML element in the app's JSX with where it is written, as
 //   `data-rb-loc="src/App.tsx:12:7"` (file, line, column), so a point at the page names its source.
-// - It forwards build and runtime errors over the HMR channel to the dev server, which prints each
-//   as one line on stdout, `riffbook:error {"kind":"build"|"runtime","message":"…"}`, for Riffbook
-//   to hand to the prototype's Job.
+// - It prints each build and runtime error as one line on the dev server's stdout,
+//   `riffbook:error {"kind":"build"|"runtime","message":"…"}`, for Riffbook to hand to the
+//   prototype's Job. A build error is one Vite logs with its cause (a module it cannot transform,
+//   on a page's request or a hot update), so it is reported whether or not a page is open; a
+//   runtime error is the page's, sent over the HMR channel.
 // - It injects the pick overlay. Riffbook turns pick mode on and off with a window message,
 //   `{ type: "riffbook:pick-mode", on }`. In pick mode the element under the pointer is outlined,
 //   and a click picks it instead of acting: the nearest element with a `data-rb-loc` tag (or the
@@ -37,18 +39,12 @@ export const PICK_HTML_LIMIT = 2000;
 const CLIENT_ID = "virtual:riffbook-client";
 const RESOLVED_CLIENT_ID = "\0" + CLIENT_ID;
 
-// Runs in the prototype's page: sends Vite's build errors and the page's uncaught errors to the dev server.
+// Runs in the prototype's page: sends the page's uncaught errors to the dev server, which reports
+// build errors itself.
 const CLIENT = `
 if (import.meta.hot) {
   const hot = import.meta.hot;
   const send = (kind, message) => hot.send(${JSON.stringify(ERROR_EVENT)}, { kind, message: String(message) });
-  hot.on("vite:error", (payload) => {
-    const err = (payload && payload.err) || {};
-    const where = err.loc ? err.loc.file + ":" + err.loc.line + ":" + err.loc.column : err.id;
-    send("build", [err.plugin ? "[" + err.plugin + "] " + err.message : err.message, where, err.frame]
-      .filter(Boolean)
-      .join("\\n"));
-  });
   window.addEventListener("error", (event) => {
     send("runtime", (event.error && event.error.stack) || event.message);
   });
@@ -152,6 +148,18 @@ if (import.meta.hot) {
  */
 export default function riffbook({ report = (line) => process.stdout.write(line + "\n") } = {}) {
   let root = process.cwd();
+  // The build error last reported, so one Vite logs twice for one change (as it pre-transforms the
+  // module, then on the page's request) is reported once; a file change clears it.
+  let lastBuild = null;
+  const buildError = (err) => {
+    const where = err.loc ? `${err.loc.file || err.id}:${err.loc.line}:${err.loc.column}` : err.id;
+    const message = [err.plugin ? `[${err.plugin}] ${err.message}` : err.message, where, err.frame]
+      .filter(Boolean)
+      .join("\n");
+    if (message === lastBuild) return;
+    lastBuild = message;
+    report(`${ERROR_LINE} ${JSON.stringify({ kind: "build", message })}`);
+  };
   return {
     name: "riffbook",
     apply: "serve",
@@ -159,6 +167,17 @@ export default function riffbook({ report = (line) => process.stdout.write(line 
     enforce: "pre",
     configResolved(config) {
       root = config.root;
+      // Every error Vite logs with its cause is a build error, reported from here: the page may
+      // not be open, or may never load far enough to hear of it.
+      const logger = config.logger;
+      const logError = logger.error;
+      logger.error = (msg, options) => {
+        logError.call(logger, msg, options);
+        if (options && options.error) buildError(options.error);
+      };
+    },
+    watchChange() {
+      lastBuild = null;
     },
     transform(code, id) {
       const file = id.split("?")[0];
