@@ -361,7 +361,7 @@ function conductorServer(calls: ConductorCalls) {
     ),
     tool(
       "stop_job",
-      "Stop the running background Job with this purpose, and the prototype with this purpose, which runs on after its Job finishes until stopped.",
+      "Stop the running background Job with this purpose. With by_owner true, also stop the prototype with this purpose, which runs on after its Job finishes until the owner stops it.",
       { purpose: z.string(), by_owner: byOwner },
       async (args) => answer(calls.stopJob({ purpose: args.purpose, byOwner: args.by_owner })),
     ),

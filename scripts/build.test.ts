@@ -972,8 +972,8 @@ describe("handing the renderer's port from process to process", () => {
         content: expect.stringContaining("The commits it brought in, newest first:\n- chore: later merge\n"),
       },
     });
-    // Stopping the Job stops its dev server.
-    await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
+    // The owner stopping it stops its dev server.
+    await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: true });
     expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_STOP)).toEqual([
       { type: PROTOTYPE_STOP, id: 1 },
     ]);
@@ -1056,7 +1056,7 @@ describe("handing the renderer's port from process to process", () => {
       purpose: "the watering screen",
       by_owner: false,
     });
-    await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: false });
+    await sdk.queries[1]!.tools.stop_job!({ purpose: "the watering screen", by_owner: true });
     await vi.waitFor(() => expect(existsSync(path.join(home, "git.log"))).toBe(true), { timeout: 10_000 });
     await new Promise((resolve) => setTimeout(resolve, 300));
 

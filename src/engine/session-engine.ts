@@ -281,8 +281,6 @@ interface PrototypeRecord {
   at: { path: string; branch: string } | null;
   /** The pull requests merged into `main`, read as its worktree is made from it: told with `at`. */
   pulls: Promise<string>;
-  /** Those pull requests once read, so a later Job is told where to write at once. */
-  pullsRead: string | null;
   /** The Job working on it now: null between rounds of work. */
   job: JobRecord | null;
   /** Running: false once the owner stopped it or left the Session. */
@@ -738,6 +736,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const stopPrototype = (sitting: Sitting, prototype: PrototypeRecord) => {
     if (!prototype.live) return;
     prototype.live = false;
+    // A Job still on it (an Interviewer's) writes to it no more: no save, no screenshot, no errors.
+    prototype.job = null;
     prototype.running.stop();
     sitting.prototypes = sitting.prototypes.filter((p) => p !== prototype);
     void releaseHeld(prototype.session, (t) => namesPrototype(prototype, t.held!));
@@ -747,8 +747,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   };
 
   /**
-   * Tells a prototype's Job where to write it, once its worktree is pushed: at once when it already
-   * is and the merged pull requests are read, so that it hears it before anything else.
+   * Tells a prototype's Job where to write it, once its worktree is pushed and the merged pull
+   * requests are read: right after its first turn when both already are, as a restarted Job's is.
    */
   const tellWhere = (record: SessionRecord, job: JobRecord) => {
     const { of: prototype } = job.prototype!;
@@ -765,10 +765,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           `${specContext(record)}\n\n${pulls}`,
       );
     };
-    if (prototype.pullsRead !== null) {
-      say(prototype.pullsRead);
-      job.prototype!.told = Promise.resolve();
-    } else job.prototype!.told = prototype.pulls.then(say);
+    // Never sooner than a microtask, so it follows the `/<skill>` turn its starter sends at once.
+    job.prototype!.told = prototype.pulls.then(say);
   };
 
   /**
@@ -792,11 +790,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       session: record,
       at: null,
       pulls,
-      pullsRead: null,
       job: null,
       live: true,
     } as PrototypeRecord;
-    void pulls.then((read) => (prototype.pullsRead = read));
     sitting.prototypes.push(prototype);
     prototype.running = prototypes.start(
       { purpose, projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) },
@@ -1031,7 +1027,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       async screenshot() {
         if (!job.prototype)
           return { ok: false, error: "Only a prototype's Job can take a screenshot of it." };
-        if (!live() || job.prototype.of.url === null)
+        if (!live() || !job.prototype.of.live || job.prototype.of.url === null)
           return {
             ok: false,
             error:
@@ -1270,7 +1266,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    * failure is told in the Job's Activity.
    */
   const savePrototype = (job: JobRecord) => {
-    job.prototype?.of.running.save().catch((error: unknown) => {
+    if (!job.prototype?.of.live) return;
+    job.prototype.of.running.save().catch((error: unknown) => {
       job.events.push(`Could not push the prototype: ${errorText(error)}`);
       changed();
     });
@@ -1696,10 +1693,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         const refused = routing();
         if (refused) return { ok: false, error: refused };
         const target = running(sitting).find((r) => r.role === "background" && isFor(r, purpose));
-        // A prototype runs on between its Jobs' rounds of work, until it is stopped by name (#105).
-        const prototype = target?.prototype?.of ?? prototypeRuns(sitting, purpose);
+        // A prototype runs on between its Jobs' rounds of work, until the owner stops it by name (#105).
+        const prototype = byOwner ? (target?.prototype?.of ?? prototypeRuns(sitting, purpose)) : undefined;
         if (!target && !prototype)
-          return { ok: false, error: `No background Job or prototype for "${purpose}" is running.` };
+          return {
+            ok: false,
+            error:
+              !byOwner && prototypeRuns(sitting, purpose)
+                ? `The prototype "${purpose}" stops only at the owner's word, and no Job works on it now.`
+                : `No background Job or prototype for "${purpose}" is running.`,
+          };
         if (target)
           end(
             sitting,
