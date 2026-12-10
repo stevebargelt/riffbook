@@ -306,6 +306,12 @@ const purposeWords = (purpose: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 const samePurpose = (a: string, b: string) => purposeWords(a) === purposeWords(b);
+/**
+ * A prototype's own folder in its Session's worktree: its purpose's words, joined by `-`. Each
+ * prototype running in a Session has a purpose of its own, so a folder of its own (#93); the same
+ * purpose, started again, finds the folder it wrote in.
+ */
+const prototypeFolder = (purpose: string) => purposeWords(purpose).replace(/ +/g, "-");
 
 const shortName = (skill: string) => skill.split(":").pop()!;
 
@@ -896,7 +902,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         interviewer: role === "interviewer",
         skills: [...playbook.skills],
         writesPrototypeOf: prototypeSkills.has(skill)
-          ? { projectPath: record.projectPath, sessionId: record.id }
+          ? { projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) }
           : null,
       },
       calls,
@@ -930,7 +936,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       // Its errors come after it is told where to write.
       let told: Promise<void> = Promise.resolve();
       const running = prototypes.start(
-        { purpose, projectPath: record.projectPath, sessionId: record.id },
+        { purpose, projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) },
         {
           folder(folderPath, branch) {
             if (!live()) return;

@@ -46,7 +46,7 @@ describe("a prototype Job's prototype", () => {
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
     expect(fakes.prototypes.running().map((p) => p.request)).toEqual([
-      { purpose: "the watering screen", projectPath: PLANTS, sessionId },
+      { purpose: "the watering screen", projectPath: PLANTS, sessionId, folder: "the-watering-screen" },
     ]);
   });
 
@@ -55,7 +55,11 @@ describe("a prototype Job's prototype", () => {
     conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
-    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf).toEqual({ projectPath: PLANTS, sessionId });
+    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf).toEqual({
+      projectPath: PLANTS,
+      sessionId,
+      folder: "the-watering-screen",
+    });
     expect(jobFor(RESEARCH).spec.writesPrototypeOf).toBeNull();
   });
 
@@ -65,7 +69,7 @@ describe("a prototype Job's prototype", () => {
 
     expect(jobFor(PROTOTYPE).spec).toMatchObject({
       interviewer: true,
-      writesPrototypeOf: { projectPath: PLANTS, sessionId },
+      writesPrototypeOf: { projectPath: PLANTS, sessionId, folder: "interview-the-owner" },
     });
   });
 
@@ -449,6 +453,47 @@ describe("several prototypes in the Web view", () => {
         .map((p) => p.purpose);
     return { ...it, watering: watering!, settings: settings!, shown };
   }
+
+  it("gives each its own folder in the Session's worktree, named for its purpose, its Job writing only there (#93)", () => {
+    const { watering, settings, fakes, sessionId } = twoPrototypes();
+
+    expect(watering.request).toEqual({
+      purpose: "the watering screen",
+      projectPath: PLANTS,
+      sessionId,
+      folder: "the-watering-screen",
+    });
+    expect(settings.request).toEqual({
+      purpose: "the settings screen",
+      projectPath: PLANTS,
+      sessionId,
+      folder: "the-settings-screen",
+    });
+    expect(fakes.jobs.running().flatMap((job) => job.spec.writesPrototypeOf ?? [])).toEqual([
+      { projectPath: PLANTS, sessionId, folder: "the-watering-screen" },
+      { projectPath: PLANTS, sessionId, folder: "the-settings-screen" },
+    ]);
+  });
+
+  it("runs both side by side as two tabs, each its own dev server (#93)", () => {
+    const { engine, watering, settings } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+
+    expect(session(engine).web.prototypes.map((p) => p.url)).toEqual([WATERING, SETTINGS]);
+    expect([watering.stopped, settings.stopped]).toEqual([false, false]);
+  });
+
+  it("names a prototype's folder for its purpose's words alone, so the same purpose finds the same folder (#93)", () => {
+    const { conductor, fakes } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "  The Watering   Screen!", byOwner: false });
+    conductor().startJob({ skill: PROTOTYPE, purpose: "Écran d'arrosage", byOwner: false });
+
+    expect(fakes.prototypes.running().map((p) => p.request.folder)).toEqual([
+      "the-watering-screen",
+      "écran-d-arrosage",
+    ]);
+  });
 
   it("lists each by its Job's purpose, oldest first, and shows the first", () => {
     const { engine, watering, settings } = twoPrototypes();

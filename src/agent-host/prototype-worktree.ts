@@ -1,6 +1,6 @@
 // A Session's prototype code: a git worktree of its Project, on its own branch, pushed with no PR
-// and never merged. The prototype itself is in the worktree's `prototype` folder, started from
-// Riffbook's prototype template.
+// and never merged. Each of the Session's prototypes is in a folder of its own in the worktree,
+// `prototypes/<folder>`, started from Riffbook's prototype template.
 
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
@@ -9,11 +9,11 @@ import type { PrototypeRequest } from "../engine/adapters";
 /** Runs git with `args` in `cwd`; resolves to its stdout, rejects with why it failed. */
 export type RunGit = (args: string[], cwd: string) => Promise<string>;
 
-/** Where a Session's prototype code lives, and the branch it is on. */
+/** Where one of a Session's prototypes lives: its Session's worktree, its folder there, its branch. */
 export interface PrototypeWorktree {
-  /** The worktree. */
+  /** The Session's worktree, which all its prototypes share. */
   path: string;
-  /** The prototype's folder in it, `<path>/prototype`: the one place its Job writes. */
+  /** The prototype's own folder in it, `<path>/prototypes/<folder>`: the one place its Job writes. */
   prototype: string;
   branch: string;
 }
@@ -21,8 +21,8 @@ export interface PrototypeWorktree {
 /** The commit that starts a prototype from Riffbook's template. */
 export const TEMPLATE_COMMIT = "chore: start the prototype from Riffbook's template";
 
-/** The prototype's folder in the worktree. */
-const PROTOTYPE_FOLDER = "prototype";
+/** The folder in the worktree that holds a folder for each prototype (#93). */
+const PROTOTYPES_FOLDER = "prototypes";
 
 /** The branch a prototype starts from, and is rebased onto when the owner says "pull in main". */
 const MAIN = "main";
@@ -70,8 +70,9 @@ export function takenSessionIds(
  * The Session's prototype worktree, `<worktreesDir>/<app>/riffbook-<session>` on branch
  * `riffbook/<session>`, where `<app>` is the Project's folder name. Made from `origin`'s `main`,
  * fetched just before, the first time (or from the branch, if it is already there), reused after
- * that, and pushed to the Project's `origin` with its upstream set. While it has no `prototype`
- * folder, the files of `templateDir` are copied there; while its branch has none, it is committed. Rejects with git's reason
+ * that, and pushed to the Project's `origin` with its upstream set. While it has no folder for this
+ * prototype, the files of `templateDir` are copied there; while its branch has none, it is
+ * committed. Another prototype's folder in the same worktree is left as it is. Rejects with git's reason
  * when a step fails, and, making no worktree, when `origin` has the branch but this clone has
  * neither it nor the worktree: an earlier Session's, which it never takes over (#78).
  */
@@ -117,19 +118,20 @@ export async function prototypeWorktree(
     );
   }
   if (!exists(worktree.prototype)) copyTemplate(templateDir, worktree.prototype);
-  // Committed while the branch has no `prototype` yet: also after a copy whose commit failed.
-  const committed = await git(["ls-tree", "--name-only", "HEAD", "--", PROTOTYPE_FOLDER], folder);
+  // Committed while the branch has no folder for it yet: also after a copy whose commit failed.
+  const own = inWorktree(worktree);
+  const committed = await git(["ls-tree", "--name-only", "HEAD", "--", own], folder);
   if (committed.trim() === "") {
-    await git(["add", "--", PROTOTYPE_FOLDER], folder);
+    await git(["add", "--", own], folder);
     // Riffbook's own commit, so the Project's commit hooks (a linter, say) do not judge it.
-    await git(["commit", "--no-verify", "-m", TEMPLATE_COMMIT], folder);
+    await git(["commit", "--no-verify", "-m", TEMPLATE_COMMIT, "--", own], folder);
   }
   await git(["push", "--set-upstream", "origin", branch], folder);
   return worktree;
 }
 
 /**
- * Commits everything its Job has written, changed or deleted in the worktree's `prototype` folder
+ * Commits everything its Job has written, changed or deleted in the prototype's own folder
  * (what the template's `.gitignore` leaves out aside), if anything, as Riffbook's own commit for
  * `purpose`, and pushes the branch to `origin`, so it also pushes what an earlier save could not.
  * Rejects with git's reason when a step fails.
@@ -177,17 +179,33 @@ export async function pullInMain(
   return lacked.split("\n").filter((subject) => subject.trim() !== "");
 }
 
-/** Commits everything its Job has written, changed or deleted in the `prototype` folder, if anything. */
+/**
+ * Commits everything its Job has written, changed or deleted in the prototype's own folder, if
+ * anything: another prototype's folder is its own Job's to commit.
+ */
 async function commitPrototype(git: RunGit, worktree: PrototypeWorktree, purpose: string): Promise<void> {
   const folder = worktree.path;
-  await git(["add", "--all", "--", PROTOTYPE_FOLDER], folder);
-  const staged = await git(["diff", "--cached", "--name-only", "--", PROTOTYPE_FOLDER], folder);
+  const own = inWorktree(worktree);
+  await git(["add", "--all", "--", own], folder);
+  const staged = await git(["diff", "--cached", "--name-only", "--", own], folder);
   if (staged.trim() !== "")
     // Riffbook's own commit, so the Project's commit hooks (a linter, say) do not judge it.
     await git(
-      ["commit", "--no-verify", "-m", `chore: ${oneLine(purpose)}, as the prototype's Job wrote it`],
+      [
+        "commit",
+        "--no-verify",
+        "-m",
+        `chore: ${oneLine(purpose)}, as the prototype's Job wrote it`,
+        "--",
+        own,
+      ],
       folder,
     );
+}
+
+/** The prototype's own folder, as git names it in the worktree: `prototypes/<folder>`. */
+function inWorktree(worktree: PrototypeWorktree): string {
+  return path.relative(worktree.path, worktree.prototype).split(path.sep).join("/");
 }
 
 function errorText(error: unknown): string {
@@ -224,16 +242,16 @@ function oneLine(text: string): string {
 
 /**
  * Where the Session's prototype worktree is (or will be), `<worktreesDir>/<app>/riffbook-<session>`,
- * the prototype's folder in it, and its branch.
+ * the prototype's own folder in it, `prototypes/<folder>`, and its branch.
  */
 export function prototypeWorktreeOf(
   worktreesDir: string,
-  of: Pick<PrototypeRequest, "projectPath" | "sessionId">,
+  of: Pick<PrototypeRequest, "projectPath" | "sessionId" | "folder">,
 ): PrototypeWorktree {
   const folder = path.join(worktreesDir, path.basename(of.projectPath), `riffbook-${of.sessionId}`);
   return {
     path: folder,
-    prototype: path.join(folder, PROTOTYPE_FOLDER),
+    prototype: path.join(folder, PROTOTYPES_FOLDER, of.folder),
     branch: `riffbook/${of.sessionId}`,
   };
 }
