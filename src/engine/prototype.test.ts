@@ -883,6 +883,59 @@ describe('"pull in main" (#37)', () => {
     ]);
   });
 
+  it("tells the Interviewer once for the whole request, however many prototypes run (#86)", () => {
+    const { fakes, conductor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the settings screen", byOwner: false });
+    const interviewer = fakes.jobs.running().find((job) => job.spec.interviewer)!;
+    const before = interviewer.turns.length;
+
+    conductor().pullInMain();
+
+    expect(interviewer.turns.slice(before)).toEqual([
+      'Riffbook: Riffbook is pulling `main` into the prototypes "the watering screen", "the settings screen" for the owner, and tells them how it went. ' +
+        "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
+    ]);
+  });
+
+  it("tells a prototype Interviewer only how its own pull went (#86)", async () => {
+    const { fakes, conductor } = setUp();
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
+    const interviewer = fakes.jobs.running().find((job) => job.spec.interviewer)!;
+    interviewer.calls.turnEnded();
+    const before = interviewer.turns.length;
+
+    conductor().pullInMain();
+    await settle();
+
+    expect(interviewer.turns.slice(before)).toEqual([
+      "Riffbook: the owner pulled in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
+        "Riffbook has told the owner; do not tell them to pull it in themselves.",
+    ]);
+  });
+
+  it("holds the outcome while the owner is talking, and says it as their turn ends (#86)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    jobFor(PROTOTYPE).calls.turnEnded();
+    const nothingNew =
+      '"the watering screen" already has everything on main, so there was nothing to pull in.';
+
+    conductor().pullInMain();
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    fakes.turnEvents.emit({ type: "Update", transcript: "and the colours" });
+    await settle();
+    expect(fakes.prototypes.running()[0]!.pulledIn).toBe(1);
+    expect(agentLines(engine)).not.toContain(nothingNew);
+
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "and the colours" });
+    expect(agentLines(engine)).not.toContain(nothingNew);
+    // The turn ends once the hold after Flux's end of turn runs out.
+    fakes.clock.advance(1_500);
+
+    expect(agentLines(engine)).toContain(nothingNew);
+  });
+
   it("still pulls once the Job is quiet when one turn's end also ended a turn sent during it (#77)", async () => {
     // The Agent SDK folds a turn sent while another runs into that one: both end with one result.
     const { engine, fakes, conductor, jobFor } = setUp();

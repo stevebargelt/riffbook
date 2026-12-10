@@ -1175,12 +1175,6 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    */
   const pullInMain = (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     job.events.push("Pulling in main");
-    // The Interviewer heard the owner's words too: Riffbook does this, so it must not.
-    if (sitting.interviewer && sitting.interviewer !== job)
-      sitting.interviewer.job.sendTurn(
-        `Riffbook: Riffbook is pulling \`main\` into the prototype "${job.purpose}" for the owner, and tells them how it went. ` +
-          "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
-      );
     changed();
     // Not while the Job writes: the owner's words that asked for it are a turn of the Job's too,
     // and a rebase takes the prototype folder away while it replays the branch.
@@ -1649,6 +1643,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (building.length === 0)
           return { ok: false, error: "No prototype is running, so there is no branch to pull main into." };
         decide(record, "Pull in main");
+        // The Interviewer heard the owner's words too: Riffbook does this, so it must not. Told
+        // once for the whole request; a prototype Interviewer is told how its own pull went instead.
+        const others = building.filter((r) => r !== sitting.interviewer).map((r) => `"${r.purpose}"`);
+        if (sitting.interviewer && others.length > 0)
+          sitting.interviewer.job.sendTurn(
+            `Riffbook: Riffbook is pulling \`main\` into the prototype${others.length > 1 ? "s" : ""} ${others.join(", ")} for the owner, and tells them how it went. ` +
+              "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
+          );
         for (const job of building) pullInMain(record, sitting, job);
         return done();
       },
