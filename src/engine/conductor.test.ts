@@ -766,6 +766,32 @@ describe("status and finished Jobs", () => {
     expect(conductor().stopJob({ purpose: "research: soil sensors", byOwner: false })).toEqual({ ok: true });
   });
 
+  it("drops the Skill's word however the purpose leads with it, and only the Job's own Skill's whole word (#95)", () => {
+    const { engine, conductor } = setUp();
+    for (const purpose of [
+      "Prototype the settings screen",
+      "prototype of the login page",
+      `${PROTOTYPE}: reminder screen`,
+      "Prototype onboarding",
+    ])
+      conductor().startJob({ skill: PROTOTYPE, purpose, byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "research-backed pricing", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "prototype for kids", byOwner: false });
+
+    expect(
+      session(engine)
+        .work.activity.filter((j) => j.role === "background")
+        .map((j) => j.purpose),
+    ).toEqual([
+      "the settings screen",
+      "the login page",
+      "reminder screen",
+      "onboarding",
+      "research-backed pricing",
+      "prototype for kids",
+    ]);
+  });
+
   it("announces a Job that finishes while the gap after the owner's turn is still open at once", () => {
     const { fakes, conductor, agentLines, hearAll } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });

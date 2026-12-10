@@ -316,17 +316,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const prototypeSkills = new Set(
     playbook.route.filter((s) => s.step === "Prototype").flatMap((s) => s.skills),
   );
-  /** A purpose led by a Skill's word ("prototype: settings screen", "research for soil sensors"). */
-  const skillLead = new RegExp(
-    `^(?:${playbook.skills.map((s) => escapeRegExp(shortName(s))).join("|")})\\s*(?:[:\\-–—]|\\s+for\\s)\\s*`,
-    "iu",
-  );
   /**
-   * A Job's name: its purpose without a leading Skill's word, which every line naming the Job
-   * already says (`prototype finished "settings screen"`).
+   * A Job's name: the purpose it was given without its own Skill's word in front ("prototype:
+   * settings screen", "Prototype the settings screen", "research for soil sensors"), which every
+   * line naming the Job already says (`prototype finished "settings screen"`). Another Skill's
+   * word, or one that only starts a word ("research-backed pricing"), is part of the purpose.
    */
-  const jobName = (purpose: string) => purpose.trim().replace(skillLead, "").trim();
-  const samePurpose = (a: string, b: string) => purposeWords(jobName(a)) === purposeWords(jobName(b));
+  const jobName = (skill: string, purpose: string) => {
+    const word = `(?:${escapeRegExp(skill)}|${escapeRegExp(shortName(skill))})`;
+    const lead = new RegExp(`^${word}(?:\\s*[:–—]\\s*|\\s+-\\s+|\\s+(?:for|of)\\s+|\\s+)`, "iu");
+    return purpose.trim().replace(lead, "").trim();
+  };
+  /** Whether `purpose` names this Job, with its Skill's word in front or not. */
+  const isFor = (job: JobRecord, purpose: string) =>
+    [purpose, job.skill === null ? purpose : jobName(job.skill, purpose)].some(
+      (p) => purposeWords(p) === purposeWords(job.purpose),
+    );
   const listeners = new Set<(viewModel: ViewModel) => void>();
   let questionSeq = 0;
   let jobSeq = 0;
@@ -657,7 +662,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /** The running prototype Job with this purpose, if there is one. */
   const prototypeRuns = (sitting: Sitting, purpose: string): JobRecord | undefined =>
-    running(sitting).find((r) => r.prototype && samePurpose(r.purpose, purpose));
+    running(sitting).find((r) => r.prototype && isFor(r, purpose));
   /** The running prototypes whose dev server answers, oldest first: the Web view's tabs. */
   const inWebView = (sitting: Sitting) => running(sitting).filter((r) => r.prototype?.url);
   /** The prototype the Web view shows: the owner's pick, or the oldest left once it stops. */
@@ -667,7 +672,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   };
   /** Shows the prototype whose Job has `purpose`, if the Web view has it; says whether it does. */
   const showPrototype = (sitting: Sitting, purpose: string): boolean => {
-    const tab = inWebView(sitting).find((r) => samePurpose(r.purpose, purpose));
+    const tab = inWebView(sitting).find((r) => isFor(r, purpose));
     if (!tab) return false;
     sitting.shownPrototype = tab.id;
     changed();
@@ -692,10 +697,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       job.prototype.ended();
       job.prototype.running.stop();
       // Its held Tickets wait on it no more, and a Ticket confirmed from now on is not held.
-      const { purpose } = job;
-      void releaseHeld(job.prototype.session, (t) => samePurpose(t.held!, purpose));
+      void releaseHeld(job.prototype.session, (t) => isFor(job, t.held!));
       sitting.confirms = sitting.confirms.map((c) =>
-        c.prototype !== null && samePurpose(c.prototype, purpose) ? { ...c, prototype: null } : c,
+        c.prototype !== null && isFor(job, c.prototype) ? { ...c, prototype: null } : c,
       );
     }
     const unheard = sitting.questions.some(
@@ -849,7 +853,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           return { ok: false, error: "A Ticket needs a title and a body." };
         const named = prototype?.trim() || null;
         const prototypesNow = running(sitting).filter((r) => r.prototype);
-        const area = named === null ? null : prototypesNow.find((r) => samePurpose(r.purpose, named));
+        const area = named === null ? null : prototypesNow.find((r) => isFor(r, named));
         if (area === undefined) {
           const list = prototypesNow.map((r) => `"${r.purpose}"`).join(", ") || "none";
           return {
@@ -1528,9 +1532,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (refused) return { ok: false, error: refused };
         if (!playbook.skills.includes(skill))
           return { ok: false, error: `${skill} is not a Skill the ${playbook.name} Playbook allows.` };
-        const name = jobName(purpose);
+        const name = jobName(skill, purpose);
         if (purposeWords(name) === "") return { ok: false, error: "A Job needs a stated purpose." };
-        const twin = running(sitting).find((r) => r.role !== "conductor" && samePurpose(r.purpose, name));
+        const twin = running(sitting).find((r) => r.role !== "conductor" && isFor(r, name));
         if (twin)
           return { ok: false, error: `A Job for "${twin.purpose}" is already running (${twin.skill}).` };
         const started = startJob(record, sitting, "background", skill, name);
@@ -1542,9 +1546,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (!live()) return gone;
         const refused = routing();
         if (refused) return { ok: false, error: refused };
-        const target = running(sitting).find(
-          (r) => r.role === "background" && samePurpose(r.purpose, purpose),
-        );
+        const target = running(sitting).find((r) => r.role === "background" && isFor(r, purpose));
         if (!target) return { ok: false, error: `No background Job for "${purpose}" is running.` };
         end(sitting, target, "stopped", byOwner ? "Stopped at the owner's word" : "Stopped by the Conductor");
         if (byOwner) decide(record, `Stop ${shortName(target.skill!)}: ${target.purpose}`);
