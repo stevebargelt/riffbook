@@ -280,7 +280,7 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
           .string()
           .nullable()
           .describe(
-            "The purpose of the running prototype Job whose area this Ticket is in (refused, naming them, if none runs with that purpose), or null. While that Job runs, the Ticket is filed held, without ready-for-agent, until it stops or the owner releases it.",
+            "The purpose of the running prototype whose area this Ticket is in (refused, naming them, if none runs with that purpose), or null. While that prototype runs, the Ticket is filed held, without ready-for-agent, until it stops or the owner releases it.",
           ),
       },
       async (args) => {
@@ -354,14 +354,14 @@ function conductorServer(calls: ConductorCalls) {
   const tools = [
     tool(
       "start_job",
-      'Start a background Job on one Skill the Playbook allows, with a short stated purpose that names what, not the Skill ("Deepgram end-of-turn latency", "settings screen"): Riffbook already says the Skill beside it. Refused if a running Job has the same purpose.',
+      'Start a background Job on one Skill the Playbook allows, with a short stated purpose that names what, not the Skill ("Deepgram end-of-turn latency", "settings screen"): Riffbook already says the Skill beside it. Refused if a running Job has the same purpose. A prototype Job with a running prototype\'s purpose works on that prototype again, in its folder.',
       { skill: z.string(), purpose: z.string(), by_owner: byOwner },
       async (args) =>
         answer(calls.startJob({ skill: args.skill, purpose: args.purpose, byOwner: args.by_owner })),
     ),
     tool(
       "stop_job",
-      "Stop the running background Job with this purpose.",
+      "Stop the running background Job with this purpose. With by_owner true, also stop the prototype with this purpose, which runs on after its Job finishes until the owner stops it.",
       { purpose: z.string(), by_owner: byOwner },
       async (args) => answer(calls.stopJob({ purpose: args.purpose, byOwner: args.by_owner })),
     ),
