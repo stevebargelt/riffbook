@@ -461,8 +461,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-.mic-bar,
-.voice-settings {
+.mic-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -472,9 +471,87 @@ body {
   color: var(--muted);
 }
 
+/*
+ * Voice settings: a pop-out over the foot of the Interview pane, as wide as the pane, so every
+ * field and Save fits and the transcript is not pushed up. Esc or × closes it.
+ */
 .voice-settings {
+  inset: auto auto 12px 12px;
+  width: calc(var(--interview-width) - 24px);
+  max-height: calc(100vh - 24px);
+  margin: 0;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.voice-settings[open] {
+  display: flex;
   flex-direction: column;
-  align-items: stretch;
+  gap: 12px;
+}
+
+.voice-settings::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dialog-head h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.dialog-head button {
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* A key's form: its label on a line of its own, then the field (or fields) and its Save. */
+.voice-settings form.setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.voice-settings form.setting label,
+#azure-key {
+  grid-column: 1 / -1;
+}
+
+.voice-settings .setting input {
+  min-width: 0;
+}
+
+/* A key set from a higher place: its field and Save are read-only, and look it. */
+.voice-settings .setting :disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.voice-settings label.setting input {
+  flex: 0 1 7em;
+}
+
+.voice-settings label.setting #keyterms {
+  flex: 1 1 0;
 }
 
 .mic-state.live {

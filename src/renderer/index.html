@@ -143,8 +143,21 @@
             Pick
           </button>
         </div>
-        <details class="voice-settings">
-          <summary>Voice settings</summary>
+        <div class="mic-bar">
+          <button
+            type="button"
+            id="voice-settings-open"
+            aria-haspopup="dialog"
+            aria-controls="voice-settings"
+          >
+            Voice settings
+          </button>
+        </div>
+        <dialog class="voice-settings" id="voice-settings" aria-labelledby="voice-settings-title">
+          <header class="dialog-head">
+            <h2 id="voice-settings-title">Voice settings</h2>
+            <button type="button" id="voice-settings-close" aria-label="Close Voice settings">×</button>
+          </header>
           <form id="key-form" class="setting">
             <label for="deepgram-key" id="key-label">Deepgram key</label>
             <input
@@ -181,7 +194,7 @@
           <label class="setting"
             >Keyterms (comma-separated) <input id="keyterms" type="text" placeholder="Riffbook, PWHL"
           /></label>
-        </details>
+        </dialog>
         <p class="chip" id="chip" hidden>
           <span id="chip-label"></span>
           <button type="button" id="chip-drop" aria-label="Take the pick off">×</button>
