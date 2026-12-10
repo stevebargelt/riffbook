@@ -155,6 +155,11 @@ describe("the voice contract", () => {
       'Never edit files, except in a prototype folder that a message starting "Riffbook:"',
     );
   });
+  it('leaves "pull in main" to Riffbook, never telling the owner to pull it in themselves (#86)', () => {
+    expect(VOICE_CONTRACT).toContain(
+      '"Pull in main" ("rebase the prototype on main") is done by Riffbook, not you, and Riffbook tells the owner how it went: do not reply to it, and never tell the owner to pull it in or run git themselves.',
+    );
+  });
 });
 
 describe("the Conductor's prompt", () => {

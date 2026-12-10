@@ -89,7 +89,8 @@ describe("a prototype Job's prototype", () => {
         "only that folder is yours to write in. You cannot run commands there, so only write its files; " +
         "Riffbook commits and pushes them at the end of each of your turns. " +
         "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
-        "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to.\n\n" +
+        "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to. " +
+        'When they say "pull in main", Riffbook pulls it in, not you, and tells you how it went in a message starting "Riffbook:": never tell the owner to pull it in or run git themselves.\n\n' +
         "The Session has no Spec yet.\n\n" +
         "The pull requests merged into `main`, newest first:\n" +
         "- #5 feat: watering log (https://github.com/owner/plants/pull/5)\n" +
@@ -808,7 +809,7 @@ describe('"pull in main" (#37)', () => {
     expect(agentLines(engine)).toContain('Pulled main into "the watering screen".');
   });
 
-  it("says so when main has nothing new, and leaves the Job untold (#77)", async () => {
+  it('says so when main has nothing new, never "Pulled", and tells the Job so (#77, #86)', async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     const prototype = fakes.prototypes.running()[0]!;
@@ -820,12 +821,66 @@ describe('"pull in main" (#37)', () => {
     await settle();
 
     expect(prototype.pulledIn).toBe(1);
-    expect(builder.turns).toHaveLength(before);
+    expect(builder.turns.slice(before)).toEqual([
+      "Riffbook: the owner pulled in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
+        "Riffbook has told the owner; do not tell them to pull it in themselves.",
+    ]);
     const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
-    expect(activity.events.slice(-2)).toEqual(["Pulling in main", "Pulled in main"]);
-    expect(agentLines(engine)).toContain(
+    expect(activity.events.slice(-2)).toEqual(["Pulling in main", "Nothing new on main"]);
+    expect(agentLines(engine)).toEqual([
+      '"the watering screen" already has everything on main, so there was nothing to pull in.',
+    ]);
+  });
+
+  it('answers each "pull in main" with its own outcome, even after the Interviewer has spoken (#86)', async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const prototype = fakes.prototypes.running()[0]!;
+    jobFor(PROTOTYPE).calls.turnEnded();
+    const interviewer = () => fakes.jobs.running().find((job) => job.spec.interviewer)!;
+    const said = () => agentLines(engine);
+
+    prototype.newOnMain = ["chore: later merge"];
+    engine.typedTurn("pull in main");
+    // The Interviewer answers the turn before the pull is done: the gap after it has closed.
+    interviewer().calls.reply("Sure.");
+    fakes.speech.finish();
+    conductor().pullInMain();
+    await settle();
+    jobFor(PROTOTYPE).calls.turnEnded();
+    jobFor(PROTOTYPE).calls.turnEnded();
+    await settle();
+    expect(prototype.pulledIn).toBe(1);
+    expect(said().at(-1)).toBe('Pulled main into "the watering screen".');
+
+    fakes.speech.finish();
+    prototype.newOnMain = [];
+    engine.typedTurn("pull in main");
+    expect(said().filter((line) => line === 'Pulled main into "the watering screen".')).toHaveLength(1);
+    conductor().pullInMain();
+    await settle();
+    jobFor(PROTOTYPE).calls.turnEnded();
+    jobFor(PROTOTYPE).calls.turnEnded();
+    await settle();
+    expect(prototype.pulledIn).toBe(2);
+    expect(said().at(-1)).toBe(
       '"the watering screen" already has everything on main, so there was nothing to pull in.',
     );
+    expect(said().filter((line) => line === 'Pulled main into "the watering screen".')).toHaveLength(1);
+  });
+
+  it("tells the Interviewer that Riffbook pulls in main, so it does not tell the owner to (#86)", async () => {
+    const { fakes, conductor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const interviewer = fakes.jobs.running().find((job) => job.spec.interviewer)!;
+    const before = interviewer.turns.length;
+
+    conductor().pullInMain();
+
+    expect(interviewer.turns.slice(before)).toEqual([
+      'Riffbook: Riffbook is pulling `main` into the prototype "the watering screen" for the owner, and tells them how it went. ' +
+        "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
+    ]);
   });
 
   it("still pulls once the Job is quiet when one turn's end also ended a turn sent during it (#77)", async () => {
@@ -907,7 +962,7 @@ describe('"pull in main" (#37)', () => {
     expect(prototype.pulledIn).toBe(1);
   });
 
-  it("says why when the rebase fails, and leaves the Job untold", async () => {
+  it("says why when the rebase fails, and tells the Job so (#86)", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     fakes.prototypes.running()[0]!.pullFailing = "main conflicts with the prototype's branch riffbook/s1";
@@ -918,7 +973,10 @@ describe('"pull in main" (#37)', () => {
     conductor().pullInMain();
     await settle();
 
-    expect(builder.turns).toHaveLength(before);
+    expect(builder.turns.slice(before)).toEqual([
+      "Riffbook: the owner asked to pull in `main`, and Riffbook could not, so your prototype's branch is as it was. " +
+        "Riffbook has told the owner; do not tell them to pull it in themselves. Why: main conflicts with the prototype's branch riffbook/s1",
+    ]);
     const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
     expect(activity.events).toContain(
       "Could not pull in main: main conflicts with the prototype's branch riffbook/s1",
