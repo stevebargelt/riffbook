@@ -130,9 +130,9 @@ describe("the Conductor", () => {
       ok: false,
       error: "The owner is still talking: route only at turn end.",
     });
-    expect(
-      conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false }),
-    ).toMatchObject({ ok: false });
+    expect(conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false })).toMatchObject({
+      ok: false,
+    });
     expect(conductor().pin({ skill: null, line: "" })).toMatchObject({ ok: false });
     expect(interviewers().map((job) => job.spec.skill)).toEqual([GRILLING]);
     expect(fakes.jobs.running()).toHaveLength(1);
@@ -491,8 +491,8 @@ describe("pins and the owner's overrides", () => {
     const { conductor, decisions } = setUp();
 
     conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
-    conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
-    conductor().stopJob({ purpose: "research: sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false });
+    conductor().stopJob({ purpose: "sensors", byOwner: false });
 
     expect(decisions()).toEqual([]);
   });
@@ -524,19 +524,19 @@ describe("overrides and pins by voice", () => {
 
   it('stops a Job on a spoken "stop the research", refused while the owner talks and heard once the hold runs out', () => {
     const { fakes, conductor, decisions } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false });
 
     fakes.turnEvents.emit({ type: "StartOfTurn" });
     fakes.turnEvents.emit({ type: "Update", transcript: "stop the research" });
-    expect(conductor().stopJob({ purpose: "research: sensors", byOwner: true })).toMatchObject({ ok: false });
+    expect(conductor().stopJob({ purpose: "sensors", byOwner: true })).toMatchObject({ ok: false });
     fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "Stop the research." });
     fakes.clock.advance(1_499);
     expect(lastTurn(fakes)).not.toContain("Stop the research");
     fakes.clock.advance(1);
 
     expect(lastTurn(fakes)).toMatch(/The owner's turn: Stop the research\.$/);
-    expect(conductor().stopJob({ purpose: "research: sensors", byOwner: true })).toEqual({ ok: true });
-    expect(decisions()).toEqual(["Stop research: research: sensors"]);
+    expect(conductor().stopJob({ purpose: "sensors", byOwner: true })).toEqual({ ok: true });
+    expect(decisions()).toEqual(["Stop research: sensors"]);
   });
 
   it('pins on a spoken "don\'t switch", and releases the pin on a spoken word too', () => {
@@ -562,9 +562,7 @@ describe("background Jobs", () => {
   it("starts one on an allowed Skill with its purpose, opened with the Skill, purpose and conversation, and feeds it later turns", () => {
     const { engine, fakes, conductor } = setUp();
 
-    expect(
-      conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false }),
-    ).toEqual({
+    expect(conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false })).toEqual({
       ok: true,
     });
     engine.typedTurn("Outdoor pots too");
@@ -572,29 +570,27 @@ describe("background Jobs", () => {
     const research = fakes.jobs.started[1]!;
     expect(research.spec).toEqual({
       skill: RESEARCH,
-      purpose: "research: soil sensors",
+      purpose: "soil sensors",
       interviewer: false,
       skills: DISCOVERY.skills,
       writesPrototypeOf: null,
     });
-    expect(research.turns[0]).toContain(`/${RESEARCH} research: soil sensors`);
+    expect(research.turns[0]).toContain(`/${RESEARCH} soil sensors`);
     expect(research.turns.at(-1)).toBe("Outdoor pots too");
     const job = session(engine).work.activity.find((j) => j.role === "background")!;
-    expect(job).toMatchObject({ skill: RESEARCH, purpose: "research: soil sensors", status: "running" });
-    expect(fakes.jobs.conductor().turns.at(-1)).toContain(
-      `Background Jobs: ${RESEARCH} for "research: soil sensors"`,
-    );
+    expect(job).toMatchObject({ skill: RESEARCH, purpose: "soil sensors", status: "running" });
+    expect(fakes.jobs.conductor().turns.at(-1)).toContain(`Background Jobs: ${RESEARCH} for "soil sensors"`);
   });
 
   it("refuses a Job whose purpose duplicates a running one, however it is cased or punctuated", () => {
     const { fakes, conductor } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
 
     expect(
       conductor().startJob({ skill: PROTOTYPE, purpose: "  Research:  soil SENSORS. ", byOwner: false }),
     ).toEqual({
       ok: false,
-      error: `A Job for "research: soil sensors" is already running (${RESEARCH}).`,
+      error: `A Job for "soil sensors" is already running (${RESEARCH}).`,
     });
     expect(
       conductor().startJob({ skill: RESEARCH, purpose: "Research - soil sensors", byOwner: false }),
@@ -614,10 +610,10 @@ describe("background Jobs", () => {
 
   it("allows the purpose again once the first Job has stopped", () => {
     const { conductor } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
-    conductor().stopJob({ purpose: "research: sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false });
+    conductor().stopJob({ purpose: "sensors", byOwner: false });
 
-    expect(conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false })).toEqual({
+    expect(conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false })).toEqual({
       ok: true,
     });
   });
@@ -633,7 +629,7 @@ describe("background Jobs", () => {
 
   it('stops one at the owner\'s word ("stop the research"): closed, its questions gone, shown in Activity and Decisions', () => {
     const { engine, fakes, conductor, decisions } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false });
     const research = fakes.jobs.started[1]!;
     research.calls.ask(question("Is a sensor in budget?"));
 
@@ -644,7 +640,7 @@ describe("background Jobs", () => {
     const job = session(engine).work.activity.find((j) => j.role === "background")!;
     expect(job.status).toBe("stopped");
     expect(job.events).toEqual(["Started", "Stopped at the owner's word"]);
-    expect(decisions()).toEqual(["Stop research: research: sensors"]);
+    expect(decisions()).toEqual(["Stop research: sensors"]);
   });
 
   it("never stops the Interviewer as a background Job", () => {
@@ -658,7 +654,7 @@ describe("background Jobs", () => {
 
   it("shows in Activity when a Job changes course because of something the owner said", () => {
     const { engine, fakes, conductor } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false });
 
     fakes.jobs.started[1]!.calls.changedCourse("looking at outdoor sensors now that pots are outside");
 
@@ -671,7 +667,7 @@ describe("background Jobs", () => {
 
   it("shows a failed background Job in Activity without telling the owner the Interviewer stopped", () => {
     const { engine, fakes, conductor } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "sensors", byOwner: false });
 
     fakes.jobs.started[1]!.calls.failed({ kind: "error", message: "rate limited" });
 
@@ -699,7 +695,7 @@ describe("background Jobs", () => {
 describe("status and finished Jobs", () => {
   it("gives every Job, the Interviewer too, the Playbook's allowed Skills", () => {
     const { fakes, conductor } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
     conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
 
     expect(fakes.jobs.started.map((job) => job.spec.skills)).toEqual([
@@ -714,7 +710,7 @@ describe("status and finished Jobs", () => {
     const grilling = fakes.jobs.started[0]!;
     grilling.calls.ask(question("Who waters them now?"));
     hearAll();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
     const research = fakes.jobs.started[1]!;
 
     research.calls.finished("Capacitive sensors last longest outdoors.");
@@ -733,22 +729,74 @@ describe("status and finished Jobs", () => {
     expect(fakes.speech.spoken).toEqual(agentLines());
     expect(agentLines()).toEqual([
       "Who waters them now?",
-      'research finished "research: soil sensors": Capacitive sensors last longest outdoors.',
+      'research finished "soil sensors": Capacitive sensors last longest outdoors.',
       "Indoor or outdoor?",
     ]);
     // Its purpose is free again.
-    expect(
-      conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false }),
-    ).toEqual({
+    expect(conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false })).toEqual({
       ok: true,
     });
   });
 
+  it("names a Job without its Skill's word, so what is shown and said never repeats it (#95)", () => {
+    const { engine, fakes, conductor, agentLines, decisions } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "prototype: settings screen", byOwner: true });
+    conductor().startJob({ skill: RESEARCH, purpose: "Research - soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "research for watering apps", byOwner: false });
+    fakes.prototypes.running()[0]!.calls.ready("http://127.0.0.1:51234/");
+
+    const names = session(engine)
+      .work.activity.filter((j) => j.role === "background")
+      .map((j) => j.purpose);
+    expect(names).toEqual(["settings screen", "soil sensors", "watering apps"]);
+    expect(session(engine).web.prototypes.map((p) => p.purpose)).toEqual(["settings screen"]);
+    expect(decisions()).toContain("Start prototype: settings screen");
+    // The Skill's word alone is no purpose; the same name with it is the same Job.
+    expect(conductor().startJob({ skill: RESEARCH, purpose: "research:", byOwner: false })).toEqual({
+      ok: false,
+      error: "A Job needs a stated purpose.",
+    });
+    expect(
+      conductor().startJob({ skill: PROTOTYPE, purpose: "settings screen", byOwner: false }),
+    ).toMatchObject({ ok: false });
+    expect(conductor().showPrototype({ purpose: "prototype: settings screen" })).toEqual({ ok: true });
+
+    fakes.jobs.started.find((j) => j.spec.skill === PROTOTYPE)!.calls.finished("It has a dark mode.");
+    expect(agentLines()).toEqual(['prototype finished "settings screen": It has a dark mode.']);
+    expect(conductor().stopJob({ purpose: "research: soil sensors", byOwner: false })).toEqual({ ok: true });
+  });
+
+  it("drops the Skill's word however the purpose leads with it, and only the Job's own Skill's whole word (#95)", () => {
+    const { engine, conductor } = setUp();
+    for (const purpose of [
+      "Prototype the settings screen",
+      "prototype of the login page",
+      `${PROTOTYPE}: reminder screen`,
+      "Prototype onboarding",
+    ])
+      conductor().startJob({ skill: PROTOTYPE, purpose, byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "research-backed pricing", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "prototype for kids", byOwner: false });
+
+    expect(
+      session(engine)
+        .work.activity.filter((j) => j.role === "background")
+        .map((j) => j.purpose),
+    ).toEqual([
+      "the settings screen",
+      "the login page",
+      "reminder screen",
+      "onboarding",
+      "research-backed pricing",
+      "prototype for kids",
+    ]);
+  });
+
   it("announces a Job that finishes while the gap after the owner's turn is still open at once", () => {
     const { fakes, conductor, agentLines, hearAll } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
-    expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
+    expect(agentLines()).toEqual(['research finished "soil sensors": Capacitive ones.']);
     expect(fakes.speech.spoken).toEqual(agentLines());
 
     // The gap stays open for the Interviewer's question, said once the finding has been heard.
@@ -767,7 +815,7 @@ describe("status and finished Jobs", () => {
   it('answers "How\'s it going?" with where the Interviewer and every background Job stand, having announced a finished one once', () => {
     const { engine, fakes, conductor, agentLines, hearAll } = setUp();
     conductor().pin({ skill: null, line: "" });
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
     conductor().startJob({ skill: PROTOTYPE, purpose: "sketch the reminder screen", byOwner: false });
     fakes.jobs.started.at(-1)!.calls.ask(question("Show the plant's photo?"));
     hearAll();
@@ -780,7 +828,7 @@ describe("status and finished Jobs", () => {
     hearAll();
     expect(fakes.speech.spoken.at(-1)).toBe(agentLines().at(-1));
     expect(agentLines().at(-1)).toBe(
-      'grilling is interviewing you, pinned. Running: prototype for "sketch the reminder screen". Finished: research for "research: soil sensors".',
+      'grilling is interviewing you, pinned. Running: prototype for "sketch the reminder screen". Finished: research for "soil sensors".',
     );
     engine.typedTurn("Good");
     expect(agentLines().filter((line) => line.startsWith("research finished"))).toHaveLength(1);
@@ -788,7 +836,7 @@ describe("status and finished Jobs", () => {
 
   it("announces a Job that finished after the gap closed before the status, so its finding is still said", () => {
     const { engine, fakes, conductor, agentLines, hearAll } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
     fakes.jobs.started[0]!.calls.ask(question("Who waters them now?"));
     hearAll();
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
@@ -796,8 +844,8 @@ describe("status and finished Jobs", () => {
     expect(conductor().status()).toEqual({ ok: true });
     hearAll();
     expect(agentLines().slice(-2)).toEqual([
-      'research finished "research: soil sensors": Capacitive ones.',
-      'grilling is interviewing you. Nothing is running in the background. Finished: research for "research: soil sensors".',
+      'research finished "soil sensors": Capacitive ones.',
+      'grilling is interviewing you. Nothing is running in the background. Finished: research for "soil sensors".',
     ]);
     engine.typedTurn("Good");
     expect(agentLines().filter((line) => line.startsWith("research finished"))).toHaveLength(1);
@@ -805,25 +853,25 @@ describe("status and finished Jobs", () => {
 
   it("keeps a finished Job's line for the next gap when the owner has started talking again", () => {
     const { engine, fakes, conductor, agentLines } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
     fakes.turnEvents.emit({ type: "StartOfTurn" });
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
     expect(agentLines()).toEqual([]);
 
     engine.typedTurn("Just me");
-    expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
+    expect(agentLines()).toEqual(['research finished "soil sensors": Capacitive ones.']);
   });
 
   it("keeps a finished Job's line while a spoken turn's hold runs, and says it when that turn ends", () => {
     const { fakes, conductor, agentLines } = setUp();
-    conductor().startJob({ skill: RESEARCH, purpose: "research: soil sensors", byOwner: false });
+    conductor().startJob({ skill: RESEARCH, purpose: "soil sensors", byOwner: false });
     fakes.turnEvents.emit({ type: "StartOfTurn" });
     fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "Just me" });
     fakes.jobs.started[1]!.calls.finished("Capacitive ones.");
     expect(agentLines()).toEqual([]);
 
     fakes.clock.advance(1_500);
-    expect(agentLines()).toEqual(['research finished "research: soil sensors": Capacitive ones.']);
+    expect(agentLines()).toEqual(['research finished "soil sensors": Capacitive ones.']);
   });
 
   it("leaves the gap's question to the Interviewer: a suggestion queued while the gap is open is not asked ahead of it", () => {
