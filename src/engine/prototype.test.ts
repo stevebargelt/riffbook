@@ -822,7 +822,7 @@ describe('"pull in main" (#37)', () => {
 
     expect(prototype.pulledIn).toBe(1);
     expect(builder.turns.slice(before)).toEqual([
-      "Riffbook: the owner pulled in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
+      "Riffbook: the owner asked to pull in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
         "Riffbook has told the owner; do not tell them to pull it in themselves.",
     ]);
     const activity = session(engine).work.activity.find((j) => j.purpose === "the watering screen")!;
@@ -909,7 +909,7 @@ describe('"pull in main" (#37)', () => {
     await settle();
 
     expect(interviewer.turns.slice(before)).toEqual([
-      "Riffbook: the owner pulled in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
+      "Riffbook: the owner asked to pull in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
         "Riffbook has told the owner; do not tell them to pull it in themselves.",
     ]);
   });
@@ -932,6 +932,41 @@ describe('"pull in main" (#37)', () => {
     expect(agentLines(engine)).not.toContain(nothingNew);
     // The turn ends once the hold after Flux's end of turn runs out.
     fakes.clock.advance(1_500);
+
+    expect(agentLines(engine)).toContain(nothingNew);
+  });
+
+  it("says a held outcome when a turn ends with no words, not at the owner's next turn (#86)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    jobFor(PROTOTYPE).calls.turnEnded();
+    const nothingNew =
+      '"the watering screen" already has everything on main, so there was nothing to pull in.';
+
+    conductor().pullInMain();
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    await settle();
+    expect(agentLines(engine)).not.toContain(nothingNew);
+
+    // A cough: Flux ends the turn with no words, so it is no turn of the owner's.
+    fakes.turnEvents.emit({ type: "EndOfTurn", transcript: "" });
+
+    expect(agentLines(engine)).toContain(nothingNew);
+  });
+
+  it("says a held outcome when the owner mutes mid-turn before saying a word (#86)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    jobFor(PROTOTYPE).calls.turnEnded();
+    const nothingNew =
+      '"the watering screen" already has everything on main, so there was nothing to pull in.';
+
+    conductor().pullInMain();
+    fakes.turnEvents.emit({ type: "StartOfTurn" });
+    await settle();
+    expect(agentLines(engine)).not.toContain(nothingNew);
+
+    engine.setMic({ muted: true });
 
     expect(agentLines(engine)).toContain(nothingNew);
   });

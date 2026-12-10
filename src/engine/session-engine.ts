@@ -229,6 +229,8 @@ interface Sitting {
   owed: boolean;
   /** Finished background Jobs' lines, said once at the next gap. */
   unsaid: string[];
+  /** "Pull in main" outcomes held while the owner talks, said once they are quiet. */
+  pulled: string[];
   /** The id of the Conductor's queued suggestion to switch away from the pinned Interviewer. */
   suggestion: string | null;
   /** The Conductor has made its one suggestion during this pin. */
@@ -338,6 +340,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     announcement: null,
     owed: false,
     unsaid: [],
+    pulled: [],
     suggestion: null,
     suggested: false,
     playing: null,
@@ -1190,7 +1193,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         job.events.push("Nothing new on main");
         outcome = `"${job.purpose}" already has everything on main, so there was nothing to pull in.`;
         told =
-          "Riffbook: the owner pulled in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
+          "Riffbook: the owner asked to pull in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
           "Riffbook has told the owner; do not tell them to pull it in themselves.";
       } else {
         job.events.push("Pulled in main");
@@ -1212,10 +1215,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (openSitting(record) === sitting) {
       // The owner asked for it and is waiting on it: said now, not held for the gap after their
       // next turn (by then a later "pull in main" would seem to answer with this one's outcome).
-      if (!midTurn && liveWords() === "") utter(record, sitting, outcome);
-      else sitting.unsaid.push(outcome);
+      sitting.pulled.push(outcome);
+      sayPulled(record, sitting);
     }
     changed();
+  };
+
+  /**
+   * Each "pull in main" outcome not yet said, said as soon as the owner is quiet: at once, or as
+   * their turn ends, with words or without.
+   */
+  const sayPulled = (record: SessionRecord, sitting: Sitting) => {
+    if (midTurn || liveWords() !== "") return;
+    for (const line of sitting.pulled.splice(0)) utter(record, sitting, line);
   };
 
   /** The prototype's worktree is pushed on `branch`: kept in the record, and linked from the Spec. */
@@ -1715,6 +1727,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     sitting.notice = null;
     sitting.owed = true;
     sitting.halted = false;
+    sayPulled(record, sitting);
     sayFinished(record, sitting);
     askNext(record, sitting);
     // The Jobs never saw the Conductor's suggestion, so a "yes" to it must not accept one of theirs.
@@ -1812,6 +1825,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             endSpokenTurn("");
             changed();
           }, settings.holdMs);
+        // A turn of no words (a cough) ends no turn, but the owner is quiet again.
+        else sayPulled(open.record, open.sitting);
         changed();
         return;
       }
@@ -1977,6 +1992,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           turnEvents.forceEndTurn();
           endSpokenTurn(speaking);
         }
+        const open = talking();
+        if (open) sayPulled(open.record, open.sitting);
       }
       changed();
     },
