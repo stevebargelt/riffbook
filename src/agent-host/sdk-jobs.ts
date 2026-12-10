@@ -34,7 +34,7 @@ export interface JobWorld {
   claudeExecutable: string | undefined;
   /** The folder Jobs run in. */
   cwd: string;
-  /** The folder of every Session's prototype worktree: a prototype Job may write only in its own Session's `prototype` folder there. */
+  /** The folder of every Session's prototype worktree: a prototype Job may write only in its own prototype's folder there. */
   prototypesDir: string;
   /** Folders no Job's file tools may read or write: where the owner's keys are. */
   hiddenDirs: string[];
@@ -100,7 +100,7 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
   const plugin = spec.skill.split(":")[0]!;
   if (missingJobPlugins(installedPlugins).includes(plugin))
     throw new Error(`the ${plugin} plugin is not installed in Claude Code, so it cannot run ${spec.skill}`);
-  // A prototype Job may write only in its Session's prototype folder, in the Session's worktree.
+  // A prototype Job may write only in its own prototype's folder, in the Session's worktree (#93).
   // A permission rule's `//` prefix makes its path absolute.
   const folder =
     spec.writesPrototypeOf && prototypeWorktreeOf(world.prototypesDir, spec.writesPrototypeOf).prototype;

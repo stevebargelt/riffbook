@@ -46,7 +46,7 @@ describe("a prototype Job's prototype", () => {
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
     expect(fakes.prototypes.running().map((p) => p.request)).toEqual([
-      { purpose: "the watering screen", projectPath: PLANTS, sessionId },
+      { purpose: "the watering screen", projectPath: PLANTS, sessionId, folder: "the-watering-screen" },
     ]);
   });
 
@@ -55,7 +55,11 @@ describe("a prototype Job's prototype", () => {
     conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
-    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf).toEqual({ projectPath: PLANTS, sessionId });
+    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf).toEqual({
+      projectPath: PLANTS,
+      sessionId,
+      folder: "the-watering-screen",
+    });
     expect(jobFor(RESEARCH).spec.writesPrototypeOf).toBeNull();
   });
 
@@ -65,7 +69,7 @@ describe("a prototype Job's prototype", () => {
 
     expect(jobFor(PROTOTYPE).spec).toMatchObject({
       interviewer: true,
-      writesPrototypeOf: { projectPath: PLANTS, sessionId },
+      writesPrototypeOf: { projectPath: PLANTS, sessionId, folder: "interview-the-owner" },
     });
   });
 
@@ -449,6 +453,116 @@ describe("several prototypes in the Web view", () => {
         .map((p) => p.purpose);
     return { ...it, watering: watering!, settings: settings!, shown };
   }
+
+  it("gives each its own folder in the Session's worktree, named for its purpose, its Job writing only there (#93)", () => {
+    const { watering, settings, fakes, sessionId } = twoPrototypes();
+
+    expect(watering.request).toEqual({
+      purpose: "the watering screen",
+      projectPath: PLANTS,
+      sessionId,
+      folder: "the-watering-screen",
+    });
+    expect(settings.request).toEqual({
+      purpose: "the settings screen",
+      projectPath: PLANTS,
+      sessionId,
+      folder: "the-settings-screen",
+    });
+    expect(fakes.jobs.running().flatMap((job) => job.spec.writesPrototypeOf ?? [])).toEqual([
+      { projectPath: PLANTS, sessionId, folder: "the-watering-screen" },
+      { projectPath: PLANTS, sessionId, folder: "the-settings-screen" },
+    ]);
+  });
+
+  it("runs both side by side as two tabs, each its own dev server (#93)", () => {
+    const { engine, watering, settings } = twoPrototypes();
+    watering.calls.ready(WATERING);
+    settings.calls.ready(SETTINGS);
+
+    expect(session(engine).web.prototypes.map((p) => p.url)).toEqual([WATERING, SETTINGS]);
+    expect([watering.stopped, settings.stopped]).toEqual([false, false]);
+  });
+
+  it("pulls in main for neither until both Jobs have ended their turns, since one's rebase replays the other's folder too (#93)", async () => {
+    const { conductor, fakes, watering, settings } = twoPrototypes();
+    const [wateringJob, settingsJob] = fakes.jobs.running().filter((job) => job.spec.skill === PROTOTYPE);
+    wateringJob!.calls.turnEnded();
+
+    expect(conductor().pullInMain()).toEqual({ ok: true });
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([0, 0]);
+
+    settingsJob!.calls.turnEnded();
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([1, 1]);
+  });
+
+  it("waits again for a Job that starts writing while the other one finishes, before pulling in main for both (#93)", async () => {
+    const { conductor, fakes, watering, settings } = twoPrototypes();
+    const [wateringJob, settingsJob] = fakes.jobs.running().filter((job) => job.spec.skill === PROTOTYPE);
+    wateringJob!.calls.turnEnded();
+    expect(conductor().pullInMain()).toEqual({ ok: true });
+    await settle();
+
+    // The watering screen's Job is told of an error, and writes again, before the settings one ends its turn.
+    watering.calls.error("Cannot find module './Gauge'");
+    await settle();
+    settingsJob!.calls.turnEnded();
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([0, 0]);
+
+    wateringJob!.calls.turnEnded();
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([1, 1]);
+  });
+
+  it("refuses a second prototype whose folder would be the first one's, so neither writes over the other (#93)", () => {
+    const { conductor, fakes } = setUp();
+    const long = `the ${"very ".repeat(20)}long`;
+    conductor().startJob({ skill: PROTOTYPE, purpose: `${long} watering screen`, byOwner: false });
+    conductor().startJob({ skill: PROTOTYPE, purpose: "\u00c9cran d'arrosage", byOwner: false });
+
+    expect(
+      conductor().startJob({ skill: PROTOTYPE, purpose: `${long} settings screen`, byOwner: false }),
+    ).toEqual({
+      ok: false,
+      error: `The prototype for "${long} watering screen" already runs in the folder prototypes/the-${"very-".repeat(11)}v: give this one a purpose whose first words differ.`,
+    });
+    // The same words with its É written as E and a combining accent, as macOS may hand it on.
+    expect(
+      conductor().startJob({ skill: PROTOTYPE, purpose: "E\u0301cran d'arrosage", byOwner: false }),
+    ).toEqual({
+      ok: false,
+      error: `A Job for "\u00c9cran d'arrosage" is already running (${PROTOTYPE}).`,
+    });
+    expect(fakes.prototypes.running().map((p) => p.request.folder)).toEqual([
+      `the-${"very-".repeat(11)}v`,
+      "écran-d-arrosage",
+    ]);
+  });
+
+  it("names a prototype's folder for its purpose's words alone, so the same purpose finds the same folder (#93)", () => {
+    const { conductor, fakes } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "  The Watering   Screen!", byOwner: false });
+    // Its É written as E and a combining accent, as macOS may hand it on.
+    conductor().startJob({ skill: PROTOTYPE, purpose: "Écran d'arrosage", byOwner: false });
+
+    expect(fakes.prototypes.running().map((p) => p.request.folder)).toEqual([
+      "the-watering-screen",
+      "écran-d-arrosage",
+    ]);
+  });
+
+  it("keeps a long purpose's folder name to 60 characters, under the 255 bytes macOS allows a name (#93)", () => {
+    const { conductor, fakes, jobFor } = setUp();
+    const purpose = `the ${"very ".repeat(20)}long settings screen`;
+    conductor().startJob({ skill: PROTOTYPE, purpose, byOwner: false });
+
+    const folder = fakes.prototypes.running()[0]!.request.folder;
+    expect(folder).toBe(`the-${"very-".repeat(11)}v`);
+    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf?.folder).toBe(folder);
+  });
 
   it("lists each by its Job's purpose, oldest first, and shows the first", () => {
     const { engine, watering, settings } = twoPrototypes();
