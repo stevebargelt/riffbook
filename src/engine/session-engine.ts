@@ -305,9 +305,10 @@ const purposeWords = (purpose: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
-const samePurpose = (a: string, b: string) => purposeWords(a) === purposeWords(b);
 
 const shortName = (skill: string) => skill.split(":").pop()!;
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function createSessionEngine(adapters: SessionAdapters, playbook: Playbook): SessionEngine {
   const { clock, jobs, projects, appData, turnEvents, keys, speech, prototypes } = adapters;
@@ -315,6 +316,17 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const prototypeSkills = new Set(
     playbook.route.filter((s) => s.step === "Prototype").flatMap((s) => s.skills),
   );
+  /** A purpose led by a Skill's word ("prototype: settings screen", "research for soil sensors"). */
+  const skillLead = new RegExp(
+    `^(?:${playbook.skills.map((s) => escapeRegExp(shortName(s))).join("|")})\\s*(?:[:\\-–—]|\\s+for\\s)\\s*`,
+    "iu",
+  );
+  /**
+   * A Job's name: its purpose without a leading Skill's word, which every line naming the Job
+   * already says (`prototype finished "settings screen"`).
+   */
+  const jobName = (purpose: string) => purpose.trim().replace(skillLead, "").trim();
+  const samePurpose = (a: string, b: string) => purposeWords(jobName(a)) === purposeWords(jobName(b));
   const listeners = new Set<(viewModel: ViewModel) => void>();
   let questionSeq = 0;
   let jobSeq = 0;
@@ -1516,15 +1528,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (refused) return { ok: false, error: refused };
         if (!playbook.skills.includes(skill))
           return { ok: false, error: `${skill} is not a Skill the ${playbook.name} Playbook allows.` };
-        if (purposeWords(purpose) === "") return { ok: false, error: "A Job needs a stated purpose." };
-        const twin = running(sitting).find((r) => r.role !== "conductor" && samePurpose(r.purpose, purpose));
+        const name = jobName(purpose);
+        if (purposeWords(name) === "") return { ok: false, error: "A Job needs a stated purpose." };
+        const twin = running(sitting).find((r) => r.role !== "conductor" && samePurpose(r.purpose, name));
         if (twin)
           return { ok: false, error: `A Job for "${twin.purpose}" is already running (${twin.skill}).` };
-        const started = startJob(record, sitting, "background", skill, purpose.trim());
-        started.job.sendTurn(
-          `/${skill} ${purpose.trim()}\n\nThe conversation so far:\n${transcript(record)}`,
-        );
-        if (byOwner) decide(record, `Start ${shortName(skill)}: ${purpose.trim()}`);
+        const started = startJob(record, sitting, "background", skill, name);
+        started.job.sendTurn(`/${skill} ${name}\n\nThe conversation so far:\n${transcript(record)}`);
+        if (byOwner) decide(record, `Start ${shortName(skill)}: ${name}`);
         return done();
       },
       stopJob({ purpose, byOwner }) {
