@@ -107,7 +107,8 @@ CI runs it only against a stand-in `gh`. To check it, sign in to GitHub (`gh aut
 
 ```sh
 pnpm test       # the Session engine, Job setup, the Flux, Azure Speech and GitHub issue adapters, the prototype template's Vite plugin, the prototype's dev server, the Web view and the app's wiring (Vitest)
-pnpm check      # everything CI runs: typecheck, format check, tests, build
+pnpm check      # everything CI runs: typecheck, lint, format check, tests, build
+pnpm lint       # ESLint, no warnings allowed
 pnpm format     # fix formatting (Prettier)
 ```
 

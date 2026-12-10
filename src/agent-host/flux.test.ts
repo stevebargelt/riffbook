@@ -51,7 +51,7 @@ function setUp(options: { key?: string } = { key: "dg-key" }) {
 
 const frame = () => new ArrayBuffer(2_560);
 const json = (sent: Array<string | ArrayBuffer>) =>
-  sent.filter((s): s is string => typeof s === "string").map((s) => JSON.parse(s));
+  sent.filter((s): s is string => typeof s === "string").map((s): unknown => JSON.parse(s));
 
 describe("Deepgram Flux adapter", () => {
   it("asks Flux for 16 kHz linear16 with the end-of-turn settings and keyterms", () => {
