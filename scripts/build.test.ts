@@ -145,9 +145,21 @@ describe("the app's wiring", () => {
     expect(html).toContain('id="voice-settings-open"');
     // As wide as the pane, less its margins, so nothing runs off its right edge.
     expect(css).toMatch(/\.voice-settings \{[^}]*width: calc\(var\(--interview-width\) - 24px\);/);
-    // The opener shows it as a modal (Esc closes it), and × closes it.
-    expect(renderer).toContain("showModal()");
-    expect(renderer).toMatch(/"voice-settings-close"\)\.addEventListener\("click", \(\) => \w+\.close\(\)\)/);
+    // Inside it, a key's field shrinks to leave its Save room, rather than pushing Save past the edge.
+    expect(css).toMatch(
+      /\.voice-settings form\.setting \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;/,
+    );
+    expect(css).toMatch(/\.voice-settings \.setting input \{[^}]*min-width: 0;/);
+    // The opener shows this dialog as a modal (Esc closes it, and then does not hush), and × closes it.
+    const dialogVar = /var (\w+) = byId\("voice-settings"\);/.exec(renderer)?.[1];
+    expect(dialogVar).toBeDefined();
+    expect(renderer).toContain(
+      `byId("voice-settings-open").addEventListener("click", () => ${dialogVar}.showModal());`,
+    );
+    expect(renderer).toContain(
+      `byId("voice-settings-close").addEventListener("click", () => ${dialogVar}.close());`,
+    );
+    expect(renderer).toContain(`event.key === "Escape" && !event.shiftKey && ${dialogVar}.open) return;`);
   });
 
   it("keeps the renderer away from the engine and Node: it bundles neither", () => {
