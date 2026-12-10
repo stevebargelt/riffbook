@@ -7,7 +7,8 @@
 //                                      build, start Electron with its own userData, wait for the picker;
 //                                      --app runs a packaged build (no build), --audio plays a WAV as the mic once,
 //                                      --home gives the app another home folder (no ~/.config/riffbook),
-//                                      --seed copies a folder into the fresh userData first
+//                                      --seed copies a folder into the fresh userData first,
+//                                      --real-mic uses the Mac's mic instead of the fake one
 //   add --web to click/type/key/wait/text/eval/shot to drive the Web view's page (the prototype)
 //   riff.mjs doctor                    is the instance up, ours, on this checkout (or --app), and logged in?
 //   riff.mjs click <css> [--text s]    real mouse click at the centre of the first match (containing s)
@@ -182,8 +183,8 @@ async function main() {
         `--remote-debugging-port=${port}`,
         `--user-data-dir=${data}`,
         // A fake mic and no permission prompt: the real mic and Deepgram never hear the room.
-        "--use-fake-ui-for-media-stream",
-        "--use-fake-device-for-media-stream",
+        // --real-mic keeps the Mac's own mic, for a person using the instance by voice.
+        ...(has("real-mic") ? [] : ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]),
         // A WAV played once as the mic, so Deepgram hears real speech: `--audio said.wav`.
         // The audio service's own sandbox cannot read the file, so it alone is turned off.
         ...(audio

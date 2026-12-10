@@ -36,6 +36,10 @@ Launch options, for checks that need a different start:
 - `--seed dir` copies a folder into the fresh userData first, such as a plain `keys.json` an earlier Riffbook left.
 - Environment variables set on the launch (`AZURE_SPEECH_REGION=nowhere $R launch`) reach the app, which is how to check that the environment beats `.env`.
 
+- `--real-mic` keeps the Mac's own mic in place of the fake one, for a person using the instance by voice.
+
+**Start at the prototype stage:** `.claude/skills/verify-riffbook/to-prototype.sh [--project riffbook-check] [--water] [--real-mic]` launches, starts a Session in the Project, asks for a prototype and waits until its page answers (about a minute). With `--water` it also asks for a "Plants" heading and a "Water" button and waits for the button. The instance stays up for you or the next drive; `riff.mjs stop` ends it. The screenshot of Riffbook's window doesn't show the Web view's page; `shot --web` does.
+
 Add `--web` to `click`, `type`, `key`, `wait`, `text`, `eval` or `shot` to drive the Web view's page (the running prototype) in place of Riffbook's window.
 
 What launch does not isolate (they are the real thing):
