@@ -65,6 +65,7 @@ const changeNameButton = byId<HTMLButtonElement>("new-project-back");
 const sessionScreen = byId("session-screen");
 const prototypeList = byId<HTMLOListElement>("prototype-list");
 const webFrame = byId("web-frame");
+const workPane = document.querySelector<HTMLElement>(".pane.work")!;
 const tabs = [
   { tab: byId("tab-questions"), panel: byId("questions") },
   { tab: byId("tab-decisions"), panel: byId("decisions") },
@@ -270,7 +271,11 @@ function placeWebView(): void {
   window.postMessage(message, "*");
 }
 
-new ResizeObserver(placeWebView).observe(webFrame);
+// The page follows the layout: its pane resizing (the rail opening or closing, the prototype list
+// above it growing), the Work pane beside it resizing (which moves the pane's left edge), and the window.
+const layoutWatch = new ResizeObserver(placeWebView);
+layoutWatch.observe(webFrame);
+layoutWatch.observe(workPane);
 window.addEventListener("resize", placeWebView);
 
 /** `Projects › Project › Session`: each crumb but the last goes back to its screen. */

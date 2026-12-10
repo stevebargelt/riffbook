@@ -162,6 +162,23 @@ describe("the app's wiring", () => {
     expect(renderer).toContain(`event.key === "Escape" && !event.shiftKey && ${dialogVar}.open) return;`);
   });
 
+  it("keeps every Work pane tab inside the Work pane, clear of the Web view, and moves the Web view with the layout", () => {
+    const css = readFileSync(path.join(outdir, "renderer/styles.css"), "utf8");
+    const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
+    // The tabs wrap onto a second row rather than run past the Work pane's edge under the prototype's page.
+    expect(css).toMatch(/^\.work > \.tabs \{[^}]*flex-wrap: wrap;/m);
+    // Each tab keeps its label on one line and its own width, so a row break falls between tabs.
+    expect(css).toMatch(/^\.work > \.tabs button \{[^}]*flex: none;[^}]*white-space: nowrap;/m);
+    // The Web view is placed again whenever its pane or the Work pane beside it changes size, and on a window resize.
+    const frameVar = /var (\w+) = byId\("web-frame"\);/.exec(renderer)?.[1];
+    expect(frameVar).toBeDefined();
+    const observer = new RegExp(`(\\w+)\\.observe\\(${frameVar}\\)`).exec(renderer)?.[1];
+    expect(observer).toBeDefined();
+    expect(renderer).toContain(`${observer}.observe(workPane);`);
+    expect(renderer).toMatch(/var workPane = document\.querySelector\("\.pane\.work"\)/);
+    expect(renderer).toContain('window.addEventListener("resize", placeWebView);');
+  });
+
   it("keeps the renderer away from the engine and Node: it bundles neither", () => {
     const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
     expect(renderer).not.toContain("createSessionEngine");
