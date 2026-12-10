@@ -168,14 +168,16 @@ describe("the app's wiring", () => {
     // The tabs wrap onto a second row rather than run past the Work pane's edge under the prototype's page.
     expect(css).toMatch(/^\.work > \.tabs \{[^}]*flex-wrap: wrap;/m);
     // Each tab keeps its label on one line and its own width, so a row break falls between tabs.
-    expect(css).toMatch(/^\.work > \.tabs button \{[^}]*flex: none;[^}]*white-space: nowrap;/m);
+    expect(css).toMatch(/^\.work > \.tabs button \{[^}]*flex: none;/m);
+    expect(css).toMatch(/^\.work > \.tabs button \{[^}]*white-space: nowrap;/m);
     // The Web view is placed again whenever its pane or the Work pane beside it changes size, and on a window resize.
     const frameVar = /var (\w+) = byId\("web-frame"\);/.exec(renderer)?.[1];
     expect(frameVar).toBeDefined();
     const observer = new RegExp(`(\\w+)\\.observe\\(${frameVar}\\)`).exec(renderer)?.[1];
     expect(observer).toBeDefined();
-    expect(renderer).toContain(`${observer}.observe(workPane);`);
-    expect(renderer).toMatch(/var workPane = document\.querySelector\("\.pane\.work"\)/);
+    const workVar = /var (\w+) = document\.querySelector\("\.pane\.work"\)/.exec(renderer)?.[1];
+    expect(workVar).toBeDefined();
+    expect(renderer).toContain(`${observer}.observe(${workVar});`);
     expect(renderer).toContain('window.addEventListener("resize", placeWebView);');
   });
 
