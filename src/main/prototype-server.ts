@@ -252,6 +252,8 @@ function lines(handle: (line: string) => void): (text: string) => void {
     pending += text;
     const parts = pending.split(/\r?\n/);
     pending = parts.pop() ?? "";
+    // Drops the terminal's colour codes (ESC [ … m).
+    // eslint-disable-next-line no-control-regex
     for (const part of parts) handle(part.replace(/\x1b\[[0-9;]*m/g, ""));
   };
 }

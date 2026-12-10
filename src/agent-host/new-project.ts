@@ -74,6 +74,7 @@ export function newProjectCreator(options: {
       throw new Error(
         `made the repo and its clone in ${shown(folder)}, but could not add its pointer line to ${shown(agents)} ` +
           `(${why}). Add \`${line}\` to its \`## Apps\` list yourself.`,
+        { cause: error },
       );
     }
     return { name, path: folder };

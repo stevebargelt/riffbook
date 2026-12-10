@@ -93,7 +93,8 @@ async function cdp(port, fn) {
     if (m.id && waiting.has(m.id)) {
       const { res, rej } = waiting.get(m.id);
       waiting.delete(m.id);
-      m.error ? rej(new Error(m.error.message)) : res(m.result);
+      if (m.error) rej(new Error(m.error.message));
+      else res(m.result);
     }
   };
   const send = (method, params = {}) =>
@@ -147,7 +148,9 @@ async function main() {
     try {
       await fetch(`http://127.0.0.1:${port}/json/version`);
       die(`port ${port} already answers: another instance? use --port or riff.mjs stop`);
-    } catch {}
+    } catch {
+      // Nothing answers on the port: it is free.
+    }
     const run = new Date().toISOString().replace(/[:.]/g, "-");
     const dir = path.join(ROOT, run);
     const data = path.join(dir, "user-data");
@@ -214,7 +217,9 @@ async function main() {
           console.log(`ready: pid ${child.pid}, port ${port}\nevidence: ${evidence}`);
           return;
         }
-      } catch {}
+      } catch {
+        // Not up yet: try again.
+      }
     }
     die("the Project picker never listed a Project within 30 s; run `riff.mjs doctor`");
   }

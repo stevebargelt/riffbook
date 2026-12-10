@@ -112,7 +112,8 @@ describe("app data on disk", () => {
     const appData = fileAppData(root);
     appData.saveSession(record());
     const dir = path.join(root, "projects", encodeURIComponent("/Users/owner/code/recipes"));
-    const { transcript: _dropped, ...noTranscript } = record({ id: "2" });
+    const noTranscript: Partial<ReturnType<typeof record>> = record({ id: "2" });
+    delete noTranscript.transcript;
     writeFileSync(path.join(dir, "2.json"), JSON.stringify(noTranscript));
 
     expect(appData.sessions("/Users/owner/code/recipes").map((r) => r.id)).toEqual(["1"]);
@@ -606,7 +607,7 @@ describe('"Adopt repo…" on disk', () => {
     expect(calls).toHaveLength(2);
   });
 
-  /** Home's `AGENTS.md` with an `## Apps` list whose remote form is `git@…​.git`, then another section. */
+  /** Home's `AGENTS.md` with an `## Apps` list whose remote form is `git@….git`, then another section. */
   const ADOPT_AGENTS = [
     "# Home",
     "",

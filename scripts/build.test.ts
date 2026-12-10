@@ -43,7 +43,6 @@ import {
   SAVED_KEYS,
   WEB_VIEW,
 } from "../src/shared/ports";
-// @ts-expect-error: a plain .mjs script with no types
 import { build } from "./build.mjs";
 
 const root = path.resolve(__dirname, "..");
@@ -210,7 +209,7 @@ function runBundle(
   const code = readFileSync(path.join(outdir, file), "utf8");
   const modules: Record<string, unknown> = { electron, ...standIns };
   runInNewContext(code, {
-    require: (id: string) => (id in modules ? modules[id] : realRequire(id)),
+    require: (id: string): unknown => (id in modules ? modules[id] : realRequire(id)),
     module: { exports: {} },
     exports: {},
     __dirname: outdir,
@@ -1178,7 +1177,9 @@ describe("packaging the Mac app", () => {
       const folder = folderOf(name, from);
       if (loaded.has(name)) return;
       loaded.add(name);
-      const { dependencies = {} } = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8"));
+      const { dependencies = {} } = JSON.parse(readFileSync(path.join(folder, "package.json"), "utf8")) as {
+        dependencies?: Record<string, string>;
+      };
       for (const dependency of Object.keys(dependencies)) visit(dependency, folder);
     };
     visit("@anthropic-ai/sandbox-runtime", root);
@@ -2358,7 +2359,7 @@ function standInAgentSdk() {
       const record = {
         options,
         tools: Object.fromEntries(servers.riff!.tools.map((t) => [t.name, t.handler])),
-        nextInput: async () => (await input.next()).value,
+        nextInput: async (): Promise<unknown> => (await input.next()).value,
         emit(message: unknown) {
           outbox.push(message);
           wake?.();
