@@ -46,6 +46,7 @@ const stopButton = byId<HTMLButtonElement>("voice-stop");
 const voiceMute = byId<HTMLButtonElement>("voice-mute");
 const pickButton = byId<HTMLButtonElement>("pick");
 const chip = byId<HTMLParagraphElement>("chip");
+const voiceSettings = byId<HTMLDialogElement>("voice-settings");
 const keyForm = byId<HTMLFormElement>("key-form");
 const keyBox = byId<HTMLInputElement>("deepgram-key");
 const keyLabel = byId<HTMLLabelElement>("key-label");
@@ -207,6 +208,7 @@ function render(viewModel: ViewModel): void {
   webPicking = screen.kind === "session" && screen.interview.pointing.picking;
   queueMicrotask(placeWebView);
   for (const [kind, element] of Object.entries(screens)) element.hidden = kind !== screen.kind;
+  if (screen.kind !== "session" && voiceSettings.open) voiceSettings.close();
   renderCrumbs(screen);
   const arrived = shown !== screen.kind;
   shown = screen.kind;
@@ -706,7 +708,9 @@ pickButton.addEventListener("click", () => {
 });
 byId<HTMLButtonElement>("chip-drop").addEventListener("click", () => send({ type: "drop-chip" }));
 window.addEventListener("keydown", (event) => {
-  // Esc hushes the agent and Shift-Esc stops its turn, wherever the focus is.
+  // Esc hushes the agent and Shift-Esc stops its turn, wherever the focus is; with Voice
+  // settings open, Esc closes them instead (the dialog's own cancel).
+  if (event.key === "Escape" && !event.shiftKey && voiceSettings.open) return;
   if (event.key === "Escape" && current?.screen.kind === "session") {
     send({ type: event.shiftKey ? "stop-turn" : "hush" });
     return;
@@ -722,6 +726,10 @@ window.addEventListener("keyup", (event) => {
 window.addEventListener("blur", () => holding(false));
 
 // ---- settings and the key ----
+
+// Voice settings pop out over the foot of the Interview pane; Esc or × closes them.
+byId<HTMLButtonElement>("voice-settings-open").addEventListener("click", () => voiceSettings.showModal());
+byId<HTMLButtonElement>("voice-settings-close").addEventListener("click", () => voiceSettings.close());
 
 /**
  * A key's form: where the key comes from, and read-only when a higher place sets it. A missing

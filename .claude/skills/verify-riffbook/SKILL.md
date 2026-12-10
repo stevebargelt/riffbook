@@ -69,7 +69,7 @@ Stable handles are the renderer's `id`s and `aria-label`s (`src/renderer/index.h
 - Picker: `#project-list button` (pick by `--text <name>`), `#new-project`, `#adopt-repo`. Breadcrumb `#crumbs`.
 - Project home: `#project-name`, `#new-session`, `#session-list`.
 - Session: `#turn-text` + Enter (or `#turn-form button`) sends a turn; `#transcript`; tabs `#tab-questions`, `#tab-decisions`, `#tab-activity`, `#tab-spec`, `#tab-build`; panels `#asked`, `#queued`, `#decision-list`, `#job-list`, `#spec-title`, `#spec-body`, `#ticket-list`, `#build-list`; confirms `#send-offs` (buttons "Create Spec", "File and release", "Not now").
-- Voice: `#mic-state`, `#mic-mute`, `#mic-hold-mode`, `#voice-hush`, `#voice-stop`, `#voice-mute`; settings `details.voice-settings` with `#key-label`/`#deepgram-key`/`#key-form`, `#azure-label`/`#azure-key`/`#azure-region`/`#azure-form`, `#hold`, `#threshold`, `#keyterms`.
+- Voice: `#mic-state`, `#mic-mute`, `#mic-hold-mode`, `#voice-hush`, `#voice-stop`, `#voice-mute`; settings `#voice-settings-open` opens `dialog#voice-settings` (`#voice-settings-close` or Esc closes it) with `#key-label`/`#deepgram-key`/`#key-form`, `#azure-label`/`#azure-key`/`#azure-region`/`#azure-form`, `#hold`, `#threshold`, `#keyterms`.
 
 The feature recipes are in [features/README.md](features/README.md). Read the matching file before driving.
 

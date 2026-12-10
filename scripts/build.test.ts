@@ -123,6 +123,33 @@ describe("the app's wiring", () => {
     expect(existsSync(path.join(outdir, "renderer/styles.css"))).toBe(true);
   });
 
+  it("pops Voice settings out in a dialog the width of the Interview pane, with every control inside it and a way to close it", () => {
+    const html = readFileSync(path.join(outdir, "renderer/index.html"), "utf8");
+    const css = readFileSync(path.join(outdir, "renderer/styles.css"), "utf8");
+    const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
+    const dialog =
+      /<dialog class="voice-settings" id="voice-settings"[\s\S]*?<\/dialog>/.exec(html)?.[0] ?? "";
+    for (const id of [
+      "key-label",
+      "deepgram-key",
+      "azure-label",
+      "azure-key",
+      "azure-region",
+      "hold",
+      "threshold",
+      "keyterms",
+    ])
+      expect(dialog).toContain(`id="${id}"`);
+    expect(dialog.match(/<button type="submit">Save<\/button>/g)).toHaveLength(2);
+    expect(dialog).toContain('id="voice-settings-close"');
+    expect(html).toContain('id="voice-settings-open"');
+    // As wide as the pane, less its margins, so nothing runs off its right edge.
+    expect(css).toMatch(/\.voice-settings \{[^}]*width: calc\(var\(--interview-width\) - 24px\);/);
+    // The opener shows it as a modal (Esc closes it), and × closes it.
+    expect(renderer).toContain("showModal()");
+    expect(renderer).toMatch(/"voice-settings-close"\)\.addEventListener\("click", \(\) => \w+\.close\(\)\)/);
+  });
+
   it("keeps the renderer away from the engine and Node: it bundles neither", () => {
     const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
     expect(renderer).not.toContain("createSessionEngine");
