@@ -44,7 +44,7 @@ _Avoid_: orchestrator, router
 **Work pane**: the tabs where a **Session**'s output takes shape, each opened by the **Skill** that needs it.
 _Avoid_: agent pane
 
-**Web view**: the pane that shows the running prototype. With two or more, a tab strip by each Job's purpose; it shows one at a time, switched only by the owner, by click or voice, and the others keep running.
+**Web view**: the pane that shows the running prototype. With two or more, a tab strip by each Job's purpose; it shows one at a time, switched only by the owner, by click or voice, and the others keep running. A prototype outlives the Jobs that work on it: it runs until the owner stops it or leaves the **Session**, and a later Job with its purpose works on it again.
 
 **Pick mode**: while it is on, a click on an element in the **Web view**, a **Spec** section or a **Ticket** picks it, instead of acting, and ends pick mode.
 

@@ -144,7 +144,7 @@ export interface SessionEngine {
   /**
    * The owner clicked an on-screen confirm in the open Session: creates the Spec issue, or files a
    * Ticket as a sub-issue of the Spec and releases it (`ready-for-agent`), or holds it while a
-   * prototype Job on its area runs. The only way anything a
+   * prototype on its area runs. The only way anything a
    * Job proposes leaves the Mac; a spoken or typed "yes" never does it. Any other id is ignored.
    */
   confirm(id: string): Promise<void>;
@@ -252,10 +252,41 @@ interface Sitting {
   /** What the owner picked, for their next turn. */
   chip: Picked | null;
   /**
-   * The id of the Job whose prototype the Web view shows: the first to answer, until the owner
-   * switches. When it stops, the oldest prototype left is shown.
+   * The prototypes running in this sitting, oldest first. Each outlives the Jobs that work on it,
+   * until the owner stops it or leaves the Session (#105).
+   */
+  prototypes: PrototypeRecord[];
+  /**
+   * The id of the prototype the Web view shows: the first to answer, until the owner switches.
+   * When it stops, the oldest prototype left is shown.
    */
   shownPrototype: number | null;
+}
+
+/**
+ * One prototype a sitting runs: its worktree folder and its dev server, started by the first Job
+ * on a Prototype Step Skill with its purpose. A Job finishing a round of work leaves it running; a
+ * later Job with the same purpose works on it again, in its folder (#105).
+ */
+interface PrototypeRecord {
+  id: number;
+  /** The Skill and purpose of the Job that started it, which name it. */
+  skill: string;
+  purpose: string;
+  running: Prototype;
+  /** Where its dev server answers, once it does. */
+  url: string | null;
+  session: SessionRecord;
+  /** Its folder and branch, once its worktree is pushed: told to each Job that works on it. */
+  at: { path: string; branch: string } | null;
+  /** The pull requests merged into `main`, read as its worktree is made from it: told with `at`. */
+  pulls: Promise<string>;
+  /** Those pull requests once read, so a later Job is told where to write at once. */
+  pullsRead: string | null;
+  /** The Job working on it now: null between rounds of work. */
+  job: JobRecord | null;
+  /** Running: false once the owner stopped it or left the Session. */
+  live: boolean;
 }
 
 /** A Session's Spec work, kept apart from its sitting so that leaving does not lose it. */
@@ -284,11 +315,11 @@ interface JobRecord {
   status: JobView["status"];
   events: string[];
   text: string;
-  /** The prototype a Job on a Prototype Step Skill runs, and where its dev server answers once it does. */
+  /** The prototype a Job on a Prototype Step Skill works on. */
   prototype?: {
-    running: Prototype;
-    url: string | null;
-    session: SessionRecord;
+    of: PrototypeRecord;
+    /** Settles once the Job has been told where to write, or never will be. */
+    told: Promise<void>;
     /**
      * Runs `then` once the Job has no turn open: now, when its last one ends, when it has been
      * quiet for JOB_QUIET_MS (one result can end two turns), or when the Job ends.
@@ -347,6 +378,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   const listeners = new Set<(viewModel: ViewModel) => void>();
   let questionSeq = 0;
   let jobSeq = 0;
+  let prototypeSeq = 0;
   let confirmSeq = 0;
   /** Each Session's Spec work, by `sessionKey`. */
   const specWork = new Map<string, SpecWork>();
@@ -380,6 +412,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     confirms: [],
     picking: false,
     chip: null,
+    prototypes: [],
     shownPrototype: null,
   });
 
@@ -501,10 +534,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             devUrl: place.project.devUrl ?? null,
           },
           web: {
-            prototypes: inWebView(sitting).map((r) => ({
-              purpose: r.purpose,
-              url: r.prototype!.url!,
-              shown: r === shownPrototype(sitting),
+            prototypes: inWebView(sitting).map((p) => ({
+              purpose: p.purpose,
+              url: p.url!,
+              shown: p === shownPrototype(sitting),
             })),
           },
         };
@@ -522,6 +555,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       hushSpeech(place.record, sitting);
       for (const record of sitting.jobs)
         end(sitting, record, "stopped", "Stopped: the owner left the Session");
+      for (const prototype of [...sitting.prototypes]) stopPrototype(sitting, prototype);
       // A sitting that ends with Tickets released leaves the Session Building, for the agent runner.
       if (place.record.state === "Talking" && released(place.record).length > 0) {
         place.record.state = "Building";
@@ -672,26 +706,135 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const running = (sitting: Sitting) => sitting.jobs.filter((r) => r.status === "running");
 
-  /** The running prototype Job with this purpose, if there is one. */
-  const prototypeRuns = (sitting: Sitting, purpose: string): JobRecord | undefined =>
-    running(sitting).find((r) => r.prototype && isFor(r, purpose));
+  /** Whether `purpose` names this prototype, with its Skill's word in front or not. */
+  const namesPrototype = (prototype: PrototypeRecord, purpose: string) =>
+    [purpose, jobName(prototype.skill, purpose)].some(
+      (p) => purposeWords(p) === purposeWords(prototype.purpose),
+    );
+  /** The running prototype with this purpose, if there is one. */
+  const prototypeRuns = (sitting: Sitting, purpose: string): PrototypeRecord | undefined =>
+    sitting.prototypes.find((p) => namesPrototype(p, purpose));
   /** The running prototypes whose dev server answers, oldest first: the Web view's tabs. */
-  const inWebView = (sitting: Sitting) => running(sitting).filter((r) => r.prototype?.url);
+  const inWebView = (sitting: Sitting) => sitting.prototypes.filter((p) => p.url);
   /** The prototype the Web view shows: the owner's pick, or the oldest left once it stops. */
-  const shownPrototype = (sitting: Sitting): JobRecord | undefined => {
+  const shownPrototype = (sitting: Sitting): PrototypeRecord | undefined => {
     const tabs = inWebView(sitting);
-    return tabs.find((r) => r.id === sitting.shownPrototype) ?? tabs[0];
+    return tabs.find((p) => p.id === sitting.shownPrototype) ?? tabs[0];
   };
-  /** Shows the prototype whose Job has `purpose`, if the Web view has it; says whether it does. */
+  /** Shows the prototype with `purpose`, if the Web view has it; says whether it does. */
   const showPrototype = (sitting: Sitting, purpose: string): boolean => {
-    const tab = inWebView(sitting).find((r) => isFor(r, purpose));
+    const tab = inWebView(sitting).find((p) => namesPrototype(p, purpose));
     if (!tab) return false;
     sitting.shownPrototype = tab.id;
     changed();
     return true;
   };
 
-  /** Ends a Job: closes it and drops its questions. */
+  /**
+   * Stops a prototype: its dev server stops and it leaves the Web view, its held Tickets wait on
+   * it no more, and a Ticket confirmed from now on is not held. Only the owner's word and leaving
+   * the Session stop one (#105).
+   */
+  const stopPrototype = (sitting: Sitting, prototype: PrototypeRecord) => {
+    if (!prototype.live) return;
+    prototype.live = false;
+    prototype.running.stop();
+    sitting.prototypes = sitting.prototypes.filter((p) => p !== prototype);
+    void releaseHeld(prototype.session, (t) => namesPrototype(prototype, t.held!));
+    sitting.confirms = sitting.confirms.map((c) =>
+      c.prototype !== null && namesPrototype(prototype, c.prototype) ? { ...c, prototype: null } : c,
+    );
+  };
+
+  /**
+   * Tells a prototype's Job where to write it, once its worktree is pushed: at once when it already
+   * is and the merged pull requests are read, so that it hears it before anything else.
+   */
+  const tellWhere = (record: SessionRecord, job: JobRecord) => {
+    const { of: prototype } = job.prototype!;
+    const { at } = prototype;
+    if (job.status !== "running" || prototype.job !== job || !at) return;
+    const say = (pulls: string) => {
+      if (job.status !== "running" || prototype.job !== job) return;
+      job.job.sendTurn(
+        `Riffbook: write the prototype in ${at.path}, on branch ${at.branch}: only that folder is yours to write in. ` +
+          "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
+          "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
+          "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to. " +
+          'When they say "pull in main", Riffbook pulls it in, not you, and tells you how it went in a message starting "Riffbook:": never tell the owner to pull it in or run git themselves.\n\n' +
+          `${specContext(record)}\n\n${pulls}`,
+      );
+    };
+    if (prototype.pullsRead !== null) {
+      say(prototype.pullsRead);
+      job.prototype!.told = Promise.resolve();
+    } else job.prototype!.told = prototype.pulls.then(say);
+  };
+
+  /**
+   * Starts a prototype for the first Job with its purpose: its worktree folder and dev server.
+   * What the runner says goes to the Job working on it then, if any.
+   */
+  const startPrototype = (
+    record: SessionRecord,
+    sitting: Sitting,
+    skill: string,
+    purpose: string,
+  ): PrototypeRecord => {
+    // Read while the worktree is made from `main`, to tell its Jobs what has shipped there.
+    const pulls = mergedPulls(record);
+    // In the sitting before the runner starts it, so a `ready` that comes during `start` is kept.
+    const prototype = {
+      id: ++prototypeSeq,
+      skill,
+      purpose,
+      url: null,
+      session: record,
+      at: null,
+      pulls,
+      pullsRead: null,
+      job: null,
+      live: true,
+    } as PrototypeRecord;
+    void pulls.then((read) => (prototype.pullsRead = read));
+    sitting.prototypes.push(prototype);
+    prototype.running = prototypes.start(
+      { purpose, projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) },
+      {
+        folder(path, branch) {
+          if (!prototype.live) return;
+          pushedPrototype(record, branch);
+          prototype.at = { path, branch };
+          if (prototype.job) tellWhere(record, prototype.job);
+        },
+        ready(at) {
+          if (!prototype.live) return;
+          // The first prototype to answer is shown; a later one never takes its place by itself.
+          if (!shownPrototype(sitting)) sitting.shownPrototype = prototype.id;
+          prototype.url = at;
+          changed();
+        },
+        error(message) {
+          // Told to the Job working on it, after it is told where to write.
+          const job = prototype.job;
+          if (!prototype.live || !job) return;
+          void job.prototype!.told.then(() => {
+            if (job.status !== "running" || prototype.job !== job) return;
+            job.job.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
+          });
+        },
+        pick(element) {
+          // Only the prototype the open Session's Web view shows is told pick mode is on.
+          if (!prototype.live || talking()?.sitting !== sitting || shownPrototype(sitting) !== prototype)
+            return;
+          takePick({ kind: "prototype", purpose, ...element });
+        },
+      },
+    );
+    return prototype;
+  };
+
+  /** Ends a Job: closes it and drops its questions. Its prototype runs on (#105). */
   const end = (
     sitting: Sitting,
     job: JobRecord,
@@ -707,12 +850,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       savePrototype(job);
       // A "pull in main" that waited on its turns runs now, after that save.
       job.prototype.ended();
-      job.prototype.running.stop();
-      // Its held Tickets wait on it no more, and a Ticket confirmed from now on is not held.
-      void releaseHeld(job.prototype.session, (t) => isFor(job, t.held!));
-      sitting.confirms = sitting.confirms.map((c) =>
-        c.prototype !== null && isFor(job, c.prototype) ? { ...c, prototype: null } : c,
-      );
+      if (job.prototype.of.job === job) job.prototype.of.job = null;
     }
     const unheard = sitting.questions.some(
       (q) => q.id === sitting.suggestion && q.owner === job.id && !q.asked,
@@ -864,8 +1002,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (ticket.title === "" || ticket.body === "")
           return { ok: false, error: "A Ticket needs a title and a body." };
         const named = prototype?.trim() || null;
-        const prototypesNow = running(sitting).filter((r) => r.prototype);
-        const area = named === null ? null : prototypesNow.find((r) => isFor(r, named));
+        const prototypesNow = sitting.prototypes;
+        const area = named === null ? null : prototypeRuns(sitting, named);
         if (area === undefined) {
           const list = prototypesNow.map((r) => `"${r.purpose}"`).join(", ") || "none";
           return {
@@ -893,14 +1031,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       async screenshot() {
         if (!job.prototype)
           return { ok: false, error: "Only a prototype's Job can take a screenshot of it." };
-        if (!live() || job.prototype.url === null)
+        if (!live() || job.prototype.of.url === null)
           return {
             ok: false,
             error:
               "No prototype is running in the Web view yet, so there is nothing to take a screenshot of.",
           };
         try {
-          return { ok: true, png: await job.prototype.running.screenshot() };
+          return { ok: true, png: await job.prototype.of.running.screenshot() };
         } catch (error) {
           return { ok: false, error: `Could not take a screenshot of the prototype: ${errorText(error)}` };
         }
@@ -951,55 +1089,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       text: "",
     });
     if (prototypeSkills.has(skill)) {
-      // Recorded before the runner starts it, so a `ready` that comes during `start` is kept.
-      let url: string | null = null;
-      // Read while the worktree is made from `main`, to tell the Job what has shipped there.
-      const merged = mergedPulls(record);
-      // Its errors come after it is told where to write.
-      let told: Promise<void> = Promise.resolve();
-      const running = prototypes.start(
-        { purpose, projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) },
-        {
-          folder(folderPath, branch) {
-            if (!live()) return;
-            pushedPrototype(record, branch);
-            told = merged.then((pulls) => {
-              if (!live()) return;
-              started.sendTurn(
-                `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
-                  "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
-                  "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
-                  "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to. " +
-                  'When they say "pull in main", Riffbook pulls it in, not you, and tells you how it went in a message starting "Riffbook:": never tell the owner to pull it in or run git themselves.\n\n' +
-                  `${specContext(record)}\n\n${pulls}`,
-              );
-            });
-          },
-          ready(at) {
-            if (!live()) return;
-            // The first prototype to answer is shown; a later one never takes its place by itself.
-            if (!shownPrototype(sitting)) sitting.shownPrototype = id;
-            url = at;
-            if (job.prototype) job.prototype.url = at;
-            changed();
-          },
-          error(message) {
-            void told.then(() => {
-              if (!live()) return;
-              started.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
-            });
-          },
-          pick(element) {
-            // Only the prototype the open Session's Web view shows is told pick mode is on.
-            if (!live() || talking()?.sitting !== sitting || shownPrototype(sitting)?.id !== id) return;
-            takePick({ kind: "prototype", purpose, ...element });
-          },
-        },
-      );
+      // The same purpose, started again, works on the prototype already running for it (#105).
+      const prototype =
+        sitting.prototypes.find((p) => prototypeFolder(p.purpose) === prototypeFolder(purpose)) ??
+        startPrototype(record, sitting, skill, purpose);
+      prototype.job = job;
       job.prototype = {
-        running,
-        url,
-        session: record,
+        of: prototype,
+        told: Promise.resolve(),
         whenIdle(then) {
           if (turnsOpen === 0 || !live()) return then();
           afterTurns.push(then);
@@ -1007,6 +1104,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         },
         ended: runAfterTurns,
       };
+      tellWhere(record, job);
     }
     sitting.jobs.push(job);
     if (role === "interviewer") sitting.interviewer = job;
@@ -1028,7 +1126,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       ...(inWebView(sitting).length > 0
         ? [
             `Web view: ${inWebView(sitting)
-              .map((r) => `"${r.purpose}"${r === shownPrototype(sitting) ? " (shown)" : ""}`)
+              .map((p) => `"${p.purpose}"${p === shownPrototype(sitting) ? " (shown)" : ""}`)
               .join("; ")}`,
           ]
         : []),
@@ -1172,7 +1270,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    * failure is told in the Job's Activity.
    */
   const savePrototype = (job: JobRecord) => {
-    job.prototype?.running.save().catch((error: unknown) => {
+    job.prototype?.of.running.save().catch((error: unknown) => {
       job.events.push(`Could not push the prototype: ${errorText(error)}`);
       changed();
     });
@@ -1200,18 +1298,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /**
    * "Pull in main": the Session's prototype branch is rebased onto `main` and pushed, for each of
-   * `jobs`, its running prototypes. Each Job (still running) is told how it went: the commits it
-   * brought in, with what is merged now, that `main` had nothing new, or why it failed. The owner
-   * hears how it went as soon as it is done, unless they are talking then.
+   * its running `prototypes`. The Job working on each (if any, and still running) is told how it
+   * went: the commits it brought in, with what is merged now, that `main` had nothing new, or why
+   * it failed. The owner hears how it went as soon as it is done, unless they are talking then.
    */
-  const pullInMain = (record: SessionRecord, sitting: Sitting, jobs: JobRecord[]) => {
+  const pullInMain = (record: SessionRecord, sitting: Sitting, prototypes: PrototypeRecord[]) => {
+    const jobs = prototypes.flatMap((p) => (p.job ? [p.job] : []));
     for (const job of jobs) job.events.push("Pulling in main");
     changed();
-    // Not while any of them writes: the owner's words that asked for it are a turn of each Job's
-    // too, and a rebase takes the worktree away while it replays the branch. The Session's
+    // Not while any of their Jobs writes: the owner's words that asked for it are a turn of each
+    // Job's too, and a rebase takes the worktree away while it replays the branch. The Session's
     // prototypes share that worktree, so one's rebase replays the others' folders too (#93).
     whenAllIdle(jobs, () => {
-      for (const job of jobs) void pullInMainNow(record, sitting, job);
+      for (const prototype of prototypes) void pullInMainNow(record, sitting, prototype);
     });
   };
 
@@ -1234,20 +1333,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     from(0, false);
   };
 
-  const pullInMainNow = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
+  const pullInMainNow = async (record: SessionRecord, sitting: Sitting, prototype: PrototypeRecord) => {
     let outcome: string;
     let told: string;
+    // The Job working on it as the pull began: its Activity says how it went.
+    const events = prototype.job?.events ?? [];
     try {
-      const brought = await job.prototype!.running.pullInMain();
+      const brought = await prototype.running.pullInMain();
       if (brought.length === 0) {
-        job.events.push("Nothing new on main");
-        outcome = `"${job.purpose}" already has everything on main, so there was nothing to pull in.`;
+        events.push("Nothing new on main");
+        outcome = `"${prototype.purpose}" already has everything on main, so there was nothing to pull in.`;
         told =
           "Riffbook: the owner asked to pull in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
           "Riffbook has told the owner; do not tell them to pull it in themselves.";
       } else {
-        job.events.push("Pulled in main");
-        outcome = `Pulled main into "${job.purpose}".`;
+        events.push("Pulled in main");
+        outcome = `Pulled main into "${prototype.purpose}".`;
         const pulls = await mergedPulls(record);
         told =
           "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
@@ -1255,13 +1356,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           `${brought.map((subject) => `- ${oneLine(subject)}`).join("\n")}\n\n${specContext(record)}\n\n${pulls}`;
       }
     } catch (error) {
-      job.events.push(`Could not pull in main: ${errorText(error)}`);
-      outcome = `Could not pull main into "${job.purpose}": ${errorText(error)}`;
+      events.push(`Could not pull in main: ${errorText(error)}`);
+      outcome = `Could not pull main into "${prototype.purpose}": ${errorText(error)}`;
       told =
         "Riffbook: the owner asked to pull in `main`, and Riffbook could not, so your prototype's branch is as it was. " +
         `Riffbook has told the owner; do not tell them to pull it in themselves. Why: ${errorText(error)}`;
     }
-    if (job.status === "running") job.job.sendTurn(told);
+    // The Job working on it now, which may have started while the pull ran.
+    if (prototype.job?.status === "running") prototype.job.job.sendTurn(told);
     if (openSitting(record) === sitting) {
       // The owner asked for it and is waiting on it: said now, not held for the gap after their
       // next turn (by then a later "pull in main" would seem to answer with this one's outcome).
@@ -1327,8 +1429,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /**
    * Files a Ticket under the Spec, then releases it; announced at the next gap. A Ticket in the
-   * area of a prototype Job still running in the open sitting is held instead: filed without
-   * `ready-for-agent` until that Job stops or the owner releases it.
+   * area of a prototype still running in the open sitting is held instead: filed without
+   * `ready-for-agent` until that prototype stops or the owner releases it.
    */
   const fileTicket = async (
     record: SessionRecord,
@@ -1363,7 +1465,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       appData.saveSession(now);
       return now;
     };
-    let held: JobRecord | undefined;
+    let held: PrototypeRecord | undefined;
     try {
       await adapters.issues.addSubIssue(projectPath, spec.number, number);
       const sitting = openSitting(record);
@@ -1571,10 +1673,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         const twin = running(sitting).find((r) => r.role !== "conductor" && isFor(r, name));
         if (twin)
           return { ok: false, error: `A Job for "${twin.purpose}" is already running (${twin.skill}).` };
-        // Two purposes alike in their first 60 characters would share a folder, and write over each other (#93).
+        // Two purposes alike in their first 60 characters would share a folder, and write over each
+        // other (#93). The same purpose works on its prototype again, in its folder (#105).
         const folder = prototypeFolder(name);
         const sharer = prototypeSkills.has(skill)
-          ? running(sitting).find((r) => r.prototype && prototypeFolder(r.purpose) === folder)
+          ? sitting.prototypes.find(
+              (p) => prototypeFolder(p.purpose) === folder && purposeWords(p.purpose) !== purposeWords(name),
+            )
           : undefined;
         if (sharer)
           return {
@@ -1591,9 +1696,20 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         const refused = routing();
         if (refused) return { ok: false, error: refused };
         const target = running(sitting).find((r) => r.role === "background" && isFor(r, purpose));
-        if (!target) return { ok: false, error: `No background Job for "${purpose}" is running.` };
-        end(sitting, target, "stopped", byOwner ? "Stopped at the owner's word" : "Stopped by the Conductor");
-        if (byOwner) decide(record, `Stop ${shortName(target.skill!)}: ${target.purpose}`);
+        // A prototype runs on between its Jobs' rounds of work, until it is stopped by name (#105).
+        const prototype = target?.prototype?.of ?? prototypeRuns(sitting, purpose);
+        if (!target && !prototype)
+          return { ok: false, error: `No background Job or prototype for "${purpose}" is running.` };
+        if (target)
+          end(
+            sitting,
+            target,
+            "stopped",
+            byOwner ? "Stopped at the owner's word" : "Stopped by the Conductor",
+          );
+        if (prototype) stopPrototype(sitting, prototype);
+        const stopped = target ?? prototype!;
+        if (byOwner) decide(record, `Stop ${shortName(stopped.skill!)}: ${stopped.purpose}`);
         return done();
       },
       switchInterviewer({ skill, line, byOwner }) {
@@ -1708,19 +1824,19 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (!live()) return gone;
         const refused = routing();
         if (refused) return { ok: false, error: refused };
-        const building = running(sitting).filter((r) => r.prototype);
+        const building = sitting.prototypes;
         if (building.length === 0)
           return { ok: false, error: "No prototype is running, so there is no branch to pull main into." };
         decide(record, "Pull in main");
         // The Interviewer heard the owner's words too: Riffbook does this, so it must not. Told
         // once for the whole request; a prototype Interviewer is told how its own pull went instead.
-        const others = building.filter((r) => r !== sitting.interviewer).map((r) => `"${r.purpose}"`);
+        const others = building.filter((p) => p.job !== sitting.interviewer).map((p) => `"${p.purpose}"`);
         if (sitting.interviewer && others.length > 0)
           sitting.interviewer.job.sendTurn(
             `Riffbook: Riffbook is pulling \`main\` into the prototype${others.length > 1 ? "s" : ""} ${others.join(", ")} for the owner, and tells them how it went. ` +
               "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
           );
-        pullInMain(record, sitting, building);
+        pullInMain(record, sitting, [...building]);
         return done();
       },
       text(delta) {
