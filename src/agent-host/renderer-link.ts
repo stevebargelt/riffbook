@@ -150,10 +150,10 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
     case "audio":
       return frame instanceof ArrayBuffer ? { type: "audio", frame } : undefined;
     case "mic":
-      return isRecord(change) ? { type: "mic", change: change as MicChange } : undefined;
+      return isRecord(change) ? { type: "mic", change } : undefined;
     case "settings":
       // The engine checks each value; this only checks the shape.
-      return isRecord(change) ? { type: "settings", change: change as Partial<VoiceSettings> } : undefined;
+      return isRecord(change) ? { type: "settings", change } : undefined;
     case "deepgram-key":
       return typeof key === "string" ? { type: "deepgram-key", key } : undefined;
     case "azure-key":

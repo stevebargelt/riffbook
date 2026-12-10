@@ -267,7 +267,7 @@ describe("following the build", () => {
 
   it("keeps following when a check fails, and says why", async () => {
     const { engine, logged, advance, reads } = await followed();
-    const checkBuild = engine.checkBuild;
+    const checkBuild = engine.checkBuild.bind(engine);
     engine.checkBuild = () => Promise.reject(new Error("offline"));
     await advance(OFTEN_MS);
     engine.checkBuild = checkBuild;

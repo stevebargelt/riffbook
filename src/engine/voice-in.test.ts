@@ -181,7 +181,7 @@ describe("Session engine: end of a spoken turn", () => {
   });
 
   it('"go ahead" during the hold ends the held turn at once', () => {
-    const { fakes, flux, entries } = setUp();
+    const { flux, entries } = setUp();
 
     flux.emit({ type: "EndOfTurn", transcript: "Use SQLite" });
     flux.emit({ type: "StartOfTurn" });
@@ -367,7 +367,7 @@ describe("Session engine: voice settings, applied live", () => {
     const { engine } = setUp();
     engine.changeSettings({ keyterms: ["one"] });
 
-    (engine.viewModel().voice.settings.keyterms as string[]).push("forged");
+    engine.viewModel().voice.settings.keyterms.push("forged");
 
     expect(engine.viewModel().voice.settings.keyterms).toEqual(["one"]);
   });

@@ -41,11 +41,11 @@ export function parsePlaybook(json: unknown): Playbook {
   if (!Array.isArray(route) || route.length === 0) fail("`route` is missing");
   const steps = (route as unknown[]).map((step, index): Step => {
     const { step: stepName, skills: producers } = (step ?? {}) as Record<string, unknown>;
-    if (typeof stepName !== "string" || stepName === "") fail(`route step ${index + 1} has no name`);
+    if (typeof stepName !== "string" || stepName === "") return fail(`route step ${index + 1} has no name`);
     const list = skillList(producers, `route.${stepName}.skills`);
     for (const skill of list)
       if (!allowed.includes(skill)) fail(`${skill} in ${stepName} is not in \`skills\``);
-    return { step: stepName as string, skills: list };
+    return { step: stepName, skills: list };
   });
   return { name: name as string, skills: allowed, interviewers: voiced, route: steps };
 }

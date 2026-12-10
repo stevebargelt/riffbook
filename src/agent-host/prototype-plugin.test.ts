@@ -10,6 +10,16 @@ import riffbook, {
   tagJsx,
 } from "../prototype-template/riffbook-plugin.js";
 
+/** Runs the client's source as the page does, with Vite's `import.meta.hot` and `window` handed in. */
+function runInPage(client: string, page: { hot: unknown; window: unknown }): void {
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- the plugin's client is source text the page runs
+  const run = new Function("viteHot", "window", client.replaceAll("import.meta.hot", "viteHot")) as (
+    hot: unknown,
+    window: unknown,
+  ) => void;
+  run(page.hot, page.window);
+}
+
 describe("the prototype's JSX source tags", () => {
   it("tags each HTML element with its file, line and column, and leaves components and fragments alone", () => {
     const code = [
@@ -117,7 +127,7 @@ describe("the prototype's errors", () => {
     const id = plugin.resolveId(src.slice("/@id/".length));
     const client = plugin.load(id!)!;
     const page = standInPage();
-    new Function("viteHot", "window", client.replaceAll("import.meta.hot", "viteHot"))(page.hot, page.window);
+    runInPage(client, page);
     return page;
   }
 
@@ -138,7 +148,7 @@ describe("the prototype's errors", () => {
     expect(
       printed.map((line) => [
         line.slice(0, ERROR_LINE.length + 1),
-        JSON.parse(line.slice(ERROR_LINE.length + 1)),
+        JSON.parse(line.slice(ERROR_LINE.length + 1)) as unknown,
       ]),
     ).toEqual([
       [
@@ -277,7 +287,7 @@ describe("the pick overlay", () => {
     plugin.configureServer({ ws: { on: (event, listener) => server.set(event, listener) } });
     const client = plugin.load(plugin.resolveId(plugin.transformIndexHtml()[0]!.attrs.src!.slice(5))!)!;
     const page = standInPage();
-    new Function("viteHot", "window", client.replaceAll("import.meta.hot", "viteHot"))(page.hot, page.window);
+    runInPage(client, page);
     /** Riffbook turns pick mode on or off, as the main process does in the Web view. */
     const pickMode = (on: boolean) =>
       page.listeners.get("message")!({ source: page.window, data: { type: PICK_MODE, on } });
@@ -385,9 +395,11 @@ describe("the pick overlay", () => {
     click(page.skip);
     click(page.water);
 
-    const [skip, water] = deliver().map((line) => JSON.parse(line.slice(PICK_LINE.length + 1)));
-    expect(skip.selector).toBe("main.md\\:flex.w-1\\/2 > button.water:nth-of-type(2)");
-    expect(water.selector).toBe("button#go\\.now");
+    const [skip, water] = deliver().map(
+      (line) => JSON.parse(line.slice(PICK_LINE.length + 1)) as { selector: string },
+    );
+    expect(skip!.selector).toBe("main.md\\:flex.w-1\\/2 > button.water:nth-of-type(2)");
+    expect(water!.selector).toBe("button#go\\.now");
   });
 
   it("keeps its outline out of the HTML of a picked element that holds it", () => {

@@ -36,10 +36,10 @@ function standInView(loads: Promise<void> = Promise.resolve()) {
         return loads;
       },
       setWindowOpenHandler: (handler) => (openHandler = handler),
-      on: ((event: string, listener: never) => {
+      on: (event: string, listener: never) => {
         if (event === "did-finish-load") loaded = listener;
         else listeners.set(event, listener);
-      }) as ViewLike["webContents"]["on"],
+      },
       executeJavaScript: (code) => {
         record.ran.push(code);
         return Promise.resolve();
