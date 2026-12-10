@@ -299,9 +299,13 @@ interface JobRecord {
   };
 }
 
-/** A purpose's words alone: no case, spacing or punctuation. Purposes are compared by them. */
+/**
+ * A purpose's words alone: no case, spacing or punctuation, and each accented letter written one
+ * way (NFC), however macOS hands it on. Purposes are compared by them.
+ */
 const purposeWords = (purpose: string) =>
   purpose
+    .normalize("NFC")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
@@ -312,7 +316,7 @@ const purposeWords = (purpose: string) =>
  * the 255 bytes a folder's name may take on macOS, however long the purpose.
  */
 const prototypeFolder = (purpose: string) =>
-  [...purposeWords(purpose.normalize("NFC")).replace(/ +/g, "-")].slice(0, 60).join("").replace(/-+$/, "");
+  [...purposeWords(purpose).replace(/ +/g, "-")].slice(0, 60).join("").replace(/-+$/, "");
 
 const shortName = (skill: string) => skill.split(":").pop()!;
 
@@ -1206,11 +1210,28 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     // Not while any of them writes: the owner's words that asked for it are a turn of each Job's
     // too, and a rebase takes the worktree away while it replays the branch. The Session's
     // prototypes share that worktree, so one's rebase replays the others' folders too (#93).
-    let waiting = jobs.length;
-    for (const job of jobs)
-      job.prototype!.whenIdle(() => {
-        if (--waiting === 0) for (const each of jobs) void pullInMainNow(record, sitting, each);
+    whenAllIdle(jobs, () => {
+      for (const job of jobs) void pullInMainNow(record, sitting, job);
+    });
+  };
+
+  /**
+   * Runs `then` once every one of `jobs` is idle at the same moment: a Job that went idle early
+   * and began another turn while the others finished is waited for again.
+   */
+  const whenAllIdle = (jobs: JobRecord[], then: () => void) => {
+    const from = (index: number, waited: boolean): void => {
+      if (index === jobs.length) return waited ? from(0, false) : then();
+      let now = true;
+      let idle = false;
+      jobs[index]!.prototype!.whenIdle(() => {
+        idle = true;
+        if (!now) from(index + 1, true);
       });
+      now = false;
+      if (idle) from(index + 1, waited);
+    };
+    from(0, false);
   };
 
   const pullInMainNow = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
@@ -1550,6 +1571,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         const twin = running(sitting).find((r) => r.role !== "conductor" && isFor(r, name));
         if (twin)
           return { ok: false, error: `A Job for "${twin.purpose}" is already running (${twin.skill}).` };
+        // Two purposes alike in their first 60 characters would share a folder, and write over each other (#93).
+        const folder = prototypeFolder(name);
+        const sharer = prototypeSkills.has(skill)
+          ? running(sitting).find((r) => r.prototype && prototypeFolder(r.purpose) === folder)
+          : undefined;
+        if (sharer)
+          return {
+            ok: false,
+            error: `The prototype for "${sharer.purpose}" already runs in the folder prototypes/${folder}: give this one a purpose whose first words differ.`,
+          };
         const started = startJob(record, sitting, "background", skill, name);
         started.job.sendTurn(`/${skill} ${name}\n\nThe conversation so far:\n${transcript(record)}`);
         if (byOwner) decide(record, `Start ${shortName(skill)}: ${name}`);

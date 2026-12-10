@@ -155,8 +155,7 @@ export async function headOf(git: RunGit, worktree: PrototypeWorktree): Promise<
 /**
  * "Pull in main": commits what its Job has written, as `savePrototype` does, rebases the branch
  * onto `origin`'s `main`, fetched just before, and pushes it in place of the branch `origin` had.
- * Resolves to the subjects of the commits on `main` that `since` (by default the branch as it is)
- * lacked, newest first, however they got there (a merged pull request or a push straight to
+ * Resolves to the subjects of the commits on `main` that `since` lacked, newest first, however they got there (a merged pull request or a push straight to
  * `main`): none when it had nothing new. `since` is where this prototype's Job last had the branch
  * (`headOf`): another prototype's pull in the same worktree may have rebased it already (#93).
  * A rebase that stops on a conflict is undone, leaving the branch as it was, and rejects saying so.
@@ -166,7 +165,7 @@ export async function pullInMain(
   git: RunGit,
   worktree: PrototypeWorktree,
   purpose: string,
-  since = "HEAD",
+  since: string,
 ): Promise<string[]> {
   const { path: folder, branch } = worktree;
   await commitPrototype(git, worktree, purpose);

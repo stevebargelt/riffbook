@@ -498,6 +498,50 @@ describe("several prototypes in the Web view", () => {
     expect([watering.pulledIn, settings.pulledIn]).toEqual([1, 1]);
   });
 
+  it("waits again for a Job that starts writing while the other one finishes, before pulling in main for both (#93)", async () => {
+    const { conductor, fakes, watering, settings } = twoPrototypes();
+    const [wateringJob, settingsJob] = fakes.jobs.running().filter((job) => job.spec.skill === PROTOTYPE);
+    wateringJob!.calls.turnEnded();
+    expect(conductor().pullInMain()).toEqual({ ok: true });
+    await settle();
+
+    // The watering screen's Job is told of an error, and writes again, before the settings one ends its turn.
+    watering.calls.error("Cannot find module './Gauge'");
+    await settle();
+    settingsJob!.calls.turnEnded();
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([0, 0]);
+
+    wateringJob!.calls.turnEnded();
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([1, 1]);
+  });
+
+  it("refuses a second prototype whose folder would be the first one's, so neither writes over the other (#93)", () => {
+    const { conductor, fakes } = setUp();
+    const long = `the ${"very ".repeat(20)}long`;
+    conductor().startJob({ skill: PROTOTYPE, purpose: `${long} watering screen`, byOwner: false });
+    conductor().startJob({ skill: PROTOTYPE, purpose: "\u00c9cran d'arrosage", byOwner: false });
+
+    expect(
+      conductor().startJob({ skill: PROTOTYPE, purpose: `${long} settings screen`, byOwner: false }),
+    ).toEqual({
+      ok: false,
+      error: `The prototype for "${long} watering screen" already runs in the folder prototypes/the-${"very-".repeat(11)}v: give this one a purpose whose first words differ.`,
+    });
+    // The same words with its É written as E and a combining accent, as macOS may hand it on.
+    expect(
+      conductor().startJob({ skill: PROTOTYPE, purpose: "E\u0301cran d'arrosage", byOwner: false }),
+    ).toEqual({
+      ok: false,
+      error: `A Job for "\u00c9cran d'arrosage" is already running (${PROTOTYPE}).`,
+    });
+    expect(fakes.prototypes.running().map((p) => p.request.folder)).toEqual([
+      `the-${"very-".repeat(11)}v`,
+      "écran-d-arrosage",
+    ]);
+  });
+
   it("names a prototype's folder for its purpose's words alone, so the same purpose finds the same folder (#93)", () => {
     const { conductor, fakes } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "  The Watering   Screen!", byOwner: false });

@@ -1377,7 +1377,9 @@ describe("saving a Session's prototype", () => {
       writeFileSync(path.join(hooks, hook), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     await git(["config", "core.hooksPath", hooks], worktree.path);
 
-    expect(await pullInMain(git, worktree, "the watering screen")).toEqual(["feat: reminders (#8)"]);
+    expect(await pullInMain(git, worktree, "the watering screen", await headOf(git, worktree))).toEqual([
+      "feat: reminders (#8)",
+    ]);
 
     expect(await onOrigin(["log", "--format=%s", "riffbook/7"])).toBe(
       [
@@ -1398,7 +1400,7 @@ describe("saving a Session's prototype", () => {
     await mergeOnGitHub(remote, "notes.md", "one\n", "chore: earlier push");
     const later = await mergeOnGitHub(remote, "more.md", "two\n", "chore: later merge");
 
-    expect(await pullInMain(git, worktree, "the watering screen")).toEqual([
+    expect(await pullInMain(git, worktree, "the watering screen", await headOf(git, worktree))).toEqual([
       "chore: later merge",
       "chore: earlier push",
     ]);
@@ -1460,7 +1462,7 @@ describe("saving a Session's prototype", () => {
       "export function App() { return <p>Water</p>; }\n",
     );
 
-    expect(await pullInMain(git, worktree, "the watering screen")).toEqual([]);
+    expect(await pullInMain(git, worktree, "the watering screen", await headOf(git, worktree))).toEqual([]);
 
     expect(await onOrigin(["show", "riffbook/7:prototypes/the-watering-screen/src/App.tsx"])).toBe(
       "export function App() { return <p>Water</p>; }",
@@ -1480,7 +1482,9 @@ describe("saving a Session's prototype", () => {
     await savePrototype(git, worktree, "the watering screen");
     const before = await onOrigin(["rev-parse", "riffbook/7"]);
 
-    await expect(pullInMain(git, worktree, "the watering screen")).rejects.toThrow(
+    await expect(
+      pullInMain(git, worktree, "the watering screen", await headOf(git, worktree)),
+    ).rejects.toThrow(
       /could not rebase the prototype's branch riffbook\/7 onto main, so it is left as it was/,
     );
 
