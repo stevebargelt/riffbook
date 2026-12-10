@@ -1,5 +1,7 @@
 import {
   chmodSync,
+  realpathSync,
+  symlinkSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -40,7 +42,7 @@ function standInNode(): string {
   const node = path.join(bin, "node");
   writeFileSync(
     node,
-    '#!/bin/sh\necho "node=$0"\nfor arg in "$@"; do echo "arg=$arg"; done\necho "ELECTRON_RUN_AS_NODE=${ELECTRON_RUN_AS_NODE-unset}"\necho "TMPDIR=$TMPDIR"\n',
+    '#!/bin/sh\necho "node=$0"\nfor arg in "$@"; do echo "arg=$arg"; done\necho "ELECTRON_RUN_AS_NODE=${ELECTRON_RUN_AS_NODE-unset}"\necho "TMPDIR=$TMPDIR"\nIFS= read -r settings < "$3"; echo "settings=$settings"\n',
   );
   chmodSync(node, 0o755);
   return bin;
@@ -72,6 +74,65 @@ describe("the sandbox a prototype's commands run in", () => {
     expect(output).toMatch(/^TMPDIR=.*[\\/]riffbook-temp-[^\\/]+[\\/]srt-[^\\/]+$/m);
   });
 
+  it("gives srt every path resolved through symlinks, as the sandbox matches only real paths", async () => {
+    // The test world's temp folder is reached through a symlink, as macOS's `/var/folders` is.
+    const folder = tempDir("riffbook-prototype-");
+    const real = tempDir("riffbook-real-");
+    const linked = path.join(tempDir("riffbook-link-"), "app-data");
+    symlinkSync(real, linked);
+    const temp = tempDir("riffbook-temp-");
+    const world = sandboxWorld({ srt, temp });
+
+    const child = world.sandboxed("npm", ["install"], {
+      cwd: folder,
+      env: { PATH: standInNode(), HOME: "/Users/owner" },
+      // appData through the symlink, one folder in it not made yet, and paths in `~` as srt reads them.
+      rules: {
+        ...sandboxRules(folder, [PACKAGE_REGISTRY], linked),
+        filesystem: {
+          ...sandboxRules(folder, [PACKAGE_REGISTRY], linked).filesystem,
+          denyWrite: [path.join(linked, "not-yet", "file")],
+        },
+      },
+    });
+    const { output, code } = await finished(child);
+
+    expect(code).toBe(0);
+    const settings = JSON.parse(/^settings=(.*)$/m.exec(output)![1]!);
+    const tmp = /^TMPDIR=(.*)$/m.exec(output)![1]!;
+    expect(folder).not.toBe(realpathSync(folder));
+    expect(settings.filesystem.allowWrite).toEqual([realpathSync(folder), path.join(tmp, "tmp")]);
+    // srt's own temp folder, its socket's, is made in the real temp folder too.
+    expect(path.dirname(tmp)).toBe(realpathSync(temp));
+    expect(settings.filesystem.denyRead).toContain(realpathSync(real));
+    expect(settings.filesystem.denyRead).not.toContain(linked);
+    expect(settings.filesystem.denyRead).toContain("~/.ssh");
+    expect(settings.filesystem.denyWrite).toEqual([path.join(realpathSync(real), "not-yet", "file")]);
+  });
+
+  it("makes srt's temp folder where its proxy's socket path fits macOS's 104 bytes, even when the temp folder named is long", async () => {
+    // A TMPDIR as long as the owner's `/var/folders/…/T/` with the test world's folders in it.
+    const long = path.join(tempDir("riffbook-temp-"), "a".repeat(40), "b".repeat(40));
+    mkdirSync(long, { recursive: true });
+    const world = sandboxWorld({ srt, temp: long });
+
+    const child = world.sandboxed("npm", ["install"], {
+      cwd: tempDir("riffbook-prototype-"),
+      env: { PATH: standInNode(), HOME: "/Users/owner" },
+      rules: sandboxRules(tempDir("riffbook-prototype-"), [PACKAGE_REGISTRY], "/userData"),
+    });
+    const { output, code } = await finished(child);
+
+    expect(code).toBe(0);
+    const tmp = /^TMPDIR=(.*)$/m.exec(output)![1]!;
+    // The longest name srt gives its socket there: `srt-mux-<pid>-<n>.sock`, a macOS pid at most 99999.
+    expect(Buffer.byteLength(path.join(tmp, "srt-mux-99999-zz.sock"))).toBeLessThan(104);
+    // In `/tmp`, as the system has it.
+    expect(path.dirname(tmp)).toBe(realpathSync("/tmp"));
+    // Its temp folder still goes when it exits.
+    expect(existsSync(tmp)).toBe(false);
+  });
+
   it("starts nothing when the command's PATH has no node, and says so", () => {
     const folder = tempDir("riffbook-prototype-");
     const temp = tempDir("riffbook-temp-");
@@ -96,9 +157,9 @@ describe("the sandbox a prototype's commands run in", () => {
     async () => {
       const folder = tempDir("riffbook-prototype-");
       const outside = tempDir("riffbook-outside-");
-      // srt's socket path may be at most 104 bytes: its temp folder sits in a short one, as the
-      // system's is on a Mac, not under the test world's longer one.
-      const temp = tempDir("rb-", "/tmp");
+      // Under the test world's temp folder: reached through a symlink, as `/var/folders` is, and
+      // too long for srt's socket path (104 bytes at most) on a Mac (#94).
+      const temp = tempDir("riffbook-temp-");
       mkdirSync(path.join(folder, "src"));
       const world = sandboxWorld({ srt, temp });
       const PATH = process.env.PATH ?? "";
@@ -132,6 +193,7 @@ describe("the sandbox a prototype's commands run in", () => {
       expect(existsSync(path.join(outside, "escape.txt"))).toBe(false);
       // Its temp folder goes when it exits.
       expect(readdirSync(temp)).toEqual([]);
+      expect(output).not.toMatch(/Operation not permitted/);
     },
     60_000,
   );
