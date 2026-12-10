@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -160,6 +161,25 @@ describe("the app's wiring", () => {
       `byId("voice-settings-close").addEventListener("click", () => ${dialogVar}.close());`,
     );
     expect(renderer).toContain(`event.key === "Escape" && !event.shiftKey && ${dialogVar}.open) return;`);
+  });
+
+  it("keeps every Work pane tab inside the Work pane, clear of the Web view, and moves the Web view with the layout", () => {
+    const css = readFileSync(path.join(outdir, "renderer/styles.css"), "utf8");
+    const renderer = readFileSync(path.join(outdir, "renderer/renderer.js"), "utf8");
+    // The tabs wrap onto a second row rather than run past the Work pane's edge under the prototype's page.
+    expect(css).toMatch(/^\.work > \.tabs \{[^}]*flex-wrap: wrap;/m);
+    // Each tab keeps its label on one line and its own width, so a row break falls between tabs.
+    expect(css).toMatch(/^\.work > \.tabs button \{[^}]*flex: none;/m);
+    expect(css).toMatch(/^\.work > \.tabs button \{[^}]*white-space: nowrap;/m);
+    // The Web view is placed again whenever its pane or the Work pane beside it changes size, and on a window resize.
+    const frameVar = /var (\w+) = byId\("web-frame"\);/.exec(renderer)?.[1];
+    expect(frameVar).toBeDefined();
+    const observer = new RegExp(`(\\w+)\\.observe\\(${frameVar}\\)`).exec(renderer)?.[1];
+    expect(observer).toBeDefined();
+    const workVar = /var (\w+) = document\.querySelector\("\.pane\.work"\)/.exec(renderer)?.[1];
+    expect(workVar).toBeDefined();
+    expect(renderer).toContain(`${observer}.observe(${workVar});`);
+    expect(renderer).toContain('window.addEventListener("resize", placeWebView);');
   });
 
   it("keeps the renderer away from the engine and Node: it bundles neither", () => {
@@ -678,7 +698,8 @@ describe("handing the renderer's port from process to process", () => {
     expect(lastViewModel().work.activity.map((job) => [job.role, job.purpose])).toEqual([
       ["interviewer", "interview the owner"],
       ["conductor", "choose the Interviewer and start and stop Jobs"],
-      ["background", "research: soil moisture sensors"],
+      // Named without its Skill's word, which every line naming it already says (#95).
+      ["background", "soil moisture sensors"],
     ]);
 
     // A Job's course tool reaches Activity; the owner's overrides reach Decisions.
@@ -701,7 +722,7 @@ describe("handing the renderer's port from process to process", () => {
     const { decisions, activity } = lastViewModel().work;
     expect(decisions.map((d) => d.text)).toEqual([
       "Pin the Interviewer: grilling",
-      "Stop research: research: soil moisture sensors",
+      "Stop research: soil moisture sensors",
       "Release the pin on grilling",
       "Interviewer: wayfinder",
     ]);
@@ -744,8 +765,8 @@ describe("handing the renderer's port from process to process", () => {
       .interview.entries.filter((e) => e.speaker === "agent")
       .map((e) => e.text);
     expect(lines.slice(-2)).toEqual([
-      'research finished "research: pots": Terracotta dries fastest.',
-      'wayfinder is interviewing you. Nothing is running in the background. Finished: research for "research: pots".',
+      'research finished "pots": Terracotta dries fastest.',
+      'wayfinder is interviewing you. Nothing is running in the background. Finished: research for "pots".',
     ]);
   });
 
@@ -1747,13 +1768,26 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     // Its packages already installed.
     mkdirSync(path.join(folder, "node_modules"));
     writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    // The agent host names it through a symlink, as macOS's `/var/folders` is `/private/var/folders`.
+    const linked = path.join(tempDir("riffbook-link-"), "prototype");
+    symlinkSync(folder, linked);
+    // The system's temp folder too long for srt's socket path in it, as the owner's TMPDIR under
+    // `/var/folders` with the test world's folders in it is (#94).
+    const longTemp = path.join(tempDir("riffbook-long-temp-"), "t".repeat(60));
+    mkdirSync(longTemp);
     const child = standInSpawn();
     const { forks } = await runMain([], { "node:child_process": child.module });
     const host = forks[0]!;
 
     const PATH = pathWithNode();
-    host.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH });
-    await vi.waitFor(() => expect(child.spawned).toHaveLength(2));
+    const wasTemp = process.env.TMPDIR;
+    process.env.TMPDIR = longTemp;
+    try {
+      host.emit("message", { type: PROTOTYPE_START, id: 3, folder: linked, PATH });
+      await vi.waitFor(() => expect(child.spawned).toHaveLength(2));
+    } finally {
+      process.env.TMPDIR = wasTemp;
+    }
 
     const srt = path.join(root, "node_modules", "@anthropic-ai", "sandbox-runtime", "dist", "cli.js");
     const [vite, tsc] = child.spawned;
@@ -1763,19 +1797,21 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
       expect(run.command).toBe(path.join(PATH.split(":")[0]!, "node"));
       expect(realpathSync(run.args[0]!)).toBe(realpathSync(srt));
       expect(run.args[1]).toBe("--settings");
-      expect(run.options).toMatchObject({ cwd: folder, env: { PATH, HOME: "/Users/owner" } });
+      expect(run.options).toMatchObject({ cwd: linked, env: { PATH, HOME: "/Users/owner" } });
       expect(run.options.env).not.toHaveProperty("ELECTRON_RUN_AS_NODE");
       // srt makes its proxy's socket in its own temp folder, TMPDIR: one Riffbook has made for
-      // this command, short enough for a socket's path on macOS (104 bytes), and outside what the
-      // command may write. The command's own temp folder (srt hands it as TMPDIR, `/tmp/claude`
+      // this command, short enough for a socket's path on macOS (104 bytes, so in `/tmp` when the
+      // system's temp folder is too long), and outside what the command may write. The command's own temp folder (srt hands it as TMPDIR, `/tmp/claude`
       // unless told) is one Riffbook has made inside that, the one other place it may write.
       const { TMPDIR, CLAUDE_CODE_TMPDIR } = run.options.env;
       expect(statSync(TMPDIR!).isDirectory()).toBe(true);
       expect(Buffer.byteLength(path.join(TMPDIR!, "srt-mux-99999-zz.sock"))).toBeLessThan(104);
       expect(statSync(CLAUDE_CODE_TMPDIR!).isDirectory()).toBe(true);
       expect(path.dirname(CLAUDE_CODE_TMPDIR!)).toBe(TMPDIR);
+      expect(path.dirname(TMPDIR!)).toBe(realpathSync("/tmp"));
       expect(run.settings).toMatchObject({
-        // Riffbook's own keys, in Electron's userData folder, are hidden from it.
+        // Riffbook's own keys, in Electron's userData folder, are hidden from it. Every path is
+        // the real one, through no symlink: the sandbox would refuse writes to the folder otherwise.
         filesystem: {
           allowWrite: [folder, CLAUDE_CODE_TMPDIR],
           denyWrite: [],
@@ -1787,13 +1823,13 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     expect(vite!.options.env.TMPDIR).not.toBe(tsc!.options.env.TMPDIR);
     const viteArgs = vite!.args.slice(vite!.args.indexOf("--") + 1);
     expect(viteArgs.slice(0, 4)).toEqual([
-      path.join(folder, "node_modules", ".bin", "vite"),
+      path.join(linked, "node_modules", ".bin", "vite"),
       "--host",
       "127.0.0.1",
       "--port",
     ]);
     expect(tsc!.args.slice(tsc!.args.indexOf("--") + 1)).toEqual([
-      path.join(folder, "node_modules", ".bin", "tsc"),
+      path.join(linked, "node_modules", ".bin", "tsc"),
       "--noEmit",
       "--watch",
       "--preserveWatchOutput",

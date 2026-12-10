@@ -294,6 +294,19 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
+/*
+ * The Work pane's tabs wrap onto a second row when the pane is narrower than they are (a third of
+ * what the Interview pane leaves once the Web view opens), rather than run under the prototype's page.
+ */
+.work > .tabs {
+  flex-wrap: wrap;
+}
+
+.work > .tabs button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .tabs button {
   padding: 10px 14px;
   border: none;

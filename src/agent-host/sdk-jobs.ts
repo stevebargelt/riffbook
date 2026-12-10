@@ -354,7 +354,7 @@ function conductorServer(calls: ConductorCalls) {
   const tools = [
     tool(
       "start_job",
-      'Start a background Job on one Skill the Playbook allows, with a short stated purpose ("research: Deepgram end-of-turn latency"). Refused if a running Job has the same purpose.',
+      'Start a background Job on one Skill the Playbook allows, with a short stated purpose that names what, not the Skill ("Deepgram end-of-turn latency", "settings screen"): Riffbook already says the Skill beside it. Refused if a running Job has the same purpose.',
       { skill: z.string(), purpose: z.string(), by_owner: byOwner },
       async (args) =>
         answer(calls.startJob({ skill: args.skill, purpose: args.purpose, byOwner: args.by_owner })),
