@@ -2,6 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1647,6 +1648,17 @@ describe("following the build", () => {
   });
 });
 
+/**
+ * A login shell's PATH whose first folder holds the owner's `node` (never run: the tests stand in
+ * for `node:child_process`), then `/usr/bin:/bin`.
+ */
+function pathWithNode(): string {
+  const bin = tempDir("riffbook-bin-");
+  writeFileSync(path.join(bin, "node"), "#!/bin/sh\n");
+  chmodSync(path.join(bin, "node"), 0o755);
+  return `${bin}:/usr/bin:/bin`;
+}
+
 describe("the main process runs each prototype's dev server, sandboxed", () => {
   /** Stands in for `node:child_process`: records each spawn, whose output and exit the test makes. */
   function standInSpawn() {
@@ -1697,20 +1709,20 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     const { forks } = await runMain([], { "node:child_process": child.module });
     const host = forks[0]!;
 
-    host.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/opt/homebrew/bin:/usr/bin:/bin" });
+    const PATH = pathWithNode();
+    host.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH });
     await vi.waitFor(() => expect(child.spawned).toHaveLength(2));
 
     const srt = path.join(root, "node_modules", "@anthropic-ai", "sandbox-runtime", "dist", "cli.js");
     const [vite, tsc] = child.spawned;
     for (const run of [vite!, tsc!]) {
-      // Electron's own binary, acting as Node, runs the sandbox's srt script.
-      expect(run.command).toBe("/Applications/Riffbook.app/electron");
+      // The owner's node, the first on their login shell's PATH, runs the sandbox's srt script:
+      // not Electron's own binary as Node, under which srt cannot make its proxy's socket (#75).
+      expect(run.command).toBe(path.join(PATH.split(":")[0]!, "node"));
       expect(realpathSync(run.args[0]!)).toBe(realpathSync(srt));
       expect(run.args[1]).toBe("--settings");
-      expect(run.options).toMatchObject({
-        cwd: folder,
-        env: { ELECTRON_RUN_AS_NODE: "1", PATH: "/opt/homebrew/bin:/usr/bin:/bin", HOME: "/Users/owner" },
-      });
+      expect(run.options).toMatchObject({ cwd: folder, env: { PATH, HOME: "/Users/owner" } });
+      expect(run.options.env).not.toHaveProperty("ELECTRON_RUN_AS_NODE");
       // srt makes its proxy's socket in its own temp folder, TMPDIR: one Riffbook has made for
       // this command, short enough for a socket's path on macOS (104 bytes), and outside what the
       // command may write. The command's own temp folder (srt hands it as TMPDIR, `/tmp/claude`
@@ -1767,7 +1779,7 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
     expect([vite!.signals, tsc!.signals]).toEqual([["SIGTERM"], ["SIGTERM"]]);
 
     // When the agent host exits, its prototypes' dev servers go with it.
-    host.emit("message", { type: PROTOTYPE_START, id: 4, folder, PATH: "/usr/bin:/bin" });
+    host.emit("message", { type: PROTOTYPE_START, id: 4, folder, PATH: pathWithNode() });
     await vi.waitFor(() => expect(child.spawned).toHaveLength(4));
     host.emit("exit", 1);
     expect(child.spawned.slice(2).map((run) => run.signals)).toEqual([["SIGTERM"], ["SIGTERM"]]);
@@ -1797,7 +1809,7 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
       path.join(resources, "app.asar", "dist", "main.js"),
     );
 
-    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: pathWithNode() });
     await vi.waitFor(() => expect(child.spawned).toHaveLength(2));
 
     for (const run of child.spawned) {
@@ -1819,6 +1831,30 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
         expect(value).not.toMatch(/[\\/]app\.asar[\\/]/);
       }
     }
+  });
+
+  it("tells the agent host when the login shell's PATH has no node to run the sandbox on, and starts nothing", async () => {
+    const folder = tempDir("riffbook-prototype-");
+    mkdirSync(path.join(folder, "node_modules"));
+    writeFileSync(path.join(folder, "node_modules", ".package-lock.json"), "{}");
+    const child = standInSpawn();
+    const { forks } = await runMain([], { "node:child_process": child.module });
+    const PATH = `${tempDir("riffbook-bin-")}:/nowhere`;
+
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH });
+
+    await vi.waitFor(() =>
+      expect(forks[0]!.posts).toEqual([
+        [
+          {
+            type: PROTOTYPE_ERROR,
+            id: 3,
+            message: `The prototype's dev server could not start:\nThere is no \`node\` on your login shell's PATH (${PATH}), which the sandbox runs on.`,
+          },
+        ],
+      ]),
+    );
+    expect(child.spawned).toEqual([]);
   });
 });
 
@@ -1860,7 +1896,7 @@ describe("the Web view shows the running prototype", () => {
     place({ sender: page }, { url: "http://127.0.0.1:5199/", bounds });
     expect(webViews).toEqual([]);
 
-    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: pathWithNode() });
     await vi.waitFor(() => expect(printers).toHaveLength(1));
     printers[0]!(`  ➜  Local:   ${url}\n`);
 
@@ -1916,7 +1952,7 @@ describe("the Web view shows the running prototype", () => {
     const host = forks[0]!;
     const taken = () =>
       host.posts.flat().filter((m) => (m as { type: string }).type === PROTOTYPE_SCREENSHOT_TAKEN);
-    host.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    host.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: pathWithNode() });
     await vi.waitFor(() => expect(printers).toHaveLength(1));
     printers[0]!(`  ➜  Local:   ${url}\n`);
 
@@ -1975,7 +2011,7 @@ describe("the Web view shows the running prototype", () => {
     const { forks, ipcHandlers, windowPages, windowEvents, webViews } = await runMain([], {
       "node:child_process": { spawn },
     });
-    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: "/usr/bin:/bin" });
+    forks[0]!.emit("message", { type: PROTOTYPE_START, id: 3, folder, PATH: pathWithNode() });
     await vi.waitFor(() => expect(printers).toHaveLength(1));
     printers[0]!(`  ➜  Local:   ${url}\n`);
     const place = ipcHandlers.get(WEB_VIEW)!;
