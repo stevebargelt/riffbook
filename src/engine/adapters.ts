@@ -140,9 +140,9 @@ export interface JobCalls {
   /**
    * Proposes one settled Ticket: filed as a sub-issue of the Spec and released to the agent runner
    * (`ready-for-agent`) once the owner confirms it on screen. Refused before the Spec is filed.
-   * `prototype` is the purpose of the prototype Job whose area it is in, or null: while that Job
-   * runs, the Ticket is filed held, without `ready-for-agent`, until the Job stops or the owner
-   * releases it.
+   * `prototype` is the purpose of the running prototype whose area it is in, or null: while that
+   * prototype runs, the Ticket is filed held, without `ready-for-agent`, until it stops or the
+   * owner releases it.
    */
   fileTicket(ticket: { title: string; body: string; prototype: string | null }): RouteResult;
   /**
@@ -493,8 +493,8 @@ export interface FiledTicket {
    */
   released?: true;
   /**
-   * Held: filed while a prototype Job with this purpose ran, so not yet released. It is released
-   * when that Job stops, when the owner releases it by voice, or when the Session is opened again.
+   * Held: filed while a prototype with this purpose ran, so not yet released. It is released
+   * when that prototype stops, when the owner releases it by voice, or when the Session is opened again.
    * Absent on every other Ticket, and on records written before Tickets were held.
    */
   held?: string;

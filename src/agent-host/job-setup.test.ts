@@ -178,6 +178,15 @@ describe("the Conductor's prompt", () => {
     expect(CONDUCTOR_PROMPT).toContain("call mcp__riff__release_ticket with its number");
   });
 
+  it("keeps a prototype past its Job, works on it again with its own purpose, and stops it only at the owner's word (#105)", () => {
+    expect(CONDUCTOR_PROMPT).toContain(
+      "A prototype keeps running after its Job finishes, until the owner stops it",
+    );
+    expect(CONDUCTOR_PROMPT).toContain(
+      'start a prototype Job with that prototype\'s purpose, as your turn lists it under "Web view": it works on the same prototype, in its folder.',
+    );
+  });
+
   it('routes "pull in main" to its pull_in_main tool (#37)', () => {
     expect(CONDUCTOR_PROMPT).toContain('When they say to pull in main ("pull in main"');
     expect(CONDUCTOR_PROMPT).toContain("call mcp__riff__pull_in_main");
