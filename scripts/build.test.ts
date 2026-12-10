@@ -679,7 +679,8 @@ describe("handing the renderer's port from process to process", () => {
     expect(lastViewModel().work.activity.map((job) => [job.role, job.purpose])).toEqual([
       ["interviewer", "interview the owner"],
       ["conductor", "choose the Interviewer and start and stop Jobs"],
-      ["background", "research: soil moisture sensors"],
+      // Named without its Skill's word, which every line naming it already says (#95).
+      ["background", "soil moisture sensors"],
     ]);
 
     // A Job's course tool reaches Activity; the owner's overrides reach Decisions.
@@ -702,7 +703,7 @@ describe("handing the renderer's port from process to process", () => {
     const { decisions, activity } = lastViewModel().work;
     expect(decisions.map((d) => d.text)).toEqual([
       "Pin the Interviewer: grilling",
-      "Stop research: research: soil moisture sensors",
+      "Stop research: soil moisture sensors",
       "Release the pin on grilling",
       "Interviewer: wayfinder",
     ]);
@@ -745,8 +746,8 @@ describe("handing the renderer's port from process to process", () => {
       .interview.entries.filter((e) => e.speaker === "agent")
       .map((e) => e.text);
     expect(lines.slice(-2)).toEqual([
-      'research finished "research: pots": Terracotta dries fastest.',
-      'wayfinder is interviewing you. Nothing is running in the background. Finished: research for "research: pots".',
+      'research finished "pots": Terracotta dries fastest.',
+      'wayfinder is interviewing you. Nothing is running in the background. Finished: research for "pots".',
     ]);
   });
 
