@@ -24,7 +24,7 @@ import {
   type WebContents,
 } from "electron";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import type { KeyValues } from "../engine/adapters";
 import { outsideAsar } from "../shared/asar";
@@ -121,7 +121,7 @@ function startPrototype(host: UtilityProcess, id: unknown, folder: string, PATH:
   try {
     // Run from outside app.asar: srt hands files it finds beside itself to other programs.
     const srt = outsideAsar(createRequire(__filename).resolve("@anthropic-ai/sandbox-runtime/dist/cli.js"));
-    world = sandboxWorld({ node: process.execPath, srt });
+    world = sandboxWorld({ srt, temp: tmpdir() });
   } catch (error) {
     host.postMessage({
       type: PROTOTYPE_ERROR,
