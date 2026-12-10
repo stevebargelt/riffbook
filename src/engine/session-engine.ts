@@ -229,6 +229,8 @@ interface Sitting {
   owed: boolean;
   /** Finished background Jobs' lines, said once at the next gap. */
   unsaid: string[];
+  /** "Pull in main" outcomes held while the owner talks, said once they are quiet. */
+  pulled: string[];
   /** The id of the Conductor's queued suggestion to switch away from the pinned Interviewer. */
   suggestion: string | null;
   /** The Conductor has made its one suggestion during this pin. */
@@ -338,6 +340,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     announcement: null,
     owed: false,
     unsaid: [],
+    pulled: [],
     suggestion: null,
     suggested: false,
     playing: null,
@@ -938,7 +941,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
                 `Riffbook: write the prototype in ${folderPath}, on branch ${branch}: only that folder is yours to write in. ` +
                   "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
                   "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
-                  "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to.\n\n" +
+                  "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to. " +
+                  'When they say "pull in main", Riffbook pulls it in, not you, and tells you how it went in a message starting "Riffbook:": never tell the owner to pull it in or run git themselves.\n\n' +
                   `${specContext(record)}\n\n${pulls}`,
               );
             });
@@ -1167,9 +1171,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     );
 
   /**
-   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed; when that brought
-   * in commits, the Job (still running) is told them, with what is merged now, and the owner hears
-   * how it went at the next gap.
+   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed. The Job (still
+   * running) is told how it went: the commits it brought in, with what is merged now, that `main`
+   * had nothing new, or why it failed. The owner hears how it went as soon as it is done, unless
+   * they are talking then.
    */
   const pullInMain = (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     job.events.push("Pulling in main");
@@ -1181,30 +1186,48 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   const pullInMainNow = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
     let outcome: string;
+    let told: string;
     try {
       const brought = await job.prototype!.running.pullInMain();
-      job.events.push("Pulled in main");
       if (brought.length === 0) {
+        job.events.push("Nothing new on main");
         outcome = `"${job.purpose}" already has everything on main, so there was nothing to pull in.`;
+        told =
+          "Riffbook: the owner asked to pull in `main`, and your prototype's branch already had everything on it, so nothing changed. " +
+          "Riffbook has told the owner; do not tell them to pull it in themselves.";
       } else {
+        job.events.push("Pulled in main");
         outcome = `Pulled main into "${job.purpose}".`;
         const pulls = await mergedPulls(record);
-        if (job.status === "running")
-          job.job.sendTurn(
-            "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
-              "so files outside your prototype folder may have changed. The commits it brought in, newest first:\n" +
-              `${brought.map((subject) => `- ${oneLine(subject)}`).join("\n")}\n\n${specContext(record)}\n\n${pulls}`,
-          );
+        told =
+          "Riffbook: the owner pulled in `main`: your prototype's branch is rebased onto `main` as it was just fetched, " +
+          "so files outside your prototype folder may have changed. The commits it brought in, newest first:\n" +
+          `${brought.map((subject) => `- ${oneLine(subject)}`).join("\n")}\n\n${specContext(record)}\n\n${pulls}`;
       }
     } catch (error) {
       job.events.push(`Could not pull in main: ${errorText(error)}`);
       outcome = `Could not pull main into "${job.purpose}": ${errorText(error)}`;
+      told =
+        "Riffbook: the owner asked to pull in `main`, and Riffbook could not, so your prototype's branch is as it was. " +
+        `Riffbook has told the owner; do not tell them to pull it in themselves. Why: ${errorText(error)}`;
     }
+    if (job.status === "running") job.job.sendTurn(told);
     if (openSitting(record) === sitting) {
-      sitting.unsaid.push(outcome);
-      if (sitting.owed && !midTurn && liveWords() === "") sayFinished(record, sitting);
+      // The owner asked for it and is waiting on it: said now, not held for the gap after their
+      // next turn (by then a later "pull in main" would seem to answer with this one's outcome).
+      sitting.pulled.push(outcome);
+      sayPulled(record, sitting);
     }
     changed();
+  };
+
+  /**
+   * Each "pull in main" outcome not yet said, said as soon as the owner is quiet: at once, or as
+   * their turn ends, with words or without.
+   */
+  const sayPulled = (record: SessionRecord, sitting: Sitting) => {
+    if (midTurn || liveWords() !== "") return;
+    for (const line of sitting.pulled.splice(0)) utter(record, sitting, line);
   };
 
   /** The prototype's worktree is pushed on `branch`: kept in the record, and linked from the Spec. */
@@ -1632,6 +1655,14 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (building.length === 0)
           return { ok: false, error: "No prototype is running, so there is no branch to pull main into." };
         decide(record, "Pull in main");
+        // The Interviewer heard the owner's words too: Riffbook does this, so it must not. Told
+        // once for the whole request; a prototype Interviewer is told how its own pull went instead.
+        const others = building.filter((r) => r !== sitting.interviewer).map((r) => `"${r.purpose}"`);
+        if (sitting.interviewer && others.length > 0)
+          sitting.interviewer.job.sendTurn(
+            `Riffbook: Riffbook is pulling \`main\` into the prototype${others.length > 1 ? "s" : ""} ${others.join(", ")} for the owner, and tells them how it went. ` +
+              "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
+          );
         for (const job of building) pullInMain(record, sitting, job);
         return done();
       },
@@ -1696,6 +1727,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     sitting.notice = null;
     sitting.owed = true;
     sitting.halted = false;
+    sayPulled(record, sitting);
     sayFinished(record, sitting);
     askNext(record, sitting);
     // The Jobs never saw the Conductor's suggestion, so a "yes" to it must not accept one of theirs.
@@ -1793,6 +1825,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             endSpokenTurn("");
             changed();
           }, settings.holdMs);
+        // A turn of no words (a cough) ends no turn, but the owner is quiet again.
+        else sayPulled(open.record, open.sitting);
         changed();
         return;
       }
@@ -1958,6 +1992,8 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           turnEvents.forceEndTurn();
           endSpokenTurn(speaking);
         }
+        const open = talking();
+        if (open) sayPulled(open.record, open.sitting);
       }
       changed();
     },
