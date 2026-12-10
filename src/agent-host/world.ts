@@ -45,6 +45,7 @@ import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
 import {
+  headOf,
   prototypeWorktree,
   prototypeWorktreeOf,
   pullInMain,
@@ -257,9 +258,17 @@ export function realWorld(
         let stopped = false;
         let server: DevServer | undefined;
         const where = prototypeWorktreeOf(worktreesDir, request).path;
-        const made = inTurn(where, () =>
-          prototypeWorktree({ worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git }, request),
-        );
+        // Where this prototype's Job last had the Session's branch: its pull in main tells it what
+        // came in since, even after another prototype's pull rebased the shared branch (#93).
+        let since = "HEAD";
+        const made = inTurn(where, async () => {
+          const worktree = await prototypeWorktree(
+            { worktreesDir, templateDir: PROTOTYPE_TEMPLATE_DIR, git },
+            request,
+          );
+          since = await headOf(git, worktree);
+          return worktree;
+        });
         made.then(
           (worktree) => {
             if (stopped) return;
@@ -280,7 +289,13 @@ export function realWorld(
             );
           },
           pullInMain() {
-            return inTurn(where, () => made.then((worktree) => pullInMain(git, worktree, request.purpose)));
+            return inTurn(where, () =>
+              made.then(async (worktree) => {
+                const brought = await pullInMain(git, worktree, request.purpose, since);
+                since = await headOf(git, worktree);
+                return brought;
+              }),
+            );
           },
           screenshot() {
             return server ? server.screenshot() : Promise.reject(new Error("its dev server has not started"));

@@ -309,9 +309,11 @@ const samePurpose = (a: string, b: string) => purposeWords(a) === purposeWords(b
 /**
  * A prototype's own folder in its Session's worktree: its purpose's words, joined by `-`. Each
  * prototype running in a Session has a purpose of its own, so a folder of its own (#93); the same
- * purpose, started again, finds the folder it wrote in.
+ * purpose, started again, finds the folder it wrote in. At most 60 characters (240 bytes), under
+ * the 255 bytes a folder's name may take on macOS, however long the purpose.
  */
-const prototypeFolder = (purpose: string) => purposeWords(purpose).replace(/ +/g, "-");
+const prototypeFolder = (purpose: string) =>
+  [...purposeWords(purpose.normalize("NFC")).replace(/ +/g, "-")].slice(0, 60).join("").replace(/-+$/, "");
 
 const shortName = (skill: string) => skill.split(":").pop()!;
 
@@ -1177,17 +1179,22 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     );
 
   /**
-   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed. The Job (still
-   * running) is told how it went: the commits it brought in, with what is merged now, that `main`
-   * had nothing new, or why it failed. The owner hears how it went as soon as it is done, unless
-   * they are talking then.
+   * "Pull in main": the Session's prototype branch is rebased onto `main` and pushed, for each of
+   * `jobs`, its running prototypes. Each Job (still running) is told how it went: the commits it
+   * brought in, with what is merged now, that `main` had nothing new, or why it failed. The owner
+   * hears how it went as soon as it is done, unless they are talking then.
    */
-  const pullInMain = (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
-    job.events.push("Pulling in main");
+  const pullInMain = (record: SessionRecord, sitting: Sitting, jobs: JobRecord[]) => {
+    for (const job of jobs) job.events.push("Pulling in main");
     changed();
-    // Not while the Job writes: the owner's words that asked for it are a turn of the Job's too,
-    // and a rebase takes the prototype folder away while it replays the branch.
-    job.prototype!.whenIdle(() => void pullInMainNow(record, sitting, job));
+    // Not while any of them writes: the owner's words that asked for it are a turn of each Job's
+    // too, and a rebase takes the worktree away while it replays the branch. The Session's
+    // prototypes share that worktree, so one's rebase replays the others' folders too (#93).
+    let waiting = jobs.length;
+    for (const job of jobs)
+      job.prototype!.whenIdle(() => {
+        if (--waiting === 0) for (const each of jobs) void pullInMainNow(record, sitting, each);
+      });
   };
 
   const pullInMainNow = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
@@ -1669,7 +1676,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             `Riffbook: Riffbook is pulling \`main\` into the prototype${others.length > 1 ? "s" : ""} ${others.join(", ")} for the owner, and tells them how it went. ` +
               "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
           );
-        for (const job of building) pullInMain(record, sitting, job);
+        pullInMain(record, sitting, building);
         return done();
       },
       text(delta) {

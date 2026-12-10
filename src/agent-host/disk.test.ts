@@ -25,6 +25,7 @@ import { listApps } from "./home-apps";
 import { newProjectCreator, type RunGh } from "./new-project";
 import { inspectFolder } from "./project-folders";
 import {
+  headOf,
   prototypeWorktree,
   pullInMain,
   savePrototype,
@@ -1403,6 +1404,53 @@ describe("saving a Session's prototype", () => {
     ]);
 
     expect(await onOrigin(["rev-parse", "riffbook/7~1"])).toBe(later);
+  });
+
+  it('"pull in main" still names what came in to a second prototype whose branch the first one\'s pull already rebased (#93)', async () => {
+    const { worktree: watering } = await prototypeMade();
+    const worktreesDir = path.dirname(path.dirname(watering.path));
+    const project = path.join(path.dirname(worktreesDir), "plants");
+    const settings = await prototypeWorktree(
+      { worktreesDir, templateDir: PROTOTYPE_TEMPLATE, git },
+      { purpose: "the settings screen", projectPath: project, sessionId: "7", folder: "the-settings-screen" },
+    );
+    const wateringSince = await headOf(git, watering);
+    const settingsSince = await headOf(git, settings);
+    const remote = (await git(["remote", "get-url", "origin"], watering.path)).trim();
+    await mergeOnGitHub(remote, "notes.md", "one\n", "chore: later merge");
+
+    expect(await pullInMain(git, watering, "the watering screen", wateringSince)).toEqual([
+      "chore: later merge",
+    ]);
+    expect(await pullInMain(git, settings, "the settings screen", settingsSince)).toEqual([
+      "chore: later merge",
+    ]);
+    // Told from where it now has the branch, the next pull names nothing.
+    expect(await pullInMain(git, settings, "the settings screen", await headOf(git, settings))).toEqual([]);
+  });
+
+  it("starts a prototype in its own folder in a worktree made before #93, leaving the old `prototype` folder as it was", async () => {
+    const { worktree: watering, onOrigin } = await prototypeMade();
+    // A Session from before #93 wrote its one prototype in `prototype`.
+    mkdirSync(path.join(watering.path, "prototype"));
+    writeFileSync(path.join(watering.path, "prototype", "App.tsx"), "export const App = () => <p>Old</p>;\n");
+    await git(["add", "prototype"], watering.path);
+    await git(["commit", "-m", "chore: the old prototype"], watering.path);
+    await git(["push", "origin", "riffbook/7"], watering.path);
+    const worktreesDir = path.dirname(path.dirname(watering.path));
+    const project = path.join(path.dirname(worktreesDir), "plants");
+
+    const again = await prototypeWorktree(
+      { worktreesDir, templateDir: PROTOTYPE_TEMPLATE, git },
+      { purpose: "the old screen", projectPath: project, sessionId: "7", folder: "the-old-screen" },
+    );
+
+    expect(readFileSync(path.join(again.prototype, "src", "App.tsx"), "utf8")).toBe(
+      readFileSync(path.join(PROTOTYPE_TEMPLATE, "src", "App.tsx"), "utf8"),
+    );
+    expect(await onOrigin(["show", "riffbook/7:prototype/App.tsx"])).toBe(
+      "export const App = () => <p>Old</p>;",
+    );
   });
 
   it('"pull in main" with nothing new on main names none, and still pushes what the Job wrote (#77)', async () => {

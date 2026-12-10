@@ -758,7 +758,7 @@ describe("handing the renderer's port from process to process", () => {
     writeFileSync(
       path.join(bin, "git"),
       '#!/bin/sh\necho "$* in $PWD, GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$HOME/git.log"\n' +
-        'case "$1" in for-each-ref) echo refs/remotes/origin/riffbook/4;; rev-parse) exit 1;; worktree) mkdir -p "$6";; log) echo "chore: later merge";; esac\n',
+        'case "$1 $2" in for-each-ref*) echo refs/remotes/origin/riffbook/4;; "rev-parse HEAD") echo 5eed;; rev-parse*) exit 1;; worktree*) mkdir -p "$6";; log*) echo "chore: later merge";; esac\n',
       { mode: 0o755 },
     );
     // Stands in for gh: one pull request merged into main.
@@ -796,7 +796,7 @@ describe("handing the renderer's port from process to process", () => {
     const worktree = path.join(home, "code", "worktrees", "plants", `riffbook-${sessionId}`);
     const logFile = path.join(home, "git.log");
     const log = () => (existsSync(logFile) ? readFileSync(logFile, "utf8") : "");
-    await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
+    await vi.waitFor(() => expect(log()).toContain("rev-parse HEAD"), { timeout: 10_000 });
     expect(log()).toBe(
       // The new Session was numbered past every earlier Session's branch, here or on origin (#78).
       `for-each-ref --format=%(refname) refs/heads/riffbook/ refs/remotes/origin/riffbook/ in ${project}, GIT_TERMINAL_PROMPT=0\n` +
@@ -808,7 +808,9 @@ describe("handing the renderer's port from process to process", () => {
         `ls-tree --name-only HEAD -- prototypes/the-watering-screen in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `add -- prototypes/the-watering-screen in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `commit --no-verify -m chore: start the prototype from Riffbook's template -- prototypes/the-watering-screen in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
-        `push --set-upstream origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
+        `push --set-upstream origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        // Where its Job has the branch: a pull in main tells it what came in since (#93).
+        `rev-parse HEAD in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
     // Started from the prototype template the build ships beside the agent host.
     const prototype = path.join(worktree, "prototypes", "the-watering-screen");
@@ -935,14 +937,15 @@ describe("handing the renderer's port from process to process", () => {
     expect(await sdk.queries[1]!.tools.pull_in_main!({})).toEqual({
       content: [{ type: "text", text: "done" }],
     });
-    await vi.waitFor(() => expect(log()).toContain("push"), { timeout: 10_000 });
+    await vi.waitFor(() => expect(log()).toContain("rev-parse HEAD"), { timeout: 10_000 });
     expect(log()).toBe(
       `add --all -- prototypes/the-watering-screen in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `diff --cached --name-only -- prototypes/the-watering-screen in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `fetch origin main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
-        `log --format=%s HEAD..origin/main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `log --format=%s 5eed..origin/main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
         `rebase --no-verify --autostash origin/main in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
-        `push --no-verify --force-with-lease origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
+        `push --no-verify --force-with-lease origin riffbook/${sessionId} in ${worktree}, GIT_TERMINAL_PROMPT=0\n` +
+        `rev-parse HEAD in ${worktree}, GIT_TERMINAL_PROMPT=0\n`,
     );
     expect(await builder.nextInput()).toMatchObject({
       message: {

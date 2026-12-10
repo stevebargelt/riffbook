@@ -484,15 +484,40 @@ describe("several prototypes in the Web view", () => {
     expect([watering.stopped, settings.stopped]).toEqual([false, false]);
   });
 
+  it("pulls in main for neither until both Jobs have ended their turns, since one's rebase replays the other's folder too (#93)", async () => {
+    const { conductor, fakes, watering, settings } = twoPrototypes();
+    const [wateringJob, settingsJob] = fakes.jobs.running().filter((job) => job.spec.skill === PROTOTYPE);
+    wateringJob!.calls.turnEnded();
+
+    expect(conductor().pullInMain()).toEqual({ ok: true });
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([0, 0]);
+
+    settingsJob!.calls.turnEnded();
+    await settle();
+    expect([watering.pulledIn, settings.pulledIn]).toEqual([1, 1]);
+  });
+
   it("names a prototype's folder for its purpose's words alone, so the same purpose finds the same folder (#93)", () => {
     const { conductor, fakes } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "  The Watering   Screen!", byOwner: false });
-    conductor().startJob({ skill: PROTOTYPE, purpose: "Écran d'arrosage", byOwner: false });
+    // Its É written as E and a combining accent, as macOS may hand it on.
+    conductor().startJob({ skill: PROTOTYPE, purpose: "Écran d'arrosage", byOwner: false });
 
     expect(fakes.prototypes.running().map((p) => p.request.folder)).toEqual([
       "the-watering-screen",
       "écran-d-arrosage",
     ]);
+  });
+
+  it("keeps a long purpose's folder name to 60 characters, under the 255 bytes macOS allows a name (#93)", () => {
+    const { conductor, fakes, jobFor } = setUp();
+    const purpose = `the ${"very ".repeat(20)}long settings screen`;
+    conductor().startJob({ skill: PROTOTYPE, purpose, byOwner: false });
+
+    const folder = fakes.prototypes.running()[0]!.request.folder;
+    expect(folder).toBe(`the-${"very-".repeat(11)}v`);
+    expect(jobFor(PROTOTYPE).spec.writesPrototypeOf?.folder).toBe(folder);
   });
 
   it("lists each by its Job's purpose, oldest first, and shows the first", () => {

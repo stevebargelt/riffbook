@@ -147,11 +147,18 @@ export async function savePrototype(
   await git(["push", "--no-verify", "origin", worktree.branch], worktree.path);
 }
 
+/** The commit the worktree's branch is at: a `since` for a later `pullInMain`. */
+export async function headOf(git: RunGit, worktree: PrototypeWorktree): Promise<string> {
+  return (await git(["rev-parse", "HEAD"], worktree.path)).trim();
+}
+
 /**
  * "Pull in main": commits what its Job has written, as `savePrototype` does, rebases the branch
  * onto `origin`'s `main`, fetched just before, and pushes it in place of the branch `origin` had.
- * Resolves to the subjects of the commits on `main` the branch lacked, newest first, however they
- * got there (a merged pull request or a push straight to `main`): none when it had nothing new.
+ * Resolves to the subjects of the commits on `main` that `since` (by default the branch as it is)
+ * lacked, newest first, however they got there (a merged pull request or a push straight to
+ * `main`): none when it had nothing new. `since` is where this prototype's Job last had the branch
+ * (`headOf`): another prototype's pull in the same worktree may have rebased it already (#93).
  * A rebase that stops on a conflict is undone, leaving the branch as it was, and rejects saying so.
  * Rejects with git's reason when another step fails.
  */
@@ -159,11 +166,12 @@ export async function pullInMain(
   git: RunGit,
   worktree: PrototypeWorktree,
   purpose: string,
+  since = "HEAD",
 ): Promise<string[]> {
   const { path: folder, branch } = worktree;
   await commitPrototype(git, worktree, purpose);
   await git(["fetch", "origin", MAIN], folder);
-  const lacked = await git(["log", "--format=%s", `HEAD..origin/${MAIN}`], folder);
+  const lacked = await git(["log", "--format=%s", `${since}..origin/${MAIN}`], folder);
   try {
     // Past the Project's pre-rebase hook, as Riffbook's commits are past its other hooks; a file
     // the Job writes in the meantime is stashed and put back.
