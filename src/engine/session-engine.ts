@@ -299,12 +299,24 @@ interface JobRecord {
   };
 }
 
-/** A purpose's words alone: no case, spacing or punctuation. Purposes are compared by them. */
+/**
+ * A purpose's words alone: no case, spacing or punctuation, and each accented letter written one
+ * way (NFC), however macOS hands it on. Purposes are compared by them.
+ */
 const purposeWords = (purpose: string) =>
   purpose
+    .normalize("NFC")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
+/**
+ * A prototype's own folder in its Session's worktree: its purpose's words, joined by `-`. Each
+ * prototype running in a Session has a purpose of its own, so a folder of its own (#93); the same
+ * purpose, started again, finds the folder it wrote in. At most 60 characters (240 bytes), under
+ * the 255 bytes a folder's name may take on macOS, however long the purpose.
+ */
+const prototypeFolder = (purpose: string) =>
+  [...purposeWords(purpose).replace(/ +/g, "-")].slice(0, 60).join("").replace(/-+$/, "");
 
 const shortName = (skill: string) => skill.split(":").pop()!;
 
@@ -912,7 +924,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         interviewer: role === "interviewer",
         skills: [...playbook.skills],
         writesPrototypeOf: prototypeSkills.has(skill)
-          ? { projectPath: record.projectPath, sessionId: record.id }
+          ? { projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) }
           : null,
       },
       calls,
@@ -946,7 +958,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       // Its errors come after it is told where to write.
       let told: Promise<void> = Promise.resolve();
       const running = prototypes.start(
-        { purpose, projectPath: record.projectPath, sessionId: record.id },
+        { purpose, projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) },
         {
           folder(folderPath, branch) {
             if (!live()) return;
@@ -1187,17 +1199,39 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     );
 
   /**
-   * "Pull in main": the Job's prototype branch is rebased onto `main` and pushed. The Job (still
-   * running) is told how it went: the commits it brought in, with what is merged now, that `main`
-   * had nothing new, or why it failed. The owner hears how it went as soon as it is done, unless
-   * they are talking then.
+   * "Pull in main": the Session's prototype branch is rebased onto `main` and pushed, for each of
+   * `jobs`, its running prototypes. Each Job (still running) is told how it went: the commits it
+   * brought in, with what is merged now, that `main` had nothing new, or why it failed. The owner
+   * hears how it went as soon as it is done, unless they are talking then.
    */
-  const pullInMain = (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
-    job.events.push("Pulling in main");
+  const pullInMain = (record: SessionRecord, sitting: Sitting, jobs: JobRecord[]) => {
+    for (const job of jobs) job.events.push("Pulling in main");
     changed();
-    // Not while the Job writes: the owner's words that asked for it are a turn of the Job's too,
-    // and a rebase takes the prototype folder away while it replays the branch.
-    job.prototype!.whenIdle(() => void pullInMainNow(record, sitting, job));
+    // Not while any of them writes: the owner's words that asked for it are a turn of each Job's
+    // too, and a rebase takes the worktree away while it replays the branch. The Session's
+    // prototypes share that worktree, so one's rebase replays the others' folders too (#93).
+    whenAllIdle(jobs, () => {
+      for (const job of jobs) void pullInMainNow(record, sitting, job);
+    });
+  };
+
+  /**
+   * Runs `then` once every one of `jobs` is idle at the same moment: a Job that went idle early
+   * and began another turn while the others finished is waited for again.
+   */
+  const whenAllIdle = (jobs: JobRecord[], then: () => void) => {
+    const from = (index: number, waited: boolean): void => {
+      if (index === jobs.length) return waited ? from(0, false) : then();
+      let now = true;
+      let idle = false;
+      jobs[index]!.prototype!.whenIdle(() => {
+        idle = true;
+        if (!now) from(index + 1, true);
+      });
+      now = false;
+      if (idle) from(index + 1, waited);
+    };
+    from(0, false);
   };
 
   const pullInMainNow = async (record: SessionRecord, sitting: Sitting, job: JobRecord) => {
@@ -1537,6 +1571,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         const twin = running(sitting).find((r) => r.role !== "conductor" && isFor(r, name));
         if (twin)
           return { ok: false, error: `A Job for "${twin.purpose}" is already running (${twin.skill}).` };
+        // Two purposes alike in their first 60 characters would share a folder, and write over each other (#93).
+        const folder = prototypeFolder(name);
+        const sharer = prototypeSkills.has(skill)
+          ? running(sitting).find((r) => r.prototype && prototypeFolder(r.purpose) === folder)
+          : undefined;
+        if (sharer)
+          return {
+            ok: false,
+            error: `The prototype for "${sharer.purpose}" already runs in the folder prototypes/${folder}: give this one a purpose whose first words differ.`,
+          };
         const started = startJob(record, sitting, "background", skill, name);
         started.job.sendTurn(`/${skill} ${name}\n\nThe conversation so far:\n${transcript(record)}`);
         if (byOwner) decide(record, `Start ${shortName(skill)}: ${name}`);
@@ -1676,7 +1720,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             `Riffbook: Riffbook is pulling \`main\` into the prototype${others.length > 1 ? "s" : ""} ${others.join(", ")} for the owner, and tells them how it went. ` +
               "Do not reply about it, and never tell the owner to pull it in or run git themselves.",
           );
-        for (const job of building) pullInMain(record, sitting, job);
+        pullInMain(record, sitting, building);
         return done();
       },
       text(delta) {

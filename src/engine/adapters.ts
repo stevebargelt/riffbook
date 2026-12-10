@@ -173,9 +173,10 @@ export interface JobSpec {
   skills: string[];
   /**
    * For a Job on a Skill of the Playbook's Prototype Step, the Session whose prototype worktree
-   * it may write files in, and nowhere else. `null` for every other Job, which only reads.
+   * it writes in, and its own prototype's folder there, the one place it may write files. `null`
+   * for every other Job, which only reads.
    */
-  writesPrototypeOf: Pick<PrototypeRequest, "projectPath" | "sessionId"> | null;
+  writesPrototypeOf: Pick<PrototypeRequest, "projectPath" | "sessionId" | "folder"> | null;
 }
 
 /** One running Job (a long-lived Agent SDK query in streaming-input mode). */
@@ -306,6 +307,11 @@ export interface PrototypeRequest {
   purpose: string;
   projectPath: string;
   sessionId: string;
+  /**
+   * The prototype's own folder in the Session's worktree, named for its purpose's words
+   * (`the-settings-screen`): each prototype in a Session has one, so two run side by side (#93).
+   */
+  folder: string;
 }
 
 /** What a running prototype tells the Session. */
