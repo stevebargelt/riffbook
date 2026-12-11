@@ -53,6 +53,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - run: npm install
+
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 

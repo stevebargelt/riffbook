@@ -37,6 +37,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - run: npm install
+
       # The agent's GitHub token is minted when the action starts; the rules tell it this time.
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
