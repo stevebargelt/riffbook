@@ -48,4 +48,6 @@ _Avoid_: agent pane
 
 **Pick mode**: while it is on, a click on an element in the **Web view**, a **Spec** section or a **Ticket** picks it, instead of acting, and ends pick mode.
 
+**Paused**: a **sitting** in which the agent holds everything it would say, and the mic starts muted. The owner may unmute it to talk without resuming, and the **Jobs** keep working. _Avoid:_ muted, which is the mic alone.
+
 **Chip**: what the owner picked in **pick mode**, shown above the text box and sent with their next turn, spoken or typed, to every **Job** and the **Conductor**. It stays on that turn in the transcript.

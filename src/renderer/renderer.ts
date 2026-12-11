@@ -39,10 +39,12 @@ const notice = byId<HTMLParagraphElement>("notice");
 const micState = byId<HTMLSpanElement>("mic-state");
 const micStart = byId<HTMLButtonElement>("mic-start");
 const micMute = byId<HTMLButtonElement>("mic-mute");
-const holdMode = byId<HTMLInputElement>("mic-hold-mode");
+const holdMode = byId<HTMLButtonElement>("mic-hold-mode");
+const pauseButton = byId<HTMLButtonElement>("pause");
+const controlsStatus = byId<HTMLParagraphElement>("controls-status");
 const talkButton = byId<HTMLButtonElement>("mic-talk");
 const hushButton = byId<HTMLButtonElement>("voice-hush");
-const stopButton = byId<HTMLButtonElement>("voice-stop");
+const skipButton = byId<HTMLButtonElement>("voice-skip");
 const voiceMute = byId<HTMLButtonElement>("voice-mute");
 const pickButton = byId<HTMLButtonElement>("pick");
 const chip = byId<HTMLParagraphElement>("chip");
@@ -445,13 +447,19 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
             : "Hold to talk";
   micState.classList.toggle("live", capturing && hasDeepgramKey && mic.live);
   micStart.hidden = capturing;
+  controlsStatus.textContent = voice.status;
+  // Each toggle's label names what a click will do; its fill and `aria-pressed`, whether it is on.
+  pauseButton.disabled = screen.session.readOnly;
+  pauseButton.setAttribute("aria-pressed", String(voice.speech.paused));
+  byId("pause").querySelector(".label")!.textContent = voice.speech.paused ? "Play" : "Pause";
   micMute.setAttribute("aria-pressed", String(mic.muted));
-  micMute.textContent = mic.muted ? "Unmute" : "Mute";
-  holdMode.checked = mic.mode === "hold-to-talk";
+  micMute.textContent = mic.muted ? "Unmute mic" : "Mute";
+  holdMode.setAttribute("aria-pressed", String(mic.mode === "hold-to-talk"));
   talkButton.hidden = mic.mode !== "hold-to-talk";
   talkButton.setAttribute("aria-pressed", String(mic.holding));
+  // Hush and Skip are disabled when they would do nothing.
   hushButton.disabled = !voice.speech.speaking;
-  stopButton.disabled = screen.session.readOnly;
+  skipButton.disabled = screen.session.readOnly || !voice.speech.working;
   voiceMute.setAttribute("aria-pressed", String(voice.speech.muted));
   voiceMute.textContent = voice.speech.muted ? "Unmute voice" : "Mute voice";
   // Pointing: pick mode, and the chip that goes with the next turn.
@@ -692,9 +700,20 @@ async function startMic(): Promise<void> {
 
 micStart.addEventListener("click", () => void startMic());
 micMute.addEventListener("click", () => send({ type: "mic", change: { muted: !current?.voice.mic.muted } }));
-holdMode.addEventListener("change", () =>
-  send({ type: "mic", change: { mode: holdMode.checked ? "hold-to-talk" : "open", holding: false } }),
+holdMode.addEventListener("click", () =>
+  send({
+    type: "mic",
+    change: { mode: current?.voice.mic.mode === "hold-to-talk" ? "open" : "hold-to-talk", holding: false },
+  }),
 );
+const togglePause = () => send({ type: "pause", paused: !current?.voice.speech.paused });
+pauseButton.addEventListener("click", togglePause);
+/** Hush and Skip flash when used, by click or key. */
+const flash = (button: HTMLButtonElement) => {
+  button.classList.remove("flash");
+  void button.offsetWidth;
+  button.classList.add("flash");
+};
 
 const holding = (on: boolean) => {
   if (current?.voice.mic.holding !== on) send({ type: "mic", change: { holding: on } });
@@ -704,8 +723,14 @@ talkButton.addEventListener("pointerup", () => holding(false));
 talkButton.addEventListener("pointerleave", () => holding(false));
 const inTextField = (target: EventTarget | null) =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
-hushButton.addEventListener("click", () => send({ type: "hush" }));
-stopButton.addEventListener("click", () => send({ type: "stop-turn" }));
+hushButton.addEventListener("click", () => {
+  flash(hushButton);
+  send({ type: "hush" });
+});
+skipButton.addEventListener("click", () => {
+  flash(skipButton);
+  send({ type: "stop-turn" });
+});
 voiceMute.addEventListener("click", () => send({ type: "voice-mute", muted: !current?.voice.speech.muted }));
 pickButton.addEventListener("click", () => {
   const screen = current?.screen;
@@ -713,11 +738,26 @@ pickButton.addEventListener("click", () => {
 });
 byId<HTMLButtonElement>("chip-drop").addEventListener("click", () => send({ type: "drop-chip" }));
 window.addEventListener("keydown", (event) => {
-  // Esc hushes the agent and Shift-Esc stops its turn, wherever the focus is; with Voice
+  // Esc hushes the agent and Shift-Esc skips its turn, wherever the focus is; with Voice
   // settings open, Esc closes them instead (the dialog's own cancel).
   if (event.key === "Escape" && !event.shiftKey && voiceSettings.open) return;
   if (event.key === "Escape" && current?.screen.kind === "session") {
+    const button = event.shiftKey ? skipButton : hushButton;
+    if (!button.disabled) flash(button);
     send({ type: event.shiftKey ? "stop-turn" : "hush" });
+    return;
+  }
+  // Space pauses and plays outside a text field (and off a button, which Space clicks); in one it types a space.
+  if (
+    event.key === " " &&
+    current?.screen.kind === "session" &&
+    !current.screen.session.readOnly &&
+    !voiceSettings.open &&
+    !inTextField(event.target) &&
+    !(event.target instanceof HTMLButtonElement)
+  ) {
+    event.preventDefault();
+    if (!event.repeat) togglePause();
     return;
   }
   if (event.key === TALK_KEY && current?.voice.mic.mode === "hold-to-talk" && !inTextField(event.target)) {

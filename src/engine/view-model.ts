@@ -252,8 +252,18 @@ export interface ViewModel {
     speech: {
       /** Its lines are shown, never spoken: a Session runs by text. */
       muted: boolean;
-      /** A line or the thinking cue is playing now: Hush and Stop have something to stop. */
+      /** A line or the thinking cue is playing now: Hush has something to stop. */
       speaking: boolean;
+      /** The open Session is Paused: the agent holds everything it would say, until Play. */
+      paused: boolean;
+      /** The Interviewer is working on the owner's turn: Skip has something to stop. */
+      working: boolean;
     };
+    /**
+     * One line saying what is happening now, over the conversation controls, such as
+     * "Paused · mic muted · 2 questions waiting" or "Listening · agent thinking"; "" outside a
+     * Session open to talk in.
+     */
+    status: string;
   };
 }

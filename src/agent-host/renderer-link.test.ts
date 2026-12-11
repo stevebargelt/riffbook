@@ -120,7 +120,8 @@ describe("agent host ↔ renderer link", () => {
         deepgram: expect.objectContaining({ source: undefined, editable: true }),
         azureSpeech: expect.objectContaining({ source: undefined, editable: true }),
       },
-      speech: { muted: false, speaking: false },
+      speech: { muted: false, speaking: false, paused: false, working: false },
+      status: "Listening · agent quiet",
     });
   });
 
@@ -153,7 +154,7 @@ describe("agent host ↔ renderer link", () => {
     expect(JSON.stringify(engine.viewModel())).not.toContain("az-key");
   });
 
-  it("routes Hush, Stop and the voice's Mute from the renderer to the Session engine", async () => {
+  it("routes Hush, Skip, Pause and the voice's Mute from the renderer to the Session engine", async () => {
     const { engine, fakes, rendererSide, nextMessages } = setUp();
     await nextMessages(1);
     rendererSide.postMessage({ type: "typed-turn", text: "hi" });
@@ -174,6 +175,10 @@ describe("agent host ↔ renderer link", () => {
     rendererSide.postMessage({ type: "voice-mute", muted: true });
     await nextMessages(6);
     expect(engine.viewModel().voice.speech.muted).toBe(true);
+
+    rendererSide.postMessage({ type: "pause", paused: true });
+    await nextMessages(7);
+    expect(engine.viewModel().voice.speech.paused).toBe(true);
   });
 
   it("passes mic audio from the renderer to speech-to-text", async () => {
