@@ -140,11 +140,15 @@ jobs:
           echo "REVIEW_START=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "Auto-merge before review: ${reason:-allowed}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          package-manager-cache: false
+          cache: pnpm
 
-      - run: npm install
+      - run: pnpm install --frozen-lockfile
 
       # The agent's GitHub token is minted when the action starts; the rules tell it this time.
       - id: start
