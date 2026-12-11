@@ -688,6 +688,11 @@ describe("handing the renderer's port from process to process", () => {
     expect(sdk.queries[2]!.options.skills).toEqual(discovery.skills);
     expect(Object.keys(sdk.queries[2]!.tools)).toEqual(["ask", "drop", "course", "spec", "ticket", "done"]);
     expect(sdk.queries[2]!.options.allowedTools).toEqual(expect.arrayContaining(["mcp__riff__done"]));
+    // Told when to call done, the owner's "finish it for now" among them, and nothing of prototypes (#110).
+    expect(sdk.queries[2]!.options.systemPrompt).toMatchObject({ type: "preset", preset: "claude_code" });
+    const researchPrompt = (sdk.queries[2]!.options.systemPrompt as { append: string }).append;
+    expect(researchPrompt).toContain("call mcp__riff__done at once");
+    expect(researchPrompt).not.toContain("mcp__riff__screenshot");
 
     expect(await conductor.tools.pin!({ skill: null, line: "" })).toEqual({
       content: [{ type: "text", text: "done" }],
@@ -852,15 +857,22 @@ describe("handing the renderer's port from process to process", () => {
     expect(Object.keys(builder.tools)).toContain("screenshot");
     expect(sdk.queries[0]!.options.allowedTools).not.toContain("mcp__riff__screenshot");
     expect(Object.keys(sdk.queries[0]!.tools)).not.toContain("screenshot");
+    // Told when to call done: when the owner says to finish, and once its page shows what was asked (#110).
+    const builderPrompt = (builder.options.systemPrompt as { append: string }).append;
+    expect(builderPrompt).toContain("call mcp__riff__done at once");
+    expect(builderPrompt).toContain("check with mcp__riff__screenshot, then call mcp__riff__done");
     expect(builder.options.additionalDirectories).toEqual([path.join(home, "code", "worktrees")]);
-    expect(await builder.nextInput()).toMatchObject({
-      message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
-    });
+    // Its first turn is its Skill's with where to write: its folder, its worktree and its branch (#109).
     const told = await builder.nextInput();
     expect(told).toMatchObject({
       message: {
+        content: expect.stringMatching(/^\/mattpocock-skills:prototype the watering screen\n/),
+      },
+    });
+    expect(told).toMatchObject({
+      message: {
         content: expect.stringContaining(
-          `Riffbook: write the prototype in ${prototype}, on branch riffbook/${sessionId}`,
+          `\n\nRiffbook: write the prototype in ${prototype}, its own folder in the Session's worktree ${worktree}, on branch riffbook/${sessionId}`,
         ),
       },
     });
@@ -1013,11 +1025,13 @@ describe("handing the renderer's port from process to process", () => {
     });
 
     const builder = sdk.queries[2]!;
-    expect(await builder.nextInput()).toMatchObject({
-      message: { content: expect.stringContaining("/mattpocock-skills:prototype the watering screen") },
+    // Its Job hears why in its first turn, so it can tell the owner to start a new Session, rather
+    // than wait in silence or search for a folder (#109).
+    const first = await builder.nextInput();
+    expect(first).toMatchObject({
+      message: { content: expect.stringMatching(/^\/mattpocock-skills:prototype the watering screen\n/) },
     });
-    // Its Job hears why, so it can tell the owner to start a new Session, rather than wait in silence.
-    expect(await builder.nextInput()).toMatchObject({
+    expect(first).toMatchObject({
       message: {
         content: expect.stringContaining(
           `origin already has the branch riffbook/${sessionId}, from an earlier Session, so Riffbook leaves it alone: start a new Session for this prototype`,
