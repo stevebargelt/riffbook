@@ -29,6 +29,17 @@ function tempDir(prefix: string, under = tmpdir()): string {
   return dir;
 }
 
+/**
+ * A temp folder reached through a symlink, as the test world's is, but short enough that srt's
+ * socket path fits in it: the test world's is as long as a Mac's, where srt goes to `/tmp` (#108).
+ */
+function shortTemp(): string {
+  const base = tempDir("rb-", "/tmp");
+  mkdirSync(path.join(base, "real"));
+  symlinkSync(path.join(base, "real"), path.join(base, "t"));
+  return path.join(base, "t");
+}
+
 /** Everything a command printed, and its exit code. */
 function finished(child: SandboxedProcess): Promise<{ output: string; code: number | null }> {
   let output = "";
@@ -54,7 +65,8 @@ describe("the sandbox a prototype's commands run in", () => {
     const empty = tempDir("riffbook-empty-");
     const bin = standInNode();
     const later = standInNode();
-    const world = sandboxWorld({ srt, temp: tempDir("riffbook-temp-") });
+    const temp = shortTemp();
+    const world = sandboxWorld({ srt, temp });
 
     const child = world.sandboxed("npm", ["install"], {
       cwd: folder,
@@ -71,7 +83,9 @@ describe("the sandbox a prototype's commands run in", () => {
     expect(lines.slice(4, 7)).toEqual(["arg=--", "arg=npm", "arg=install"]);
     // Nothing tells it to act as Electron; srt's own temp folder is one made for this command.
     expect(lines).toContain("ELECTRON_RUN_AS_NODE=unset");
-    expect(output).toMatch(/^TMPDIR=.*[\\/]riffbook-temp-[^\\/]+[\\/]srt-[^\\/]+$/m);
+    const tmp = /^TMPDIR=(.*)$/m.exec(output)![1]!;
+    expect(path.dirname(tmp)).toBe(realpathSync(temp));
+    expect(path.basename(tmp)).toMatch(/^srt-[^\\/]+$/);
   });
 
   it("gives srt every path resolved through symlinks, as the sandbox matches only real paths", async () => {
@@ -80,7 +94,7 @@ describe("the sandbox a prototype's commands run in", () => {
     const real = tempDir("riffbook-real-");
     const linked = path.join(tempDir("riffbook-link-"), "app-data");
     symlinkSync(real, linked);
-    const temp = tempDir("riffbook-temp-");
+    const temp = shortTemp();
     const world = sandboxWorld({ srt, temp });
 
     const child = world.sandboxed("npm", ["install"], {
@@ -172,7 +186,9 @@ describe("the sandbox a prototype's commands run in", () => {
             "echo proxy=$HTTPS_PROXY",
             "echo inside > src/inside.txt && echo wrote-inside",
             'echo temp > "$TMPDIR/temp.txt" && echo wrote-temp',
-            `echo outside > ${JSON.stringify(path.join(outside, "escape.txt"))} || echo blocked-outside`,
+            // Seatbelt refusing this write is the sandbox working: its "Operation not permitted"
+            // is kept out of the output, so one from any other step still fails the test (#108).
+            `{ echo outside > ${JSON.stringify(path.join(outside, "escape.txt"))}; } 2>/dev/null || echo blocked-outside`,
           ].join("\n"),
         ],
         {
