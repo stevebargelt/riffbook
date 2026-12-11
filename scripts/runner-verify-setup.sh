@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Readies a Linux agent runner (ubuntu-latest) for the verify-riffbook skill, so `riff.mjs launch`
-# and `riff.mjs doctor` work there as on the owner's Mac. Run it once, from the checkout, after
-# `pnpm install`:
+# and `riff.mjs doctor` work there as on the owner's Mac, but for the Claude login the runner's
+# shell is not given (Doctor's one FAIL there, until it reports it as `skip`). Run it once, from
+# the checkout, after `pnpm install`:
 #
 #   scripts/runner-verify-setup.sh
 #   export DISPLAY=:99   # or prefix each riff.mjs command with DISPLAY=:99
@@ -32,17 +33,24 @@ sudo -n chown root:root "$dist/chrome-sandbox"
 sudo -n chmod 4755 "$dist/chrome-sandbox"
 echo "ok   Electron at $dist/electron, its chrome-sandbox root-owned 4755"
 
-# Xvfb's socket for :99 is up once it accepts clients.
+# An Xvfb on :99 is running and has made its socket. A socket a dead Xvfb left behind is not one:
+# it is removed and a new Xvfb started.
 x99=/tmp/.X11-unix/X99
-if [[ ! -S "$x99" ]]; then
-  command -v Xvfb >/dev/null || sudo -n apt-get install -y xvfb >/dev/null
+xvfb_running() { pgrep -f '(^|/)Xvfb :99( |$)' >/dev/null; }
+xvfb_up() { xvfb_running && [[ -S "$x99" ]]; }
+if ! xvfb_up; then
+  if ! command -v Xvfb >/dev/null; then
+    sudo -n apt-get update -qq
+    sudo -n apt-get install -y -qq xvfb >/dev/null
+  fi
+  xvfb_running || sudo -n rm -f "$x99" /tmp/.X99-lock
   setsid Xvfb :99 -screen 0 1440x900x24 -nolisten tcp >/dev/null 2>&1 < /dev/null &
   for _ in $(seq 1 50); do
-    [[ -S "$x99" ]] && break
+    xvfb_up && break
     sleep 0.1
   done
 fi
-[[ -S "$x99" ]] || { echo "FAIL Xvfb did not start on :99" >&2; exit 1; }
+xvfb_up || { echo "FAIL Xvfb did not start on :99" >&2; exit 1; }
 echo "ok   Xvfb on :99: export DISPLAY=:99 before riff.mjs"
 
 home_agents="$HOME/code/home/AGENTS.md"
