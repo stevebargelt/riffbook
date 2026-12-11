@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import discovery from "../playbooks/discovery.json";
-import { createFakeAdapters } from "./fakes";
+import { createFakeAdapters, type FakePrototype } from "./fakes";
 import { parsePlaybook } from "./playbook";
 import { createSessionEngine, type SessionEngine } from "./session-engine";
 import type { Screen } from "./view-model";
@@ -11,9 +11,15 @@ import type { Screen } from "./view-model";
 const DISCOVERY = parsePlaybook(discovery);
 const PROTOTYPE = "mattpocock-skills:prototype";
 const RESEARCH = "mattpocock-skills:research";
+const GRILL_WITH_DOCS = "mattpocock-skills:grill-with-docs";
 const PLANTS = "/Users/owner/code/plants";
 const SPEC = { title: "Plant reminders", body: "## Problem\n\nPlants die." };
 const WORKTREE = "/Users/owner/code/worktrees/plants/riffbook-s1";
+const FOLDER = `${WORKTREE}/prototypes/the-watering-screen`;
+
+/** Its worktree made and pushed, as the real runner reports it: its Job's first turn goes then. */
+const made = (prototype: FakePrototype) =>
+  prototype.calls.folder(`${WORKTREE}/prototypes/${prototype.request.folder}`, "riffbook/s1", WORKTREE);
 
 /** Lets GitHub calls the engine started on its own finish. */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -73,7 +79,7 @@ describe("a prototype Job's prototype", () => {
     });
   });
 
-  it("tells the prototype's Job the folder and branch to write it in, once they are made, with the Spec and what has merged into main (#37)", async () => {
+  it("names the prototype's folder, worktree and branch in its Job's first turn, with its Skill, the Spec and what has merged into main (#37, #109)", async () => {
     const { fakes, conductor, jobFor } = setUp();
     fakes.issues.merged[PLANTS] = [
       { number: 3, title: "feat: plant list", url: "https://github.com/owner/plants/pull/3" },
@@ -81,16 +87,21 @@ describe("a prototype Job's prototype", () => {
     ];
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     const builder = jobFor(PROTOTYPE);
-    const before = builder.turns.length;
+    await settle();
+    // Until Riffbook can say where to write, the Job has nothing to start on, so never searches.
+    expect(builder.turns).toEqual([]);
 
-    fakes.prototypes
-      .running()[0]!
-      .calls.folder("/Users/owner/code/worktrees/plants/riffbook-s1", "riffbook/s1");
+    fakes.prototypes.running()[0]!.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     await settle();
 
-    expect(builder.turns.slice(before)).toEqual([
-      "Riffbook: write the prototype in /Users/owner/code/worktrees/plants/riffbook-s1, on branch riffbook/s1: " +
-        "only that folder is yours to write in. You cannot run commands there, so only write its files; " +
+    expect(builder.turns).toHaveLength(1);
+    const [first] = builder.turns;
+    expect(first).toMatch(/^\/mattpocock-skills:prototype the watering screen\n\nThe conversation so far:\n/);
+    expect(first!.slice(first!.indexOf("\n\nRiffbook: write"))).toBe(
+      `\n\nRiffbook: write the prototype in ${FOLDER}, its own folder in the Session's worktree ${WORKTREE}, on branch riffbook/s1: ` +
+        "only that folder is yours to write in. Riffbook made it and started it from its prototype template, so your work is all there: " +
+        "never search the home folder or anywhere outside that worktree for it. " +
+        "You cannot run commands there, so only write its files; " +
         "Riffbook commits and pushes them at the end of each of your turns. " +
         "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
         "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to. " +
@@ -99,7 +110,50 @@ describe("a prototype Job's prototype", () => {
         "The pull requests merged into `main`, newest first:\n" +
         "- #5 feat: watering log (https://github.com/owner/plants/pull/5)\n" +
         "- #3 feat: plant list (https://github.com/owner/plants/pull/3)",
-    ]);
+    );
+  });
+
+  it("sends the owner's turns that came while its worktree was made after its first turn, in order (#109)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    engine.typedTurn("Make the buttons big");
+
+    fakes.prototypes.running()[0]!.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
+    await settle();
+
+    const turns = jobFor(PROTOTYPE).turns;
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toMatch(/^\/mattpocock-skills:prototype [^]*\n\nRiffbook: write the prototype in /);
+    expect(turns[1]).toMatch(/^Make the buttons big/);
+  });
+
+  it("starts the Job with why, when its worktree cannot be made (#109)", async () => {
+    const { fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+
+    fakes.prototypes.running()[0]!.calls.error("The prototype's worktree failed: origin already has it");
+    await settle();
+
+    const turns = jobFor(PROTOTYPE).turns;
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatch(/^\/mattpocock-skills:prototype the watering screen\n/);
+    expect(turns[0]).toMatch(
+      /\n\nYour prototype reports an error; fix it:\nThe prototype's worktree failed: origin already has it$/,
+    );
+  });
+
+  it("starts a prototype Interviewer the owner stops before its worktree is made, told why (#109)", async () => {
+    const { conductor, jobFor } = setUp();
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
+
+    conductor().stopJob({ purpose: "interview the owner", byOwner: true });
+    await settle();
+
+    const turns = jobFor(PROTOTYPE).turns;
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatch(
+      /\n\nRiffbook: the owner stopped the prototype "interview the owner", so there is no prototype for you to write\.$/,
+    );
   });
 
   it("gives the prototype's Job the Session's Spec once it is filed (#37)", async () => {
@@ -112,7 +166,7 @@ describe("a prototype Job's prototype", () => {
     await settle();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
-    fakes.prototypes.running()[0]!.calls.folder(WORKTREE, "riffbook/s1");
+    fakes.prototypes.running()[0]!.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     await settle();
 
     const told = jobFor(PROTOTYPE).turns.at(-1)!;
@@ -125,11 +179,11 @@ describe("a prototype Job's prototype", () => {
     fakes.issues.failing = "gh: not logged in";
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
 
-    fakes.prototypes.running()[0]!.calls.folder(WORKTREE, "riffbook/s1");
+    fakes.prototypes.running()[0]!.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     await settle();
 
     const told = jobFor(PROTOTYPE).turns.at(-1)!;
-    expect(told).toMatch(/^Riffbook: write the prototype in /);
+    expect(told).toContain("\n\nRiffbook: write the prototype in ");
     expect(told).toContain("Riffbook could not read the pull requests merged into `main`: gh: not logged in");
   });
 
@@ -137,14 +191,15 @@ describe("a prototype Job's prototype", () => {
     const { fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     const builder = jobFor(PROTOTYPE);
-    const before = builder.turns.length;
     const prototype = fakes.prototypes.running()[0]!;
 
-    prototype.calls.folder(WORKTREE, "riffbook/s1");
+    prototype.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     prototype.calls.error("vite: boom");
     await settle();
 
-    expect(builder.turns.slice(before).map((t) => t.split(" ")[0])).toEqual(["Riffbook:", "Your"]);
+    expect(builder.turns).toHaveLength(2);
+    expect(builder.turns[0]).toContain("\n\nRiffbook: write the prototype in ");
+    expect(builder.turns[1]).toBe("Your prototype reports an error; fix it:\nvite: boom");
   });
 
   it("starts none for a Job on a Skill outside the Playbook's Prototype Step", () => {
@@ -191,6 +246,8 @@ describe("a prototype Job's prototype", () => {
     const { fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: RESEARCH, purpose: "plant watering apps", byOwner: false });
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const builder = jobFor(PROTOTYPE);
     const researcher = jobFor(RESEARCH);
     const before = { builder: builder.turns.length, researcher: researcher.turns.length };
@@ -234,7 +291,7 @@ describe("a prototype Job's prototype", () => {
     const turns = builder.turns.length;
 
     prototype.calls.ready("http://127.0.0.1:51234/");
-    prototype.calls.folder("/Users/owner/code/worktrees/plants/riffbook-s1", "riffbook/s1");
+    prototype.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     prototype.calls.error("late error");
     await settle();
 
@@ -251,7 +308,7 @@ describe("a prototype whose Job has finished (#105)", () => {
     it.conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     const first = it.jobFor(PROTOTYPE);
     const prototype = it.fakes.prototypes.running()[0]!;
-    prototype.calls.folder(WORKTREE, "riffbook/s1");
+    prototype.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     prototype.calls.ready(URL);
     first.calls.finished("Three watering-schedule layouts are up.");
     return { ...it, first, prototype };
@@ -270,7 +327,7 @@ describe("a prototype whose Job has finished (#105)", () => {
     ]);
   });
 
-  it("is worked on again by a Job started for it later, told its folder right after its Skill, on the same dev server", async () => {
+  it("is worked on again by a Job started for it later, told its folder in its first turn, on the same dev server", async () => {
     const { engine, fakes, conductor, jobFor, prototype } = finishedRound();
     await settle();
     engine.typedTurn("Change the watering screen to show a calendar");
@@ -282,11 +339,10 @@ describe("a prototype whose Job has finished (#105)", () => {
 
     expect(fakes.prototypes.started).toEqual([prototype]);
     expect(again.spec.writesPrototypeOf).toMatchObject({ folder: "the-watering-screen" });
+    expect(again.turns).toHaveLength(1);
     expect(again.turns[0]).toMatch(/^\/mattpocock-skills:prototype the watering screen\n/);
-    expect(again.turns[1]).toMatch(
-      new RegExp(
-        `^Riffbook: write the prototype in ${WORKTREE}, on branch riffbook/s1: only that folder is yours`,
-      ),
+    expect(again.turns[0]).toContain(
+      `\n\nRiffbook: write the prototype in ${FOLDER}, its own folder in the Session's worktree ${WORKTREE}, on branch riffbook/s1: only that folder is yours`,
     );
     expect(session(engine).web.prototypes).toEqual([
       { purpose: "the watering screen", url: URL, shown: true },
@@ -312,11 +368,12 @@ describe("a prototype whose Job has finished (#105)", () => {
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     const again = jobFor(PROTOTYPE);
 
-    fakes.prototypes.running()[0]!.calls.folder(WORKTREE, "riffbook/s1");
+    fakes.prototypes.running()[0]!.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     await settle();
 
     expect(fakes.prototypes.started).toHaveLength(1);
-    expect(again.turns.at(-1)).toMatch(/^Riffbook: write the prototype in /);
+    expect(again.turns).toHaveLength(1);
+    expect(again.turns[0]).toContain("\n\nRiffbook: write the prototype in ");
   });
 
   it("stops only when the owner says to stop it, and the Web view closes back to a rail", () => {
@@ -357,7 +414,7 @@ describe("a prototype whose Job has finished (#105)", () => {
     conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
     const interviewer = jobFor(PROTOTYPE);
     const prototype = fakes.prototypes.running()[0]!;
-    prototype.calls.folder(WORKTREE, "riffbook/s1");
+    prototype.calls.folder(FOLDER, "riffbook/s1", WORKTREE);
     prototype.calls.ready(URL);
     await settle();
 
@@ -396,7 +453,7 @@ describe("the prototype's branch", () => {
     branch: string,
   ) => {
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
-    fakes.prototypes.running().at(-1)!.calls.folder(WORKTREE, branch);
+    fakes.prototypes.running().at(-1)!.calls.folder(FOLDER, branch, WORKTREE);
   };
   /** The interviewer writes the Spec and the owner confirms it. */
   const fileSpec = async (engine: SessionEngine, fakes: ReturnType<typeof setUp>["fakes"]) => {
@@ -592,6 +649,8 @@ describe("several prototypes in the Web view", () => {
     it.conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
     it.conductor().startJob({ skill: PROTOTYPE, purpose: "the settings screen", byOwner: false });
     const [watering, settings] = it.fakes.prototypes.running();
+    made(watering!);
+    made(settings!);
     const shown = () =>
       session(it.engine)
         .web.prototypes.filter((p) => p.shown)
@@ -631,6 +690,7 @@ describe("several prototypes in the Web view", () => {
 
   it("pulls in main for neither until both Jobs have ended their turns, since one's rebase replays the other's folder too (#93)", async () => {
     const { conductor, fakes, watering, settings } = twoPrototypes();
+    await settle();
     const [wateringJob, settingsJob] = fakes.jobs.running().filter((job) => job.spec.skill === PROTOTYPE);
     wateringJob!.calls.turnEnded();
 
@@ -645,6 +705,7 @@ describe("several prototypes in the Web view", () => {
 
   it("waits again for a Job that starts writing while the other one finishes, before pulling in main for both (#93)", async () => {
     const { conductor, fakes, watering, settings } = twoPrototypes();
+    await settle();
     const [wateringJob, settingsJob] = fakes.jobs.running().filter((job) => job.spec.skill === PROTOTYPE);
     wateringJob!.calls.turnEnded();
     expect(conductor().pullInMain()).toEqual({ ok: true });
@@ -1033,6 +1094,8 @@ describe('"pull in main" (#37)', () => {
   it("rebases the running prototype onto main, tells its Job what has merged, and tells the owner", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     const before = builder.turns.length;
@@ -1065,6 +1128,8 @@ describe('"pull in main" (#37)', () => {
   it("rebases a prototype whose Job has finished, and tells the Job working on it by then (#105)", async () => {
     const { fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     jobFor(PROTOTYPE).calls.finished("The layouts are up.");
     prototype.newOnMain = ["feat: reminders (#8)"];
@@ -1080,6 +1145,8 @@ describe('"pull in main" (#37)', () => {
   it("brings in a commit pushed straight to main, with no pull request, and tells the Job of it (#77)", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     builder.calls.turnEnded();
@@ -1103,6 +1170,8 @@ describe('"pull in main" (#37)', () => {
   it('says so when main has nothing new, never "Pulled", and tells the Job so (#77, #86)', async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     builder.calls.turnEnded();
@@ -1126,6 +1195,8 @@ describe('"pull in main" (#37)', () => {
   it('answers each "pull in main" with its own outcome, even after the Interviewer has spoken (#86)', async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     jobFor(PROTOTYPE).calls.turnEnded();
     const interviewer = () => fakes.jobs.running().find((job) => job.spec.interviewer)!;
@@ -1163,6 +1234,8 @@ describe('"pull in main" (#37)', () => {
   it("tells the Interviewer that Riffbook pulls in main, so it does not tell the owner to (#86)", async () => {
     const { fakes, conductor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const interviewer = fakes.jobs.running().find((job) => job.spec.interviewer)!;
     const before = interviewer.turns.length;
 
@@ -1192,6 +1265,8 @@ describe('"pull in main" (#37)', () => {
   it("tells a prototype Interviewer only how its own pull went (#86)", async () => {
     const { fakes, conductor } = setUp();
     conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const interviewer = fakes.jobs.running().find((job) => job.spec.interviewer)!;
     interviewer.calls.turnEnded();
     const before = interviewer.turns.length;
@@ -1208,6 +1283,8 @@ describe('"pull in main" (#37)', () => {
   it("holds the outcome while the owner is talking, and says it as their turn ends (#86)", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     jobFor(PROTOTYPE).calls.turnEnded();
     const nothingNew =
       '"the watering screen" already has everything on main, so there was nothing to pull in.';
@@ -1230,6 +1307,8 @@ describe('"pull in main" (#37)', () => {
   it("says a held outcome when a turn ends with no words, not at the owner's next turn (#86)", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     jobFor(PROTOTYPE).calls.turnEnded();
     const nothingNew =
       '"the watering screen" already has everything on main, so there was nothing to pull in.';
@@ -1248,6 +1327,8 @@ describe('"pull in main" (#37)', () => {
   it("says a held outcome when the owner mutes mid-turn before saying a word (#86)", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     jobFor(PROTOTYPE).calls.turnEnded();
     const nothingNew =
       '"the watering screen" already has everything on main, so there was nothing to pull in.';
@@ -1266,6 +1347,8 @@ describe('"pull in main" (#37)', () => {
     // The Agent SDK folds a turn sent while another runs into that one: both end with one result.
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     // Its first turn is still open, and the owner's words "pull in main" are sent to it too.
@@ -1286,6 +1369,8 @@ describe('"pull in main" (#37)', () => {
   it("waits for the Job's quiet to last while it still writes (#77)", async () => {
     const { fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     conductor().pullInMain();
@@ -1302,6 +1387,8 @@ describe('"pull in main" (#37)', () => {
   it("waits while the Job's turn is all tool calls, with no text (#77)", async () => {
     const { fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     conductor().pullInMain();
@@ -1319,6 +1406,8 @@ describe('"pull in main" (#37)', () => {
   it("still pulls, after the last save, when the Job stops while the pull waits (#77)", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     prototype.newOnMain = ["chore: later merge"];
@@ -1344,6 +1433,8 @@ describe('"pull in main" (#37)', () => {
   it("says why when the rebase fails, and tells the Job so (#86)", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     fakes.prototypes.running()[0]!.pullFailing = "main conflicts with the prototype's branch riffbook/s1";
     const builder = jobFor(PROTOTYPE);
     builder.calls.turnEnded();
@@ -1368,6 +1459,8 @@ describe('"pull in main" (#37)', () => {
   it("waits until the Job's turns have ended, so it does not rebase what the Job is writing", async () => {
     const { engine, fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const prototype = fakes.prototypes.running()[0]!;
     const builder = jobFor(PROTOTYPE);
     // Its first turn, then the owner's words that asked for the pull, which it is sent too.
@@ -1402,11 +1495,78 @@ describe('"pull in main" (#37)', () => {
   it("pulls main into no prototype that has stopped", async () => {
     const { fakes, conductor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    made(fakes.prototypes.running()[0]!);
+    await settle();
     const stopped = fakes.prototypes.running()[0]!;
     conductor().stopJob({ purpose: "the watering screen", byOwner: true });
 
     expect(conductor().pullInMain()).toMatchObject({ ok: false });
     await settle();
     expect(stopped.pulledIn).toBe(0);
+  });
+});
+
+describe("the Interviewer, while prototypes run (#109)", () => {
+  const interviewerOf = (fakes: ReturnType<typeof setUp>["fakes"]) =>
+    fakes.jobs.running().find((job) => job.spec.interviewer)!;
+
+  it("is told with the owner's turn which prototypes run and how each stands, and that their own Jobs build them, not it", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the settings screen", byOwner: false });
+    const [watering, settings] = fakes.prototypes.running();
+    made(watering!);
+    made(settings!);
+    watering!.calls.ready("http://127.0.0.1:51234/");
+    await settle();
+    jobFor(PROTOTYPE).calls.finished("The watering screen is up.");
+
+    engine.typedTurn("Finish the watering screen for now and say you are done");
+
+    expect(interviewerOf(fakes).turns.at(-1)).toBe(
+      "Finish the watering screen for now and say you are done\n\n" +
+        "(Riffbook: the prototypes running in this Session, each built by a Job of its own, not by you:\n" +
+        '- "the watering screen": its page shows in the Web view; no Job works on it now; it runs on until the owner stops it.\n' +
+        '- "the settings screen": its page is not up yet; a prototype Job is building it now.\n' +
+        "You have no prototype folder and need none: never say you build a prototype, or that you lack a folder to build one in.\n" +
+        "When the owner asks for work on one, Riffbook starts or restarts its Job; you go on with the interview.)",
+    );
+  });
+
+  it("is told nothing of prototypes while none runs", () => {
+    const { engine, fakes } = setUp();
+
+    engine.typedTurn("Also prototype the settings screen");
+
+    expect(interviewerOf(fakes).turns.at(-1)).toBe("Also prototype the settings screen");
+  });
+
+  it("is told of them in the first turn of an Interviewer started while they run", () => {
+    const { fakes, conductor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+
+    conductor().switchInterviewer({ skill: GRILL_WITH_DOCS, line: "Let me grill that.", byOwner: false });
+
+    const first = interviewerOf(fakes).turns[0]!;
+    expect(first).toMatch(new RegExp(`^/${GRILL_WITH_DOCS} The conversation so far:\\n`));
+    expect(first).toContain(
+      '\n\n(Riffbook: the prototypes running in this Session, each built by a Job of its own, not by you:\n- "the watering screen": ',
+    );
+  });
+
+  it("tells a prototype Interviewer of the other prototypes only, not that it has no folder", async () => {
+    const { engine, fakes, conductor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
+    for (const prototype of fakes.prototypes.running()) made(prototype);
+    await settle();
+
+    engine.typedTurn("Make it greener");
+
+    const told = interviewerOf(fakes).turns.at(-1)!;
+    expect(told).toContain("(Riffbook: the other prototypes running in this Session");
+    expect(told).toContain('- "the watering screen": ');
+    expect(told).not.toContain('"interview the owner"');
+    expect(told).not.toContain("You have no prototype folder");
   });
 });

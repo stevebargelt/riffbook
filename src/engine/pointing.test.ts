@@ -118,6 +118,10 @@ describe("pointing", () => {
     engine.typedTurn("split this one");
 
     fakes.jobs.conductor().calls.startJob({ skill: PROTOTYPE, purpose: "the split", byOwner: false });
+    fakes.prototypes
+      .running()[0]!
+      .calls.folder("/w/riffbook-s1/prototypes/the-split", "riffbook/s1", "/w/riffbook-s1");
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     const started = fakes.jobs.started.at(-1)!;
     expect(started.turns[0]).toContain(
@@ -155,11 +159,13 @@ describe("pointing", () => {
       chip: { kind: "prototype", purpose: "the watering screen", ...ELEMENT },
     });
     engine.typedTurn("make this bigger");
-    expect(lastTurn(interviewer())).toBe(
+    const pointed =
       "make this bigger\n\n(The owner is pointing at an element in the prototype for the watering screen: " +
-        "src/App.tsx:12:7, selector `main > button.water`, at x 10, y 20, 120×32 px:\n" +
-        '<button class="water">Water</button>)',
-    );
+      "src/App.tsx:12:7, selector `main > button.water`, at x 10, y 20, 120×32 px:\n" +
+      '<button class="water">Water</button>)';
+    // Then what Riffbook tells the Interviewer of the running prototypes (#109).
+    const withNote = `${pointed}\n\n(Riffbook: the prototypes running`;
+    expect(lastTurn(interviewer())!.slice(0, withNote.length)).toBe(withNote);
   });
 
   it("takes a pick only from the prototype the Web view shows", async () => {

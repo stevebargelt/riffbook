@@ -277,8 +277,11 @@ interface PrototypeRecord {
   /** Where its dev server answers, once it does. */
   url: string | null;
   session: SessionRecord;
-  /** Its folder and branch, once its worktree is pushed: told to each Job that works on it. */
-  at: { path: string; branch: string } | null;
+  /**
+   * Its folder, the Session's worktree that holds it and its branch, once its worktree is pushed:
+   * told to each Job that works on it.
+   */
+  at: { path: string; worktree: string; branch: string } | null;
   /** The pull requests merged into `main`, read as its worktree is made from it: told with `at`. */
   pulls: Promise<string>;
   /** The Job working on it now: null between rounds of work. */
@@ -318,6 +321,12 @@ interface JobRecord {
     of: PrototypeRecord;
     /** Settles once the Job has been told where to write, or never will be. */
     told: Promise<void>;
+    /**
+     * Sends `text` to the Job. Its first turn (its Skill's) waits for the first of these and goes
+     * with it as one turn, so the Job starts knowing where to write, or why it cannot (#109); the
+     * turns sent while it waited follow.
+     */
+    open(text: string): void;
     /**
      * Runs `then` once the Job has no turn open: now, when its last one ends, when it has been
      * quiet for JOB_QUIET_MS (one result can end two turns), or when the Job ends.
@@ -737,6 +746,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (!prototype.live) return;
     prototype.live = false;
     // A Job still on it (an Interviewer's) writes to it no more: no save, no screenshot, no errors.
+    // One still waiting to be told where to write starts now, told why it never will be.
+    prototype.job?.prototype!.open(
+      `Riffbook: the owner stopped the prototype "${prototype.purpose}", so there is no prototype for you to write.`,
+    );
     prototype.job = null;
     prototype.running.stop();
     sitting.prototypes = sitting.prototypes.filter((p) => p !== prototype);
@@ -748,7 +761,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /**
    * Tells a prototype's Job where to write it, once its worktree is pushed and the merged pull
-   * requests are read: right after its first turn when both already are, as a restarted Job's is.
+   * requests are read: in its first turn, with its Skill's, which waits for it (#109).
    */
   const tellWhere = (record: SessionRecord, job: JobRecord) => {
     const { of: prototype } = job.prototype!;
@@ -756,8 +769,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (job.status !== "running" || prototype.job !== job || !at) return;
     const say = (pulls: string) => {
       if (job.status !== "running" || prototype.job !== job) return;
-      job.job.sendTurn(
-        `Riffbook: write the prototype in ${at.path}, on branch ${at.branch}: only that folder is yours to write in. ` +
+      job.prototype!.open(
+        `Riffbook: write the prototype in ${at.path}, its own folder in the Session's worktree ${at.worktree}, on branch ${at.branch}: ` +
+          "only that folder is yours to write in. Riffbook made it and started it from its prototype template, so your work is all there: " +
+          "never search the home folder or anywhere outside that worktree for it. " +
           "You cannot run commands there, so only write its files; Riffbook commits and pushes them at the end of each of your turns. " +
           "Once it runs, your screenshot tool shows it as the Web view does.\n\n" +
           "The branch started from `main` as it was fetched when Riffbook first made it. Merges that land while you work are not pulled in until the owner says to. " +
@@ -765,7 +780,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           `${specContext(record)}\n\n${pulls}`,
       );
     };
-    // Never sooner than a microtask, so it follows the `/<skill>` turn its starter sends at once.
+    // Never sooner than a microtask, so the `/<skill>` turn its starter sends at once waits for it.
     job.prototype!.told = prototype.pulls.then(say);
   };
 
@@ -797,10 +812,10 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     prototype.running = prototypes.start(
       { purpose, projectPath: record.projectPath, sessionId: record.id, folder: prototypeFolder(purpose) },
       {
-        folder(path, branch) {
+        folder(path, branch, worktree) {
           if (!prototype.live) return;
           pushedPrototype(record, branch);
-          prototype.at = { path, branch };
+          prototype.at = { path, worktree, branch };
           if (prototype.job) tellWhere(record, prototype.job);
         },
         ready(at) {
@@ -811,12 +826,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           changed();
         },
         error(message) {
-          // Told to the Job working on it, after it is told where to write.
+          // Told to the Job working on it, after it is told where to write: in its first turn when
+          // its worktree could not be made, so it never starts out searching for one.
           const job = prototype.job;
           if (!prototype.live || !job) return;
           void job.prototype!.told.then(() => {
             if (job.status !== "running" || prototype.job !== job) return;
-            job.job.sendTurn(`Your prototype reports an error; fix it:\n${message}`);
+            job.prototype!.open(`Your prototype reports an error; fix it:\n${message}`);
           });
         },
         pick(element) {
@@ -1064,11 +1080,24 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       calls,
     );
     // Each turn sent is counted, so that what must not run while the Job writes waits for it.
+    const send = (text: string) => {
+      turnsOpen++;
+      markActive();
+      begun.sendTurn(text);
+    };
+    // A prototype Job's turns wait until it can be told where to write, then go with that (#109).
+    let waiting: string[] | null = prototypeSkills.has(skill) ? [] : null;
+    const open = (text: string) => {
+      if (!waiting) return send(text);
+      const [first, ...rest] = waiting;
+      waiting = null;
+      send(first === undefined ? text : `${first}\n\n${text}`);
+      for (const turn of rest) send(turn);
+    };
     const started: Job = {
       sendTurn(text) {
-        turnsOpen++;
-        markActive();
-        begun.sendTurn(text);
+        if (waiting) waiting.push(text);
+        else send(text);
       },
       sendLiveWords: (text) => begun.sendLiveWords(text),
       interrupt: () => begun.interrupt(),
@@ -1093,6 +1122,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       job.prototype = {
         of: prototype,
         told: Promise.resolve(),
+        open,
         whenIdle(then) {
           if (turnsOpen === 0 || !live()) return then();
           afterTurns.push(then);
@@ -1131,6 +1161,41 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
             `Your suggestion to the owner: ${sitting.questions.find((q) => q.id === sitting.suggestion)!.spoken}`,
           ]
         : []),
+    ].join("\n");
+  };
+
+  /**
+   * What the Interviewer `self` is told of the Session's running prototypes with the owner's turn,
+   * after a blank line, so it never claims to build one or to lack a folder (#109): each but its
+   * own, if it is a prototype Interviewer, with whether its page is up and whether a Job works on
+   * it now. Empty while none runs.
+   */
+  const prototypesNote = (sitting: Sitting, self: JobRecord): string => {
+    const others = sitting.prototypes.filter((p) => p.job !== self);
+    if (others.length === 0) return "";
+    const state = (p: PrototypeRecord) => {
+      const page = !p.url
+        ? "its page is not up yet"
+        : p === shownPrototype(sitting)
+          ? "its page shows in the Web view"
+          : "its page is in the Web view, not shown";
+      const job =
+        p.job?.status === "running"
+          ? `a ${shortName(p.job.skill!)} Job is building it now`
+          : "no Job works on it now; it runs on until the owner stops it";
+      return `- "${p.purpose}": ${page}; ${job}.`;
+    };
+    const own = self.prototype !== undefined;
+    return [
+      "\n",
+      `(Riffbook: the ${own ? "other " : ""}prototypes running in this Session, each built by a Job of its own, not by you:`,
+      ...others.map(state),
+      ...(own
+        ? []
+        : [
+            "You have no prototype folder and need none: never say you build a prototype, or that you lack a folder to build one in.",
+          ]),
+      "When the owner asks for work on one, Riffbook starts or restarts its Job; you go on with the interview.)",
     ].join("\n");
   };
 
@@ -1648,7 +1713,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     sitting.owed = true;
     const started = startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE);
     sitting.announcement = switched ? { line, for: started.id } : null;
-    started.job.sendTurn(`/${skill} The conversation so far:\n${transcript(record)}`);
+    started.job.sendTurn(
+      `/${skill} The conversation so far:\n${transcript(record)}${prototypesNote(sitting, started)}`,
+    );
   };
 
   const conductorCalls = (record: SessionRecord, sitting: Sitting, self: JobRecord): ConductorCalls => {
@@ -1911,12 +1978,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     const forJobs = answered
       ? `${turn}${pointed}\n\n(This answers Riffbook's question "${answered.spoken}", not one of yours.)`
       : turn + pointed;
-    if (sitting.interviewer) sitting.interviewer.job.sendTurn(forJobs);
+    if (sitting.interviewer)
+      sitting.interviewer.job.sendTurn(`${forJobs}${prototypesNote(sitting, sitting.interviewer)}`);
     else {
       const skill = sitting.interviewerSkill;
-      startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE).job.sendTurn(
-        firstTurn(skill, earlier, forJobs),
-      );
+      const started = startJob(record, sitting, "interviewer", skill, INTERVIEWER_PURPOSE);
+      started.job.sendTurn(firstTurn(skill, earlier, `${forJobs}${prototypesNote(sitting, started)}`));
     }
     for (const job of running(sitting)) if (job.role === "background") job.job.sendTurn(forJobs);
     (sitting.conductor ?? startConductor(record, sitting)).job.sendTurn(

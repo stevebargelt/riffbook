@@ -272,7 +272,7 @@ export function realWorld(
         made.then(
           (worktree) => {
             if (stopped) return;
-            calls.folder(worktree.prototype, worktree.branch);
+            calls.folder(worktree.prototype, worktree.branch, worktree.path);
             server = devServers.start(worktree.prototype, loginShellPath() ?? process.env.PATH ?? "", calls);
           },
           (error: unknown) => {
