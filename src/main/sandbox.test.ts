@@ -184,6 +184,7 @@ describe("the sandbox a prototype's commands run in", () => {
           "-c",
           [
             "echo proxy=$HTTPS_PROXY",
+            "echo tmpdir=$TMPDIR",
             "echo inside > src/inside.txt && echo wrote-inside",
             'echo temp > "$TMPDIR/temp.txt" && echo wrote-temp',
             // Seatbelt refusing this write is the sandbox working: its "Operation not permitted"
@@ -207,7 +208,12 @@ describe("the sandbox a prototype's commands run in", () => {
       expect(code).toBe(0);
       expect(readFileSync(path.join(folder, "src", "inside.txt"), "utf8")).toBe("inside\n");
       expect(existsSync(path.join(outside, "escape.txt"))).toBe(false);
-      // Its temp folder goes when it exits.
+      // Its temp folder is made in `/tmp`, where the socket's path fits, and goes when it exits;
+      // nothing is left in the one named (#108).
+      const own = path.join(realpathSync("/tmp"), "srt-");
+      const tmp = /^tmpdir=(.*)$/m.exec(output)![1]!;
+      expect(tmp.slice(0, own.length)).toBe(own);
+      expect(existsSync(own + tmp.slice(own.length).split(path.sep)[0])).toBe(false);
       expect(readdirSync(temp)).toEqual([]);
       expect(output).not.toMatch(/Operation not permitted/);
     },
