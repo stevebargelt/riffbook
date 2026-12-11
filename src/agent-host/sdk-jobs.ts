@@ -20,7 +20,15 @@ import type {
   JobSpec,
   RouteResult,
 } from "../engine/adapters";
-import { CONDUCTOR_PROMPT, jobEnv, jobPlugins, missingJobPlugins, VOICE_CONTRACT } from "./job-setup";
+import {
+  BACKGROUND_CONTRACT,
+  CONDUCTOR_PROMPT,
+  jobEnv,
+  jobPlugins,
+  missingJobPlugins,
+  PROTOTYPE_CONTRACT,
+  VOICE_CONTRACT,
+} from "./job-setup";
 import { prototypeWorktreeOf } from "./prototype-worktree";
 
 /** What the adapter reads from the world, given to it by world.ts. */
@@ -114,7 +122,11 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
     plugins: jobPlugins(installedPlugins),
     systemPrompt: spec.interviewer
       ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
-      : { type: "preset", preset: "claude_code" },
+      : {
+          type: "preset",
+          preset: "claude_code",
+          append: folder ? BACKGROUND_CONTRACT + PROTOTYPE_CONTRACT : BACKGROUND_CONTRACT,
+        },
     mcpServers: { riff: riffServer(spec, calls) },
     allowedTools: [
       ...TOOLS,
