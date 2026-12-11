@@ -170,8 +170,18 @@ export function startPrototypeServer(
         again = true;
         return;
       }
+      // A later check starts from the watch, where a throw would reach no one: the Job hears it, and
+      // the next change checks again.
+      let tsc: SandboxedProcess;
+      try {
+        tsc = run(bin("tsc"), ["--noEmit", "--pretty", "false"], []);
+      } catch (cause) {
+        again = false;
+        return report(
+          `TypeScript could not check the prototype:\n${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
       checking = true;
-      const tsc = run(bin("tsc"), ["--noEmit", "--pretty", "false"], []);
       const errors: string[] = [];
       tsc.onOutput(
         lines((line) => {
@@ -180,8 +190,8 @@ export function startPrototypeServer(
       );
       tsc.onExit((code) => {
         checking = false;
-        if (code === null) return;
-        const message = errors.join("\n");
+        // Only `stop` kills a check, and nothing is told after it: no code means it never started.
+        const message = code === null ? "" : errors.join("\n");
         if (message && message !== told) report(`TypeScript reports:\n${message}`);
         else if (!message && code !== 0)
           report(`TypeScript could not check the prototype (exit code ${code}).`);

@@ -344,14 +344,36 @@ describe("a prototype's dev server", () => {
     ]);
   });
 
-  it("tells the Job when a TypeScript check fails having printed nothing, and nothing when it is killed", async () => {
+  it("tells the Job when a TypeScript check fails having printed nothing, or never starts", async () => {
     const { settle, checks, change, errors } = start({ installed: true });
     await settle();
     checks()[0]!.exit(127);
     change("src/App.tsx");
+    // The real sandbox exits a command it could not spawn (its `node` gone since, say) with no code.
     checks()[1]!.exit(null);
 
-    expect(errors).toEqual(["TypeScript could not check the prototype (exit code 127)."]);
+    expect(errors).toEqual([
+      "TypeScript could not check the prototype (exit code 127).",
+      "TypeScript could not check the prototype (exit code null).",
+    ]);
+  });
+
+  it("tells the Job when the sandbox cannot start a later check, and checks again on the next change", async () => {
+    const packages: Packages = { installed: true };
+    const { settle, checks, change, errors } = start(packages);
+    await settle();
+    checks()[0]!.exit(0);
+
+    // The real sandbox throws when it cannot make a command's temp folder, here from the watch.
+    packages.cannotSandbox = "ENOENT: no such file or directory, mkdtemp '/tmp/claude/srt-XXXXXX'";
+    expect(() => change("src/App.tsx")).not.toThrow();
+    packages.cannotSandbox = undefined;
+    change("src/App.tsx");
+
+    expect(errors).toEqual([
+      "TypeScript could not check the prototype:\nENOENT: no such file or directory, mkdtemp '/tmp/claude/srt-XXXXXX'",
+    ]);
+    expect(checks()).toHaveLength(2);
   });
 
   it("tells the Job when the dev server stops on its own, with what it printed last", async () => {
