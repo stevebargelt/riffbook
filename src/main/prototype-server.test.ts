@@ -13,6 +13,10 @@ import {
 const FOLDER = "/Users/owner/code/worktrees/plants/riffbook-s1/prototype";
 const PATH = "/opt/homebrew/bin:/usr/bin:/bin";
 const APP_DATA = "/Users/owner/Library/Application Support/riffbook";
+/** What TypeScript 7's `tsc --noEmit --pretty false` prints for two errors, from a real run. */
+const TSC_ERRORS =
+  "src/App.tsx(2,7): error TS2322: Type 'string' is not assignable to type 'number'.\n" +
+  "src/App.tsx(3,7): error TS2322: Type 'number' is not assignable to type 'string'.\n";
 
 interface Started {
   command: string;
@@ -30,6 +34,8 @@ type Packages = { installed: boolean; changed?: boolean; port?: number; cannotSa
 
 function standInWorld(options: Packages) {
   const started: Started[] = [];
+  // The folders watched, each with its handler, until closed.
+  const watching: Array<{ folder: string; change(file: string | null): void; closed: boolean }> = [];
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const world: PrototypeServerWorld = {
     sandboxed(command, args, { cwd, env, rules }) {
@@ -57,6 +63,11 @@ function standInWorld(options: Packages) {
         },
       };
     },
+    watch(folder, change) {
+      const watcher = { folder, change, closed: false };
+      watching.push(watcher);
+      return { close: () => (watcher.closed = true) };
+    },
     freePort: () => Promise.resolve(options.port ?? 51234),
     // A finished install leaves npm's `.package-lock.json`; a failed one leaves `node_modules` without it.
     modified: (file) =>
@@ -70,7 +81,11 @@ function standInWorld(options: Packages) {
           : undefined,
   };
   const named = (name: string) => started.find((s) => s.command.endsWith(name))!;
-  return { world, started, settle, named };
+  /** Every TypeScript check started, in order. */
+  const checks = () => started.filter((s) => s.command.endsWith("/tsc"));
+  /** A file in the prototype's folder changes, as the real watcher reports it. */
+  const change = (file: string | null) => watching.filter((w) => !w.closed).forEach((w) => w.change(file));
+  return { world, started, settle, named, checks, change, watching };
 }
 
 function start(options: Packages) {
@@ -109,7 +124,7 @@ describe("a prototype's dev server", () => {
     expect(install!.env.npm_config_userconfig).toBe(`${FOLDER}/.npmrc`);
   });
 
-  it("runs Vite on the port Riffbook picks and tsc --watch beside it once the install succeeds", async () => {
+  it("runs Vite on the port Riffbook picks and a TypeScript check beside it once the install succeeds", async () => {
     const { started, settle } = start({ installed: false, port: 50123 });
     await settle();
     started[0]!.exit(0);
@@ -117,14 +132,8 @@ describe("a prototype's dev server", () => {
 
     expect(started.slice(1).map((s) => [s.command, ...s.args])).toEqual([
       [`${FOLDER}/node_modules/.bin/vite`, "--host", "127.0.0.1", "--port", "50123", "--strictPort"],
-      [
-        `${FOLDER}/node_modules/.bin/tsc`,
-        "--noEmit",
-        "--watch",
-        "--preserveWatchOutput",
-        "--pretty",
-        "false",
-      ],
+      // Once, not `--watch`: TypeScript 7's watch never checks again after a file changes (#92).
+      [`${FOLDER}/node_modules/.bin/tsc`, "--noEmit", "--pretty", "false"],
     ]);
   });
 
@@ -267,19 +276,104 @@ describe("a prototype's dev server", () => {
     expect(picks[1]!.selector).toHaveLength(501);
   });
 
-  it("hands the Job each round of tsc's errors, and nothing for a clean round", async () => {
-    const { settle, named, errors } = start({ installed: true });
+  it("checks the prototype's TypeScript again after each change in its folder, and hands the Job its errors", async () => {
+    const { settle, checks, change, watching, errors } = start({ installed: true });
     await settle();
-    const tsc = named("tsc");
-    tsc.print("04:11:01 PM - Starting compilation in watch mode...\n\n");
-    tsc.print("src/App.tsx(3,7): error TS2322: Type 'string' is not assignable to type 'number'.\n");
-    tsc.print("04:11:01 PM - Found 1 error. Watching for file changes.\n\n");
-    tsc.print("04:11:09 PM - File change detected. Starting incremental compilation...\n\n");
-    tsc.print("04:11:09 PM - Found 0 errors. Watching for file changes.\n");
+    expect(watching.map((w) => w.folder)).toEqual([FOLDER]);
+    checks()[0]!.exit(0);
+
+    change("src/App.tsx");
+    expect(checks()).toHaveLength(2);
+    // What TypeScript 7 prints for `const n: number = "x";` and one more, read from a real run.
+    checks()[1]!.print(TSC_ERRORS);
+    checks()[1]!.exit(1);
+
+    expect(errors).toEqual([`TypeScript reports:\n${TSC_ERRORS.trim()}`]);
+  });
+
+  it("reads TypeScript's coloured output too, without its colours or its count of errors", async () => {
+    const { settle, checks, errors } = start({ installed: true });
+    await settle();
+    // Real `tsc --pretty` output from TypeScript 7, ANSI codes and all.
+    checks()[0]!.print(
+      "\x1b[96msrc/App.tsx\x1b[0m:\x1b[93m2\x1b[0m:\x1b[93m7\x1b[0m - \x1b[91merror\x1b[0m\x1b[90m TS2322: \x1b[0mType 'string' is not assignable to type 'number'.\n\n" +
+        '\x1b[7m2\x1b[0m const n: number = "x";\n\x1b[7m \x1b[0m \x1b[91m      ~\x1b[0m\n\n\n' +
+        "Found 1 error in src/App.tsx\x1b[90m:2\x1b[0m\n\n",
+    );
+    checks()[0]!.exit(1);
 
     expect(errors).toEqual([
-      "TypeScript reports:\nsrc/App.tsx(3,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "TypeScript reports:\nsrc/App.tsx:2:7 - error TS2322: Type 'string' is not assignable to type 'number'.\n" +
+        '2 const n: number = "x";\n        ~',
     ]);
+  });
+
+  it("checks once more for changes made during a check, and never for node_modules or .git", async () => {
+    const { settle, checks, change } = start({ installed: true });
+    await settle();
+    change("src/App.tsx");
+    change("src/main.tsx");
+    change(null);
+    expect(checks()).toHaveLength(1);
+    checks()[0]!.exit(0);
+    expect(checks()).toHaveLength(2);
+    checks()[1]!.exit(0);
+
+    change("node_modules/.vite/deps/_metadata.json");
+    change(".git/index");
+    expect(checks()).toHaveLength(2);
+  });
+
+  it("tells the Job of the same errors only once, until a clean check", async () => {
+    const { settle, checks, change, errors } = start({ installed: true });
+    await settle();
+    const check = (output: string) => {
+      const tsc = checks().at(-1)!;
+      tsc.print(output);
+      tsc.exit(output ? 1 : 0);
+      change("src/App.tsx");
+    };
+    check(TSC_ERRORS);
+    check(TSC_ERRORS);
+    check("");
+    check(TSC_ERRORS);
+
+    expect(errors).toEqual([
+      `TypeScript reports:\n${TSC_ERRORS.trim()}`,
+      `TypeScript reports:\n${TSC_ERRORS.trim()}`,
+    ]);
+  });
+
+  it("tells the Job when a TypeScript check fails having printed nothing, or never starts", async () => {
+    const { settle, checks, change, errors } = start({ installed: true });
+    await settle();
+    checks()[0]!.exit(127);
+    change("src/App.tsx");
+    // The real sandbox exits a command it could not spawn (its `node` gone since, say) with no code.
+    checks()[1]!.exit(null);
+
+    expect(errors).toEqual([
+      "TypeScript could not check the prototype (exit code 127).",
+      "TypeScript could not check the prototype (exit code null).",
+    ]);
+  });
+
+  it("tells the Job when the sandbox cannot start a later check, and checks again on the next change", async () => {
+    const packages: Packages = { installed: true };
+    const { settle, checks, change, errors } = start(packages);
+    await settle();
+    checks()[0]!.exit(0);
+
+    // The real sandbox throws when it cannot make a command's temp folder, here from the watch.
+    packages.cannotSandbox = "ENOENT: no such file or directory, mkdtemp '/tmp/claude/srt-XXXXXX'";
+    expect(() => change("src/App.tsx")).not.toThrow();
+    packages.cannotSandbox = undefined;
+    change("src/App.tsx");
+
+    expect(errors).toEqual([
+      "TypeScript could not check the prototype:\nENOENT: no such file or directory, mkdtemp '/tmp/claude/srt-XXXXXX'",
+    ]);
+    expect(checks()).toHaveLength(2);
   });
 
   it("tells the Job when the dev server stops on its own, with what it printed last", async () => {
@@ -294,23 +388,22 @@ describe("a prototype's dev server", () => {
     ]);
   });
 
-  it("tells the Job when tsc's watch stops on its own", async () => {
-    const { settle, named, errors } = start({ installed: true });
-    await settle();
-    named("tsc").exit(1);
-
-    expect(errors).toEqual(["TypeScript's watch stopped (exit code 1)."]);
-  });
-
-  it("stop kills Vite and tsc and makes no more calls", async () => {
-    const { settle, named, errors, ready, server } = start({ installed: true, port: 50123 });
+  it("stop kills Vite and the TypeScript check, stops watching and makes no more calls", async () => {
+    const { settle, named, errors, ready, server, watching, change, checks } = start({
+      installed: true,
+      port: 50123,
+    });
     await settle();
     const vite = named("vite");
     server.stop();
     vite.print("  ➜  Local:   http://127.0.0.1:50123/\n");
     vite.print('riffbook:error {"kind":"runtime","message":"late"}\n');
+    named("tsc").print(TSC_ERRORS);
+    change("src/App.tsx");
 
     expect([vite.killed, named("tsc").killed]).toEqual([true, true]);
+    expect(watching.map((w) => w.closed)).toEqual([true]);
+    expect(checks()).toHaveLength(1);
     expect(ready).toEqual([]);
     expect(errors).toEqual([]);
   });

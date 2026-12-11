@@ -18,11 +18,18 @@ export interface PrototypeErrorLine {
   message: string;
 }
 
+/** The part of Vite's logger the plugin wraps: each error Vite logs, with its cause when it has one. */
+export interface ViteLogger {
+  error(msg: string, options?: { error?: unknown }): void;
+}
+
 export interface RiffbookPlugin {
   name: "riffbook";
   apply: "serve";
   enforce: "pre";
-  configResolved(config: { root: string }): void;
+  configResolved(config: { root: string; logger: ViteLogger }): void;
+  /** Vite calls it when a watched file changes. */
+  watchChange(): void;
   transform(code: string, id: string): { code: string; map: null } | null;
   resolveId(id: string): string | null;
   load(id: string): string | null;
