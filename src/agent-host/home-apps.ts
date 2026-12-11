@@ -130,7 +130,8 @@ function read(file: string, shown: string): string {
   try {
     return readFileSync(file, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`${shown} is missing`);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      throw new Error(`${shown} is missing`, { cause: error });
     throw error;
   }
 }

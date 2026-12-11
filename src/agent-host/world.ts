@@ -18,7 +18,7 @@ import type {
   SessionAdapters,
 } from "../engine/adapters";
 import { azureSpeechKey, deepgramKey, voiceKeys } from "../engine/keys";
-import { azureSpeech, type AzureSpeechWorld } from "./azure-speech";
+import { azureSpeech } from "./azure-speech";
 import { parseEnvFile } from "./env-file";
 import type { SpeechPlayer } from "./renderer-link";
 import { claudeExecutableOutsideAsar, pathFromShellOutput, PRINT_PATH } from "./job-setup";
@@ -206,7 +206,7 @@ export function realWorld(
     },
   };
   const voice = azureSpeech({
-    fetch: (url, init) => fetch(url, init) as unknown as ReturnType<AzureSpeechWorld["fetch"]>,
+    fetch: (url, init) => fetch(url, init),
     azureKey: () => azureSpeechKey(storedKeys),
     now: () => systemClock.now(),
     log: (message) => console.error(message),
@@ -406,7 +406,9 @@ function prototypeServers(): {
             shots.set(shot, {
               id,
               answer: ({ png, error }) =>
-                typeof png === "string" ? resolve(png) : reject(new Error(String(error ?? "no screenshot"))),
+                typeof png === "string"
+                  ? resolve(png)
+                  : reject(new Error(typeof error === "string" ? error : "no screenshot")),
             });
             process.parentPort.postMessage({ type: PROTOTYPE_SCREENSHOT, id, shot });
           });

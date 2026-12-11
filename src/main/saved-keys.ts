@@ -42,7 +42,9 @@ export function savedKeys(
   const decrypted = (): KeyValues | undefined => {
     if (!existsSync(file)) return {};
     try {
-      return voiceKeys(JSON.parse(encryption.decryptString(readFileSync(file))));
+      return voiceKeys(
+        JSON.parse(encryption.decryptString(readFileSync(file))) as Record<string, string | undefined>,
+      );
     } catch {
       return undefined;
     }

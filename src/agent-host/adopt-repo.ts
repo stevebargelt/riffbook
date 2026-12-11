@@ -92,7 +92,9 @@ export function repoAdopter(options: { homeDir: string; homeRepo: string; run: R
       );
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
-      throw new Error(`could not add its pointer line to ${shown(agents)} (${why}); nothing was installed`);
+      throw new Error(`could not add its pointer line to ${shown(agents)} (${why}); nothing was installed`, {
+        cause: error,
+      });
     }
     if (!listApps(agents, homeDir).some((listed) => listed.path === project.path)) {
       throw new Error(
@@ -113,6 +115,7 @@ export function repoAdopter(options: { homeDir: string; homeRepo: string; run: R
       throw new Error(
         `added its pointer line to ${shown(agents)}, but install-agent-action failed (${why}). ` +
           `To finish, run \`AGENT_CLONE_ROOT=${shown(env.AGENT_CLONE_ROOT)} AGENT_HELPERS=${shown(env.AGENT_HELPERS)} ${shown(installer)} ${app}\` in a terminal, or try again`,
+        { cause: error },
       );
     }
     return { prUrl: output.match(/https:\/\/github\.com\/\S+?\/pull\/\d+/)?.[0], output };
@@ -139,7 +142,7 @@ async function aboutRepo(
     ) as typeof about;
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    throw new Error(`gh could not read ${remote} (${why}); nothing was changed`);
+    throw new Error(`gh could not read ${remote} (${why}); nothing was changed`, { cause: error });
   }
   const whatItIs = typeof about.description === "string" ? oneLine(about.description) : "";
   return {

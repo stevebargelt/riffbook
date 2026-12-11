@@ -179,6 +179,7 @@ export async function pullInMain(
     await git(["rebase", "--abort"], folder).catch(() => {});
     throw new Error(
       `git could not rebase the prototype's branch ${branch} onto ${MAIN}, so it is left as it was: ${errorText(error)}`,
+      { cause: error },
     );
   }
   // The rebased branch replaces the one on `origin`, unless something else pushed there since.

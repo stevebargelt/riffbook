@@ -162,7 +162,7 @@ function startAgentHost(): UtilityProcess {
   host.on("message", (message: FromHost) => {
     if (message?.type === SAVE_KEYS && typeof message.keys === "object" && message.keys !== null) {
       try {
-        saved = keys.save(message.keys as Record<string, string>);
+        saved = keys.save(message.keys);
       } catch (error) {
         console.error("Riffbook could not save the keys", error);
       }
@@ -243,7 +243,7 @@ function openSessionWindow(): void {
   void window.loadFile(path.join(__dirname, "renderer", "index.html"));
 }
 
-app.whenReady().then(() => {
+void app.whenReady().then(() => {
   // A prototype asks for nothing: no camera, mic, notifications or anything else.
   const prototypes = session.fromPartition(PROTOTYPE_PARTITION);
   prototypes.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
