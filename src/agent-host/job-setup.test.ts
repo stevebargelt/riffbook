@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
+  BACKGROUND_CONTRACT,
   claudeExecutableOutsideAsar,
   CONDUCTOR_PROMPT,
   jobEnv,
@@ -155,9 +156,31 @@ describe("the voice contract", () => {
       'Never edit files, except in a prototype folder that a message starting "Riffbook:"',
     );
   });
+  it("leaves a turn meant for a background Job to that Job (#110)", () => {
+    expect(VOICE_CONTRACT).toContain(
+      'A turn meant for a background Job ("finish the watering screen for now") reaches that Job too, and it answers: do not reply to it.',
+    );
+  });
   it('leaves "pull in main" to Riffbook, never telling the owner to pull it in themselves (#86)', () => {
     expect(VOICE_CONTRACT).toContain(
       '"Pull in main" ("rebase the prototype on main") is done by Riffbook, not you, and Riffbook tells the owner how it went: do not reply to it, and never tell the owner to pull it in or run git themselves.',
+    );
+  });
+});
+
+describe("the background Job contract (#110)", () => {
+  it("has a Job call done once its purpose is done, and at once when the owner says to finish", () => {
+    expect(BACKGROUND_CONTRACT).toContain("Call mcp__riff__done once, when your stated purpose is done");
+    expect(BACKGROUND_CONTRACT).toContain(
+      'When the owner tells you to finish, wrap up or stop for now ("finish the watering screen for now and say you are done"), call mcp__riff__done at once',
+    );
+  });
+  it("tells a prototype Job when its round is done, and that its prototype runs on after it", () => {
+    expect(BACKGROUND_CONTRACT).toContain(
+      "A prototype Job's round is done once the prototype runs and shows what was asked",
+    );
+    expect(BACKGROUND_CONTRACT).toContain(
+      "The prototype keeps running in the Web view after you call done, and a later request about it starts a new Job in the same folder.",
     );
   });
 });
@@ -184,6 +207,12 @@ describe("the Conductor's prompt", () => {
     );
     expect(CONDUCTOR_PROMPT).toContain(
       'start a prototype Job with that prototype\'s purpose, as your turn lists it under "Web view": it works on the same prototype, in its folder.',
+    );
+  });
+
+  it("leaves a Job told to finish to finish itself, and stops neither it nor its prototype (#110)", () => {
+    expect(CONDUCTOR_PROMPT).toContain(
+      'When the owner tells a background Job to finish or wrap up ("finish the watering screen for now"), change nothing: the Job hears it and finishes itself, and its prototype runs on.',
     );
   });
 

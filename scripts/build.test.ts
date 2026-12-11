@@ -688,6 +688,11 @@ describe("handing the renderer's port from process to process", () => {
     expect(sdk.queries[2]!.options.skills).toEqual(discovery.skills);
     expect(Object.keys(sdk.queries[2]!.tools)).toEqual(["ask", "drop", "course", "spec", "ticket", "done"]);
     expect(sdk.queries[2]!.options.allowedTools).toEqual(expect.arrayContaining(["mcp__riff__done"]));
+    // Told when to call done, the owner's "finish it for now" among them (#110).
+    expect(sdk.queries[2]!.options.systemPrompt).toMatchObject({ type: "preset", preset: "claude_code" });
+    expect((sdk.queries[2]!.options.systemPrompt as { append: string }).append).toContain(
+      "call mcp__riff__done at once",
+    );
 
     expect(await conductor.tools.pin!({ skill: null, line: "" })).toEqual({
       content: [{ type: "text", text: "done" }],
