@@ -53,11 +53,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          package-manager-cache: false
+          cache: pnpm
 
-      - run: npm install
+      - run: pnpm install --frozen-lockfile
 
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
