@@ -25,7 +25,7 @@ It prints `ready: pid <n>, port 9333` and the evidence folder once the Project p
 What launch isolates:
 
 - `--user-data-dir=~/.cache/riffbook-verify/<run>/user-data`: Sessions, `keys.enc` and settings go there, never into the owner's `~/Library/Application Support/riffbook`. It starts empty, so there are no saved Sessions and no UI-saved keys.
-- `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream`: a synthetic mic with no permission prompt, so the room is never heard.
+- `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream`: a synthetic mic with no permission prompt, so the room is never heard (unless `--real-mic`, below).
 - `--port <n>` runs a second instance side by side. `current.json` tracks one run at a time, so `stop` the first before driving a second.
 
 Launch options, for checks that need a different start:
@@ -35,10 +35,9 @@ Launch options, for checks that need a different start:
 - `--home dir` gives the app another home folder. Link `code` and `Library` into it (`ln -s ~/code dir/code; ln -s ~/Library dir/Library`) so the picker and the Keychain still work, and leave out `.config` for a run with no `~/.config/riffbook/.env`. Unset `DEEPGRAM_API_KEY`, `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` (`env -u …`) as well.
 - `--seed dir` copies a folder into the fresh userData first, such as a plain `keys.json` an earlier Riffbook left.
 - Environment variables set on the launch (`AZURE_SPEECH_REGION=nowhere $R launch`) reach the app, which is how to check that the environment beats `.env`.
+- `--real-mic` keeps the Mac's own mic in place of the fake one, for a person using the instance by voice. macOS may ask once for mic access for Electron.
 
-- `--real-mic` keeps the Mac's own mic in place of the fake one, for a person using the instance by voice.
-
-**Start at the prototype stage:** `.claude/skills/verify-riffbook/to-prototype.sh [--project riffbook-check] [--water] [--real-mic]` launches, starts a Session in the Project, asks for a prototype and waits until its page answers (about a minute). With `--water` it also asks for a "Plants" heading and a "Water" button and waits for the button. The instance stays up for you or the next drive; `riff.mjs stop` ends it. The screenshot of Riffbook's window doesn't show the Web view's page; `shot --web` does.
+**Start at the Prototype Step:** `.claude/skills/verify-riffbook/to-prototype.sh [--project riffbook-check] [--water] [--real-mic]` launches, starts a Session in the Project (the first picker entry containing that text), mutes the mic and voice unless `--real-mic`, asks for a prototype and waits until its page answers (usually about a minute; it gives up after 10). With `--water` it also asks for a "Plants" heading and a "Water" button and waits for the button. The instance stays up for you or the next drive; `riff.mjs stop` ends it. The screenshot of Riffbook's window doesn't show the Web view's page; `shot --web` does.
 
 Add `--web` to `click`, `type`, `key`, `wait`, `text`, `eval` or `shot` to drive the Web view's page (the running prototype) in place of Riffbook's window.
 
