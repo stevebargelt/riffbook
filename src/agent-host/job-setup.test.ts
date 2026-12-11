@@ -157,6 +157,11 @@ describe("the voice contract", () => {
       'Never edit files, except in a prototype folder that a message starting "Riffbook:"',
     );
   });
+  it("leaves building a prototype to its own Job, and never says it lacks a folder (#109)", () => {
+    expect(VOICE_CONTRACT).toContain(
+      "A prototype the owner asks for is built by a prototype Job of its own, which Riffbook starts: you go on with the interview, and never say you build it or that you lack a folder to build it in.",
+    );
+  });
   it("leaves a turn meant for a background Job to that Job (#110)", () => {
     expect(VOICE_CONTRACT).toContain(
       'A turn telling a background Job to finish or wrap up ("finish the watering screen for now") reaches that Job too, and Riffbook tells the owner when it has finished: do not reply to it.',

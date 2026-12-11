@@ -282,6 +282,8 @@ interface PrototypeRecord {
    * told to each Job that works on it.
    */
   at: { path: string; worktree: string; branch: string } | null;
+  /** Why its worktree could not be made, if it could not: told to each Job that works on it. */
+  unmade: string | null;
   /** The pull requests merged into `main`, read as its worktree is made from it: told with `at`. */
   pulls: Promise<string>;
   /** The Job working on it now: null between rounds of work. */
@@ -761,12 +763,18 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
 
   /**
    * Tells a prototype's Job where to write it, once its worktree is pushed and the merged pull
-   * requests are read: in its first turn, with its Skill's, which waits for it (#109).
+   * requests are read: in its first turn, with its Skill's, which waits for it (#109). A Job
+   * started on a prototype whose worktree could not be made is told why instead.
    */
   const tellWhere = (record: SessionRecord, job: JobRecord) => {
     const { of: prototype } = job.prototype!;
-    const { at } = prototype;
-    if (job.status !== "running" || prototype.job !== job || !at) return;
+    const { at, unmade } = prototype;
+    if (job.status !== "running" || prototype.job !== job) return;
+    if (!at) {
+      // Never sooner than a microtask, so the `/<skill>` turn its starter sends at once waits for it.
+      if (unmade !== null) job.prototype!.told = Promise.resolve().then(() => tellError(job, unmade));
+      return;
+    }
     const say = (pulls: string) => {
       if (job.status !== "running" || prototype.job !== job) return;
       job.prototype!.open(
@@ -782,6 +790,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     };
     // Never sooner than a microtask, so the `/<skill>` turn its starter sends at once waits for it.
     job.prototype!.told = prototype.pulls.then(say);
+  };
+
+  /** Tells a prototype's Job, if it still works on it, of an error to fix. */
+  const tellError = (job: JobRecord, message: string) => {
+    if (job.status !== "running" || job.prototype!.of.job !== job) return;
+    job.prototype!.open(`Your prototype reports an error; fix it:\n${message}`);
   };
 
   /**
@@ -804,6 +818,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       url: null,
       session: record,
       at: null,
+      unmade: null,
       pulls,
       job: null,
       live: true,
@@ -828,12 +843,12 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         error(message) {
           // Told to the Job working on it, after it is told where to write: in its first turn when
           // its worktree could not be made, so it never starts out searching for one.
+          if (!prototype.live) return;
+          // Only its worktree fails before it is pushed: kept for a Job started on it later.
+          if (!prototype.at) prototype.unmade = message;
           const job = prototype.job;
-          if (!prototype.live || !job) return;
-          void job.prototype!.told.then(() => {
-            if (job.status !== "running" || prototype.job !== job) return;
-            job.prototype!.open(`Your prototype reports an error; fix it:\n${message}`);
-          });
+          if (!job) return;
+          void job.prototype!.told.then(() => tellError(job, message));
         },
         pick(element) {
           // Only the prototype the open Session's Web view shows is told pick mode is on.
@@ -1086,17 +1101,17 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       begun.sendTurn(text);
     };
     // A prototype Job's turns wait until it can be told where to write, then go with that (#109).
-    let waiting: string[] | null = prototypeSkills.has(skill) ? [] : null;
+    let held: string[] | null = prototypeSkills.has(skill) ? [] : null;
     const open = (text: string) => {
-      if (!waiting) return send(text);
-      const [first, ...rest] = waiting;
-      waiting = null;
+      if (!held) return send(text);
+      const [first, ...rest] = held;
+      held = null;
       send(first === undefined ? text : `${first}\n\n${text}`);
       for (const turn of rest) send(turn);
     };
     const started: Job = {
       sendTurn(text) {
-        if (waiting) waiting.push(text);
+        if (held) held.push(text);
         else send(text);
       },
       sendLiveWords: (text) => begun.sendLiveWords(text),
@@ -1168,24 +1183,26 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    * What the Interviewer `self` is told of the Session's running prototypes with the owner's turn,
    * after a blank line, so it never claims to build one or to lack a folder (#109): each but its
    * own, if it is a prototype Interviewer, with whether its page is up and whether a Job works on
-   * it now. Empty while none runs.
+   * it now. Empty while none runs: the voice contract says the same of any prototype asked for.
    */
   const prototypesNote = (sitting: Sitting, self: JobRecord): string => {
     const others = sitting.prototypes.filter((p) => p.job !== self);
     if (others.length === 0) return "";
+    const own = self.prototype !== undefined;
     const state = (p: PrototypeRecord) => {
-      const page = !p.url
-        ? "its page is not up yet"
-        : p === shownPrototype(sitting)
-          ? "its page shows in the Web view"
-          : "its page is in the Web view, not shown";
+      const page = p.unmade
+        ? "its worktree could not be made, so it has no page"
+        : !p.url
+          ? "its page is not up yet"
+          : p === shownPrototype(sitting)
+            ? "its page shows in the Web view"
+            : "its page is in the Web view, not shown";
       const job =
         p.job?.status === "running"
           ? `a ${shortName(p.job.skill!)} Job is building it now`
           : "no Job works on it now; it runs on until the owner stops it";
       return `- "${p.purpose}": ${page}; ${job}.`;
     };
-    const own = self.prototype !== undefined;
     return [
       "\n",
       `(Riffbook: the ${own ? "other " : ""}prototypes running in this Session, each built by a Job of its own, not by you:`,

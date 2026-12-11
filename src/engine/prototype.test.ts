@@ -142,6 +142,36 @@ describe("a prototype Job's prototype", () => {
     );
   });
 
+  it("starts a Job started again on a prototype whose worktree could not be made, told why (#109)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const first = jobFor(PROTOTYPE);
+    first.calls.finished("Started on it.");
+    // Its worktree fails with no Job on it, so only a Job started later can be told.
+    fakes.prototypes.running()[0]!.calls.error("The prototype's worktree failed: origin already has it");
+
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const again = jobFor(PROTOTYPE);
+    await settle();
+
+    expect(again).not.toBe(first);
+    expect(again.turns).toHaveLength(1);
+    expect(again.turns[0]).toMatch(/^\/mattpocock-skills:prototype the watering screen\n/);
+    expect(again.turns[0]).toMatch(
+      /\n\nYour prototype reports an error; fix it:\nThe prototype's worktree failed: origin already has it$/,
+    );
+    // The Interviewer is told it has no page, not that it is on its way.
+    engine.typedTurn("Where is the watering screen?");
+    expect(
+      fakes.jobs
+        .running()
+        .find((job) => job.spec.interviewer)!
+        .turns.at(-1),
+    ).toContain(
+      '- "the watering screen": its worktree could not be made, so it has no page; a prototype Job is building it now.',
+    );
+  });
+
   it("starts a prototype Interviewer the owner stops before its worktree is made, told why (#109)", async () => {
     const { conductor, jobFor } = setUp();
     conductor().switchInterviewer({ skill: PROTOTYPE, line: "Let me sketch that.", byOwner: false });
