@@ -4,7 +4,7 @@ Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOS
 
 ## Checks
 
-- **CI** runs `pnpm check` (typecheck, lint, Prettier check, Vitest, build) in the `check` job of `.github/workflows/ci.yml`, on Linux, and `src/main/sandbox.test.ts` on macOS in its `sandbox-macos` job, which fails if any test in that file is skipped.
+- **CI** runs `pnpm check` (typecheck, lint, Prettier check, Vitest, build) in the `check` job of `.github/workflows/ci.yml`, on Linux, after `shellcheck --severity=warning` over every tracked `*.sh` (run it yourself when you change one), and `src/main/sandbox.test.ts` on macOS in its `sandbox-macos` job, which fails if any test in that file is skipped.
 - **Pre-push check:** `pnpm check` (typecheck, lint, Prettier check, Vitest, build). It must pass before every push.
 - **Lint** is ESLint (`eslint.config.mjs`, `pnpm lint`, no warnings allowed): typescript-eslint's recommended type-checked rules. typescript-eslint runs on TypeScript 6.0 of its own, given it by `.pnpmfile.cjs`, because TypeScript 7 (what `pnpm typecheck` runs) has no JS API for it.
 
