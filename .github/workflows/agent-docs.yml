@@ -39,6 +39,12 @@ jobs:
           if [[ -f docs/doc-map.md ]]; then echo "present=true" >> "$GITHUB_OUTPUT"
           else echo "No docs/doc-map.md: run /create-doc-map first." | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - run: npm install
+
       - id: start
         if: steps.map.outputs.present == 'true'
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
