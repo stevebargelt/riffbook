@@ -305,6 +305,57 @@ describe("a prototype whose Job has finished (#105)", () => {
     expect(prototype.saved).toHaveLength(saves + 1);
   });
 
+  it("is finished when the owner says so, said once, kept up, and worked on again in its folder (#110)", async () => {
+    const { engine, fakes, conductor, jobFor } = setUp();
+    conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
+    const first = jobFor(PROTOTYPE);
+    const prototype = fakes.prototypes.running()[0]!;
+    prototype.calls.folder(WORKTREE, "riffbook/s1");
+    prototype.calls.ready(URL);
+    await settle();
+    const finishedLines = () =>
+      session(engine).interview.entries.filter(
+        (e) => e.speaker === "agent" && e.text.startsWith('prototype finished "the watering screen"'),
+      );
+
+    // The owner's word to finish reaches the prototype Job, which then reports finished.
+    engine.typedTurn("Finish the watering screen for now and say you are done");
+    expect(first.turns.at(-1)).toBe("Finish the watering screen for now and say you are done");
+    first.calls.finished("The watering screen shows a weekly schedule.");
+
+    expect(first.closed).toBe(true);
+    expect(finishedLines().map((e) => e.text)).toEqual([
+      'prototype finished "the watering screen": The watering screen shows a weekly schedule.',
+    ]);
+    expect(session(engine).work.activity.find((j) => j.purpose === "the watering screen")).toMatchObject({
+      status: "finished",
+    });
+    // The page stays up, and the line is said once, however many turns follow.
+    engine.typedTurn("Weekly is enough for most of my plants");
+    engine.typedTurn("And I travel a lot");
+    expect(finishedLines()).toHaveLength(1);
+    expect(prototype.stopped).toBe(false);
+    expect(session(engine).web.prototypes).toEqual([
+      { purpose: "the watering screen", url: URL, shown: true },
+    ]);
+
+    // A later request about it starts its Job again, in the same folder, on the same page.
+    engine.typedTurn("Change the watering screen to show a calendar");
+    expect(
+      conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false }),
+    ).toEqual({
+      ok: true,
+    });
+    const again = jobFor(PROTOTYPE);
+    await settle();
+    expect(again).not.toBe(first);
+    expect(fakes.prototypes.started).toEqual([prototype]);
+    expect(again.spec.writesPrototypeOf).toEqual(first.spec.writesPrototypeOf);
+    expect(again.turns[1]).toMatch(
+      new RegExp(`^Riffbook: write the prototype in ${WORKTREE}, on branch riffbook/s1`),
+    );
+  });
+
   it("is told to the Job started for it while its worktree is still being made, once it is", async () => {
     const { fakes, conductor, jobFor } = setUp();
     conductor().startJob({ skill: PROTOTYPE, purpose: "the watering screen", byOwner: false });
