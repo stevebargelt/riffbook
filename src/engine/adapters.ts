@@ -316,8 +316,11 @@ export interface PrototypeRequest {
 
 /** What a running prototype tells the Session. */
 export interface PrototypeCalls {
-  /** The prototype's code is in `path`, a worktree on `branch`: its Job writes the prototype there. */
-  folder(path: string, branch: string): void;
+  /**
+   * The prototype's code is in `path`, its own folder in the Session's `worktree`, on `branch`:
+   * its Job writes the prototype there.
+   */
+  folder(path: string, branch: string, worktree: string): void;
   /** Its dev server answers at `url`: the Web view can show it. */
   ready(url: string): void;
   /** A build or runtime error, as text, for the Job building the prototype to fix. */
