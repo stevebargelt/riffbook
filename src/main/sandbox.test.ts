@@ -150,7 +150,8 @@ describe("the sandbox a prototype's commands run in", () => {
     expect(readdirSync(temp)).toEqual([]);
   });
 
-  // The real Seatbelt sandbox, which CI's Linux cannot run: this runs in `pnpm check` on a Mac.
+  // The real Seatbelt sandbox, which Linux cannot run: this runs in `pnpm check` on a Mac and in
+  // CI's `sandbox-macos` job.
   // srt failed here under Electron as Node, making its proxy's socket (#75).
   it.runIf(process.platform === "darwin")(
     "on macOS, runs a command in the real sandbox: its proxy up, writing only in the folder and its temp folder",
