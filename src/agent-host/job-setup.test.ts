@@ -7,6 +7,7 @@ import {
   jobEnv,
   jobPlugins,
   missingJobPlugins,
+  PROTOTYPE_CONTRACT,
   PATH_MARKER,
   pathFromShellOutput,
   PRINT_PATH,
@@ -158,7 +159,7 @@ describe("the voice contract", () => {
   });
   it("leaves a turn meant for a background Job to that Job (#110)", () => {
     expect(VOICE_CONTRACT).toContain(
-      'A turn meant for a background Job ("finish the watering screen for now") reaches that Job too, and it answers: do not reply to it.',
+      'A turn telling a background Job to finish or wrap up ("finish the watering screen for now") reaches that Job too, and Riffbook tells the owner when it has finished: do not reply to it.',
     );
   });
   it('leaves "pull in main" to Riffbook, never telling the owner to pull it in themselves (#86)', () => {
@@ -175,11 +176,17 @@ describe("the background Job contract (#110)", () => {
       'When the owner tells you to finish, wrap up or stop for now ("finish the watering screen for now and say you are done"), call mcp__riff__done at once',
     );
   });
+  it("names no prototype or screenshot, which a research Job has neither of", () => {
+    expect(BACKGROUND_CONTRACT).not.toMatch(/prototype|screenshot/i);
+  });
+});
+
+describe("the prototype Job contract (#110)", () => {
   it("tells a prototype Job when its round is done, and that its prototype runs on after it", () => {
-    expect(BACKGROUND_CONTRACT).toContain(
-      "A prototype Job's round is done once the prototype runs and shows what was asked",
+    expect(PROTOTYPE_CONTRACT).toContain(
+      "Your round is done once the prototype runs and shows what was asked: check with mcp__riff__screenshot, then call mcp__riff__done.",
     );
-    expect(BACKGROUND_CONTRACT).toContain(
+    expect(PROTOTYPE_CONTRACT).toContain(
       "The prototype keeps running in the Web view after you call done, and a later request about it starts a new Job in the same folder.",
     );
   });

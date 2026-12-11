@@ -26,6 +26,7 @@ import {
   jobEnv,
   jobPlugins,
   missingJobPlugins,
+  PROTOTYPE_CONTRACT,
   VOICE_CONTRACT,
 } from "./job-setup";
 import { prototypeWorktreeOf } from "./prototype-worktree";
@@ -121,7 +122,11 @@ function startQuery(world: JobWorld, spec: JobSpec, calls: JobCalls): Job {
     plugins: jobPlugins(installedPlugins),
     systemPrompt: spec.interviewer
       ? { type: "preset", preset: "claude_code", append: VOICE_CONTRACT }
-      : { type: "preset", preset: "claude_code", append: BACKGROUND_CONTRACT },
+      : {
+          type: "preset",
+          preset: "claude_code",
+          append: folder ? BACKGROUND_CONTRACT + PROTOTYPE_CONTRACT : BACKGROUND_CONTRACT,
+        },
     mcpServers: { riff: riffServer(spec, calls) },
     allowedTools: [
       ...TOOLS,
