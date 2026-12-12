@@ -15,8 +15,10 @@ export type RendererMessage =
   | { type: "speech-played"; line: number }
   /** Esc: the agent stops speaking; work goes on. */
   | { type: "hush" }
-  /** Shift-Esc or Stop: hush and halt the Interviewer's turn. */
+  /** Shift-Esc or Skip: hush and halt the Interviewer's turn. */
   | { type: "stop-turn" }
+  /** Pause (true) or Play (false). */
+  | { type: "pause"; paused: boolean }
   /** Mute for the agent's voice, apart from the mic's. */
   | { type: "voice-mute"; muted: boolean }
   | { type: "show-projects" }
@@ -101,6 +103,8 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
       return engine.hush();
     case "stop-turn":
       return engine.stopTurn();
+    case "pause":
+      return engine.setPaused(message.paused);
     case "voice-mute":
       return engine.setVoiceMuted(message.muted);
     case "show-projects":
@@ -142,8 +146,23 @@ function act(engine: SessionEngine, speech: SpeechPlayer, message: RendererMessa
 function asRendererMessage(data: unknown): RendererMessage | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const message = data as Record<string, unknown>;
-  const { text, path, id, frame, change, key, name, whatItIs, muted, region, line, on, target, purpose } =
-    message;
+  const {
+    text,
+    path,
+    id,
+    frame,
+    change,
+    key,
+    name,
+    whatItIs,
+    muted,
+    paused,
+    region,
+    line,
+    on,
+    target,
+    purpose,
+  } = message;
   switch (message.type) {
     case "typed-turn":
       return typeof text === "string" ? { type: "typed-turn", text } : undefined;
@@ -164,6 +183,8 @@ function asRendererMessage(data: unknown): RendererMessage | undefined {
       return typeof line === "number" ? { type: "speech-played", line } : undefined;
     case "voice-mute":
       return typeof muted === "boolean" ? { type: "voice-mute", muted } : undefined;
+    case "pause":
+      return typeof paused === "boolean" ? { type: "pause", paused } : undefined;
     case "pick-project":
       return typeof path === "string" ? { type: "pick-project", path } : undefined;
     case "set-picking":

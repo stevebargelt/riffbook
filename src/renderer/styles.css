@@ -589,8 +589,61 @@ body {
   font: inherit;
 }
 
-.mic-bar button[aria-pressed="true"] {
-  background: #5a2a2a;
+/* A toggle is outlined when off and filled when on; only these four are coloured. */
+.mic-bar button.toggle[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--bg);
+}
+
+#mic-mute[aria-pressed="true"] {
+  background: #c33;
+  border-color: #c33;
+  color: #fff;
+}
+
+#pause[aria-pressed="true"] {
+  background: #d9a000;
+  border-color: #d9a000;
+  color: #000;
+}
+
+#voice-mute[aria-pressed="true"] {
+  background: #777;
+  border-color: #777;
+  color: #fff;
+}
+
+#pick[aria-pressed="true"] {
+  background: #2f6fd6;
+  border-color: #2f6fd6;
+  color: #fff;
+}
+
+.mic-bar button:disabled {
+  opacity: 0.45;
+}
+
+/* Hush and Skip flash when clicked. */
+.mic-bar button.flash {
+  animation: flash 0.3s ease-out;
+}
+
+@keyframes flash {
+  from {
+    background: var(--text);
+    color: var(--bg);
+  }
+}
+
+.mic-bar kbd {
+  font-size: 0.75em;
+  opacity: 0.7;
+}
+
+.controls-status {
+  margin: 4px 8px 0;
+  font-size: 0.85em;
+  opacity: 0.85;
 }
 
 .send-offs,

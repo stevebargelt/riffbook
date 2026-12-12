@@ -130,8 +130,16 @@ export interface SessionEngine {
   changeSettings(change: Partial<VoiceSettings>): void;
   /** Esc: the agent stops speaking at once and drops what it had left to say; work goes on. */
   hush(): void;
-  /** Shift-Esc or Stop: hushes, and halts the Interviewer's turn, so it owes the owner nothing. */
+  /** Shift-Esc or Skip: hushes, and halts the Interviewer's turn, so it owes the owner nothing. */
   stopTurn(): void;
+  /**
+   * Pause (true) or Play (false), in a Session open to talk in. Pause stops the agent's voice at
+   * once, puts the question it was asking back at the top of the queue, and mutes the mic; while
+   * Paused every line the agent would say is shown, not spoken, and the Jobs work on. Play asks the
+   * top queued question at once, and puts the mic back as it was before Pause, unless the owner
+   * muted or unmuted it while Paused. Leaving the Session ends the pause.
+   */
+  setPaused(paused: boolean): void;
   /** Mute for the agent's voice, apart from the mic's: its lines are shown, never spoken. */
   setVoiceMuted(muted: boolean): void;
   /**
@@ -237,14 +245,27 @@ interface Sitting {
   suggested: boolean;
   /** The agent line being spoken now, if any. */
   playing: TranscriptEntry | null;
-  /** Lines waiting for the one playing to end; each joins the transcript as it starts. */
-  lineup: string[];
+  /** The question whose line is playing, if one is: Pause puts it back in the queue. */
+  playingQuestion: Question | null;
+  /**
+   * Lines waiting for the one playing to end; each joins the transcript as it starts. `question` is
+   * the question a line asks, if it asks one.
+   */
+  lineup: Array<{ text: string; question: Question | null }>;
   /** The Interviewer took the turn as a direct question and its `reply` has not come. */
   thinking: boolean;
   /** The thinking cue is playing. */
   cueing: boolean;
   /** Stop halted the owner's last turn: until their next turn, a late line is shown, not spoken. */
   halted: boolean;
+  /**
+   * Paused: every line the agent would say is shown, not spoken, and no question is asked until
+   * Play. `micBefore` is whether the mic was muted before Pause muted it; `micTouched`, whether the
+   * owner muted or unmuted it since, so Play leaves it as they set it. Null when not paused.
+   */
+  paused: { micBefore: boolean; micTouched: boolean } | null;
+  /** A question Pause cut off, asked before any other once it plays. */
+  first: Question | null;
   /** What Jobs want filed, waiting on the owner's on-screen confirm; dropped when they leave. */
   confirms: ConfirmView[];
   /** Pick mode is on. */
@@ -414,10 +435,13 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     suggestion: null,
     suggested: false,
     playing: null,
+    playingQuestion: null,
     lineup: [],
     thinking: false,
     cueing: false,
     halted: false,
+    paused: null,
+    first: null,
     confirms: [],
     picking: false,
     chip: null,
@@ -466,9 +490,39 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       speech: {
         muted: voiceMuted,
         speaking: place.kind === "session" && (place.sitting.playing !== null || place.sitting.cueing),
+        paused: place.kind === "session" && place.sitting.paused !== null,
+        working: place.kind === "session" && working(place.sitting),
       },
+      status: controlsStatus(),
     },
   });
+
+  /** The Interviewer is working on the owner's turn: it owes them a line, or a reply is coming. */
+  const working = (sitting: Sitting) =>
+    sitting.interviewer?.status === "running" && (sitting.owed || sitting.thinking);
+
+  /** One line over the controls saying what is happening now, as `voice.status` describes. */
+  const controlsStatus = () => {
+    const open = talking();
+    if (!open) return "";
+    const { sitting } = open;
+    const ear = mic.muted
+      ? "mic muted"
+      : mic.mode === "hold-to-talk" && !mic.holding
+        ? "hold to talk"
+        : "listening";
+    const agent =
+      sitting.playing !== null || sitting.cueing
+        ? "agent speaking"
+        : working(sitting)
+          ? "agent thinking"
+          : "agent quiet";
+    const queued = waiting(sitting).length;
+    const parts = sitting.paused
+      ? ["Paused", ear, ...(queued > 0 ? [`${queued} question${queued === 1 ? "" : "s"} waiting`] : [])]
+      : [ear.charAt(0).toUpperCase() + ear.slice(1), agent];
+    return parts.join(" · ");
+  };
 
   const view = (q: Question): QuestionView => ({
     id: q.id,
@@ -477,10 +531,16 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     recommended: q.recommended,
     longForm: q.longForm,
   });
+  /** The questions waiting to be asked, in order: one Pause cut off first, then by tag, oldest first. */
   const waiting = (sitting: Sitting) =>
     sitting.questions
       .filter((q) => !q.asked)
-      .sort((a, b) => TAG_ORDER[a.tag] - TAG_ORDER[b.tag] || a.seq - b.seq);
+      .sort(
+        (a, b) =>
+          Number(b === sitting.first) - Number(a === sitting.first) ||
+          TAG_ORDER[a.tag] - TAG_ORDER[b.tag] ||
+          a.seq - b.seq,
+      );
 
   const screen = (): Screen => {
     switch (place.kind) {
@@ -562,6 +622,9 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (place.kind === "session") {
       const { sitting } = place;
       hushSpeech(place.record, sitting);
+      // Leaving ends the pause: the mic goes back as Play would put it; a reopened Session is never Paused.
+      if (sitting.paused && !sitting.paused.micTouched) mic.muted = sitting.paused.micBefore;
+      sitting.paused = null;
       for (const record of sitting.jobs)
         end(sitting, record, "stopped", "Stopped: the owner left the Session");
       for (const prototype of [...sitting.prototypes]) stopPrototype(sitting, prototype);
@@ -643,32 +706,35 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
   };
 
   /**
-   * The agent says a line: it joins the transcript and is spoken, after any line still playing.
-   * With the voice muted, or after Stop halted the turn, it is only shown.
+   * The agent says a line, asking `question` if it asks one: it joins the transcript and is
+   * spoken, after any line still playing. With the voice muted, after Stop halted the turn, or
+   * while Paused, it is only shown.
    */
-  const utter = (record: SessionRecord, sitting: Sitting, text: string) => {
-    if (voiceMuted || sitting.halted) return say(record, "agent", text, null);
-    if (sitting.playing) return void sitting.lineup.push(text);
-    play(record, sitting, text);
+  const utter = (record: SessionRecord, sitting: Sitting, text: string, question: Question | null) => {
+    if (voiceMuted || sitting.halted || sitting.paused) return say(record, "agent", text, null);
+    if (sitting.playing) return void sitting.lineup.push({ text, question });
+    play(record, sitting, text, question);
   };
 
-  const play = (record: SessionRecord, sitting: Sitting, text: string) => {
+  const play = (record: SessionRecord, sitting: Sitting, text: string, question: Question | null) => {
     say(record, "agent", text, null);
     const entry = record.transcript[record.transcript.length - 1]!;
     sitting.playing = entry;
+    sitting.playingQuestion = question;
     sitting.cueing = false;
     speech.speak(text, () => {
       if (sitting.playing !== entry) return;
       sitting.playing = null;
+      sitting.playingQuestion = null;
       const next = sitting.lineup.shift();
-      if (next !== undefined) play(record, sitting, next);
+      if (next !== undefined) play(record, sitting, next.text, next.question);
       else if (sitting.thinking) startCue(sitting);
       changed();
     });
   };
 
   const startCue = (sitting: Sitting) => {
-    if (voiceMuted || sitting.halted || sitting.playing || sitting.cueing) return;
+    if (voiceMuted || sitting.halted || sitting.paused || sitting.playing || sitting.cueing) return;
     sitting.cueing = true;
     speech.thinkingCue();
   };
@@ -682,35 +748,38 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     if (!entry && !sitting.cueing) return;
     const heard = speech.stop();
     sitting.playing = null;
+    sitting.playingQuestion = null;
     sitting.cueing = false;
     if (entry) {
       entry.text = heardPart(entry.text, heard);
       entry.cut = true;
       appData.saveSession(record);
     }
-    for (const line of sitting.lineup.splice(0)) say(record, "agent", line, null);
+    for (const line of sitting.lineup.splice(0)) say(record, "agent", line.text, null);
   };
 
   const announceBefore = (record: SessionRecord, sitting: Sitting, jobId: number) => {
     if (sitting.announcement?.for !== jobId) return;
-    utter(record, sitting, sitting.announcement.line);
+    utter(record, sitting, sitting.announcement.line, null);
     sitting.announcement = null;
   };
 
   /** At a gap, each finished background Job not yet announced is announced, once. */
   const sayFinished = (record: SessionRecord, sitting: Sitting) => {
-    for (const line of sitting.unsaid.splice(0)) utter(record, sitting, line);
+    for (const line of sitting.unsaid.splice(0)) utter(record, sitting, line, null);
   };
 
   /** At the gap after the owner's turn, the top question is shown, once per turn. */
   const askNext = (record: SessionRecord, sitting: Sitting) => {
     const top = waiting(sitting)[0];
     // Never over the owner: a question that comes while they talk waits for their turn's end.
-    if (!sitting.owed || !top || midTurn) return;
+    // While Paused, it waits for Play.
+    if (!sitting.owed || !top || midTurn || sitting.paused) return;
     sitting.owed = false;
     top.asked = true;
+    if (sitting.first === top) sitting.first = null;
     announceBefore(record, sitting, top.owner);
-    utter(record, sitting, top.spoken);
+    utter(record, sitting, top.spoken, top);
   };
 
   const running = (sitting: Sitting) => sitting.jobs.filter((r) => r.status === "running");
@@ -987,7 +1056,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
           speech.stop();
         }
         announceBefore(record, sitting, id);
-        utter(record, sitting, spoken);
+        utter(record, sitting, spoken, null);
         changed();
       },
       text(delta) {
@@ -1458,7 +1527,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
    */
   const sayPulled = (record: SessionRecord, sitting: Sitting) => {
     if (midTurn || liveWords() !== "") return;
-    for (const line of sitting.pulled.splice(0)) utter(record, sitting, line);
+    for (const line of sitting.pulled.splice(0)) utter(record, sitting, line, null);
   };
 
   /** The prototype's worktree is pushed on `branch`: kept in the record, and linked from the Spec. */
@@ -1879,7 +1948,7 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
         if (refused) return { ok: false, error: refused };
         // A Job that finished since the last gap is announced first, with what it found.
         sayFinished(record, sitting);
-        utter(record, sitting, statusLine(sitting));
+        utter(record, sitting, statusLine(sitting), null);
         return done();
       },
       showPrototype({ purpose }) {
@@ -2024,6 +2093,26 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
     held = "";
     speaking = "";
     finishTurn(text);
+  };
+
+  /** Changes the mic. Muting it, or letting go of the talk key, mid-turn ends that turn. */
+  const changeMic = (change: MicChange) => {
+    const wasLive = micLive();
+    if (typeof change.muted === "boolean") mic.muted = change.muted;
+    if (change.mode === "open" || change.mode === "hold-to-talk") mic.mode = change.mode;
+    if (typeof change.holding === "boolean") mic.holding = change.holding;
+    // Muting or letting go of the talk key mid-turn sends Flux no more audio, so it would
+    // never end that turn: it ends now with what was heard, as "go ahead" ends it.
+    if (wasLive && !micLive()) {
+      midTurn = false;
+      if (speaking !== "") {
+        forced = true;
+        turnEvents.forceEndTurn();
+        endSpokenTurn(speaking);
+      }
+      const open = talking();
+      if (open) sayPulled(open.record, open.sitting);
+    }
   };
 
   /** The owner talks over the agent: the first word that is not a backchannel stops its voice. */
@@ -2239,21 +2328,37 @@ export function createSessionEngine(adapters: SessionAdapters, playbook: Playboo
       if (micLive()) turnEvents.sendAudio(frame);
     },
     setMic(change) {
-      const wasLive = micLive();
-      if (typeof change.muted === "boolean") mic.muted = change.muted;
-      if (change.mode === "open" || change.mode === "hold-to-talk") mic.mode = change.mode;
-      if (typeof change.holding === "boolean") mic.holding = change.holding;
-      // Muting or letting go of the talk key mid-turn sends Flux no more audio, so it would
-      // never end that turn: it ends now with what was heard, as "go ahead" ends it.
-      if (wasLive && !micLive()) {
-        midTurn = false;
-        if (speaking !== "") {
-          forced = true;
-          turnEvents.forceEndTurn();
-          endSpokenTurn(speaking);
+      const paused = talking()?.sitting.paused;
+      if (paused && typeof change.muted === "boolean" && change.muted !== mic.muted) paused.micTouched = true;
+      changeMic(change);
+      changed();
+    },
+    setPaused(paused) {
+      const open = talking();
+      if (!open || typeof paused !== "boolean" || paused === (open.sitting.paused !== null)) return;
+      const { record, sitting } = open;
+      if (paused) {
+        // The question being asked, or waiting behind the line playing, goes back to the top of the queue.
+        const cutOff = [sitting.playingQuestion, ...sitting.lineup.map((line) => line.question)].find(
+          (q): q is Question => q !== null,
+        );
+        sitting.lineup = sitting.lineup.filter((line) => line.question === null);
+        hushSpeech(record, sitting);
+        if (cutOff && sitting.questions.includes(cutOff)) {
+          cutOff.asked = false;
+          sitting.first = cutOff;
         }
-        const open = talking();
-        if (open) sayPulled(open.record, open.sitting);
+        sitting.paused = { micBefore: mic.muted, micTouched: false };
+        changeMic({ muted: true });
+      } else {
+        const { micBefore, micTouched } = sitting.paused!;
+        sitting.paused = null;
+        if (!micTouched) changeMic({ muted: micBefore });
+        // The top queued question is asked at once; with none queued, the next comes after the owner's turn.
+        if (waiting(sitting).length > 0) {
+          sitting.owed = true;
+          askNext(record, sitting);
+        } else if (sitting.thinking) startCue(sitting);
       }
       changed();
     },

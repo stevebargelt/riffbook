@@ -110,25 +110,56 @@
         <ol class="transcript" id="transcript" aria-live="polite"></ol>
         <p class="live" id="live" aria-live="polite"></p>
         <p class="notice" id="notice" role="alert" hidden></p>
+        <p class="controls-status" id="controls-status" aria-live="polite"></p>
         <div class="mic-bar">
           <span class="mic-state" id="mic-state">Mic off</span>
           <button type="button" id="mic-start">Start mic</button>
-          <button type="button" id="mic-mute" aria-pressed="false">Mute</button>
-          <label><input type="checkbox" id="mic-hold-mode" /> Hold to talk</label>
+          <button
+            type="button"
+            id="pause"
+            class="toggle"
+            aria-pressed="false"
+            title="Space: the agent holds everything it would say, and the mic mutes; the Jobs work on"
+          >
+            <span class="label">Pause</span> <kbd>Space</kbd>
+          </button>
+          <button
+            type="button"
+            id="mic-mute"
+            class="toggle"
+            aria-pressed="false"
+            title="Mute the mic, for voices outside the conversation"
+          >
+            Mute
+          </button>
+          <button
+            type="button"
+            id="mic-hold-mode"
+            class="toggle"
+            aria-pressed="false"
+            title="`: the mic hears you only while you hold the talk key"
+          >
+            Hold to talk <kbd>`</kbd>
+          </button>
           <button type="button" id="mic-talk" hidden title="Hold, or hold the ` key, while you talk">
-            Hold to talk
+            Talk
           </button>
         </div>
         <div class="mic-bar" aria-label="The agent's voice">
           <button type="button" id="voice-hush" title="Esc: the agent stops speaking; work goes on">
-            Hush
+            Hush <kbd>Esc</kbd>
           </button>
-          <button type="button" id="voice-stop" title="Shift-Esc: hush, and halt the agent's turn">
-            Stop
+          <button
+            type="button"
+            id="voice-skip"
+            title="Shift-Esc: drop the question it's forming; it owes you nothing."
+          >
+            Skip <kbd>⇧Esc</kbd>
           </button>
           <button
             type="button"
             id="voice-mute"
+            class="toggle"
             aria-pressed="false"
             title="Show the agent's lines without speaking them"
           >
@@ -137,6 +168,7 @@
           <button
             type="button"
             id="pick"
+            class="toggle"
             aria-pressed="false"
             title="Pick an element in the prototype, a Spec section or a Ticket to go with what you say next"
           >

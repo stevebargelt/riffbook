@@ -56,7 +56,8 @@ const startingVoice = {
     deepgram: expect.objectContaining({ source: undefined, editable: true }),
     azureSpeech: expect.objectContaining({ source: undefined, editable: true }),
   },
-  speech: { muted: false, speaking: false },
+  speech: { muted: false, speaking: false, paused: false, working: false },
+  status: "",
 };
 
 // The temp folder as child processes report it: on macOS `tmpdir()` is under `/var`, a symlink to `/private/var`.

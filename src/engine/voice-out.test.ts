@@ -314,6 +314,167 @@ describe("voice out: Hush, Stop and Mute", () => {
   });
 });
 
+describe("voice out: Pause and Play", () => {
+  it("Pause during a spoken question stops it at once, mutes the mic, and Play asks that same question in full first", () => {
+    const { engine, speech, interviewer, agentEntries } = setUp();
+    interviewer().calls.ask({ ...question("Who waters them now?"), tag: "nice-to-know" });
+    speech.heard = 5;
+
+    engine.setPaused(true);
+
+    expect(speech.playing).toBeNull();
+    expect(agentEntries().at(-1)).toMatchObject({ text: "Who", cut: true });
+    expect(engine.viewModel().voice.mic).toMatchObject({ muted: true, live: false });
+    expect(engine.viewModel().voice.speech.paused).toBe(true);
+    // A blocking question asked after it does not jump ahead of the one cut off.
+    interviewer().calls.ask({ ...question("Is this for you alone?"), tag: "blocking" });
+    expect(session(engine.viewModel()).work.questions.queued.map((q) => q.spoken)).toEqual([
+      "Who waters them now?",
+      "Is this for you alone?",
+    ]);
+    expect(speech.spoken).toEqual(["Who waters them now?"]);
+
+    engine.setPaused(false);
+
+    expect(speech.playing).toMatchObject({ text: "Who waters them now?" });
+    expect(engine.viewModel().voice.speech.paused).toBe(false);
+    expect(engine.viewModel().voice.mic.muted).toBe(false);
+  });
+
+  it("while Paused, a finished Job's line and a reply to a direct question show in the transcript, unspoken", () => {
+    const { engine, fakes, speech, interviewer, agentEntries } = setUp();
+    engine.setPaused(true);
+    fakes.jobs
+      .conductor()
+      .calls.startJob({ skill: "mattpocock-skills:research", purpose: "sensors", byOwner: false });
+    const research = fakes.jobs.running().find((job) => !job.spec.interviewer)!;
+    engine.setMic({ muted: false });
+
+    engine.typedTurn("What do you think, web or native?");
+    interviewer().calls.thinking();
+    interviewer().calls.reply("Web first.");
+    research.calls.finished("Capacitive sensors last longest.");
+    engine.typedTurn("Ok");
+
+    expect(agentEntries().map((e) => e.text)).toEqual([
+      "Web first.",
+      'research finished "sensors": Capacitive sensors last longest.',
+    ]);
+    expect(speech.spoken).toEqual([]);
+    expect(speech.cues).toBe(0);
+  });
+
+  it("while Paused, an unmuted mic's turn reaches the transcript and the Jobs, and no question is asked until Play", () => {
+    const { engine, speech, interviewer, spokenTurn } = setUp();
+    interviewer().calls.ask(question("Who waters them now?"));
+    speech.finish();
+    engine.setPaused(true);
+    engine.setMic({ muted: false });
+    interviewer().calls.ask(question("Indoor plants or garden?"));
+
+    spokenTurn("Just me");
+
+    expect(session(engine.viewModel()).interview.entries.at(-1)).toMatchObject({
+      speaker: "owner",
+      text: "Just me",
+    });
+    expect(interviewer().turns.at(-1)).toContain("Just me");
+    expect(speech.spoken).toEqual(["Who waters them now?"]);
+    expect(engine.viewModel().voice.status).toBe("Paused · listening · 1 question waiting");
+
+    engine.setPaused(false);
+
+    expect(speech.spoken.at(-1)).toBe("Indoor plants or garden?");
+    expect(engine.viewModel().voice.mic.muted).toBe(false);
+  });
+
+  it("Play leaves the mic as the owner set it while Paused, and puts it back as it was when they did not", () => {
+    const { engine } = setUp();
+    engine.setPaused(true);
+    engine.setMic({ muted: false });
+    engine.setMic({ muted: true });
+    engine.setPaused(false);
+    expect(engine.viewModel().voice.mic.muted).toBe(true);
+
+    // Muted before Pause, untouched while Paused: it stays muted.
+    engine.setPaused(true);
+    engine.setPaused(false);
+    expect(engine.viewModel().voice.mic.muted).toBe(true);
+
+    engine.setMic({ muted: false });
+    engine.setPaused(true);
+    engine.setPaused(false);
+    expect(engine.viewModel().voice.mic.muted).toBe(false);
+  });
+
+  it("Play with no question queued asks nothing; the next comes after the owner's next turn", () => {
+    const { engine, speech, interviewer } = setUp();
+    interviewer().calls.ask(question("Who waters them now?"));
+    speech.finish();
+    engine.setPaused(true);
+    engine.setPaused(false);
+    expect(speech.spoken).toEqual(["Who waters them now?"]);
+
+    interviewer().calls.ask(question("Indoor plants or garden?"));
+    expect(speech.spoken).toEqual(["Who waters them now?"]);
+    engine.typedTurn("Just me");
+    expect(speech.spoken.at(-1)).toBe("Indoor plants or garden?");
+  });
+
+  it("leaving a Paused Session ends the pause: it reopens unpaused, with the mic as before Pause", () => {
+    const { engine, speech, interviewer } = setUp();
+    engine.setPaused(true);
+    const id = session(engine.viewModel()).session.id;
+
+    engine.showProjectHome();
+    expect(engine.viewModel().voice.mic.muted).toBe(false);
+    engine.openSession(id);
+
+    expect(engine.viewModel().voice.speech.paused).toBe(false);
+    engine.typedTurn("Hello again");
+    interviewer().calls.ask(question("Who waters them now?"));
+    expect(speech.spoken.at(-1)).toBe("Who waters them now?");
+  });
+
+  it("Pause and Play do nothing outside a Session open to talk in", () => {
+    const { engine } = setUp();
+    engine.showProjectHome();
+    engine.setPaused(true);
+    expect(engine.viewModel().voice.speech.paused).toBe(false);
+    expect(engine.viewModel().voice.mic.muted).toBe(false);
+    expect(engine.viewModel().voice.status).toBe("");
+  });
+});
+
+describe("voice out: the controls' state", () => {
+  it("says what is happening now in one status line, and when Hush and Skip have something to stop", () => {
+    const { engine, speech, interviewer } = setUp();
+    const voice = () => engine.viewModel().voice;
+    // The first turn is the Interviewer's to answer.
+    expect(voice().status).toBe("Listening · agent thinking");
+    expect(voice().speech).toMatchObject({ speaking: false, working: true });
+
+    interviewer().calls.ask(question("Who waters them now?"));
+    expect(voice().status).toBe("Listening · agent speaking");
+    expect(voice().speech).toMatchObject({ speaking: true, working: false });
+
+    speech.finish();
+    engine.setMic({ muted: true });
+    expect(voice().status).toBe("Mic muted · agent quiet");
+
+    engine.setMic({ muted: false, mode: "hold-to-talk" });
+    expect(voice().status).toBe("Hold to talk · agent quiet");
+
+    interviewer().calls.ask(question("Indoor plants or garden?"));
+    interviewer().calls.ask(question("Which phone?"));
+    engine.setPaused(true);
+    expect(voice().status).toBe("Paused · mic muted · 2 questions waiting");
+
+    engine.stopTurn();
+    expect(voice().speech.working).toBe(false);
+  });
+});
+
 describe("voice out: the Azure Speech key", () => {
   it("keeps the key trimmed and the region in lower case, and ignores a blank key or a region that is not a name", () => {
     const { engine, fakes } = setUp();
