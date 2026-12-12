@@ -147,6 +147,23 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # A Claude login for the app the agent runs (the Kit's docs/adr/0007): the runner's token,
+      # in a mode-600 file that with-claude-login hands to the command it runs.
+      - name: Claude login for the app
+        if: vars.AGENT_CLAUDE_LOGIN == 'true'
+        continue-on-error: true
+        env:
+          TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ -n "$TOKEN" ]] || { echo "::warning::CLAUDE_CODE_OAUTH_TOKEN is not set, so the app gets no Claude login"; exit 0; }
+          d="$RUNNER_TEMP/claude-login"; mkdir -p "$d" "$RUNNER_TEMP/bin"; chmod 700 "$d"
+          (umask 077; printf '%s' "$TOKEN" > "$d/token")
+          printf '#!/usr/bin/env bash\nCLAUDE_CODE_OAUTH_TOKEN="$(cat %q)"\nexport CLAUDE_CODE_OAUTH_TOKEN\nexec "$@"\n' "$d/token" > "$RUNNER_TEMP/bin/with-claude-login"
+          chmod +x "$RUNNER_TEMP/bin/with-claude-login"
+          echo "CLAUDE_LOGIN_COMMAND=$RUNNER_TEMP/bin/with-claude-login" >> "$GITHUB_ENV"
+          echo "Claude login for the app: $RUNNER_TEMP/bin/with-claude-login <command>"
+
       # The agent's GitHub token is minted when the action starts; the rules tell it this time.
       - id: start
         if: steps.go.outputs.run == 'true'
@@ -165,7 +182,7 @@ jobs:
           claude_args: |
             --model opus
             --allowedTools "Read,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched."
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. The app may call Claude, and you can run it end to end: run the app, its tests, or any command that needs a Claude login (claude itself, the app's dev server, a prototype's scripts) as ${{ runner.temp }}/bin/with-claude-login <command>, which hands that command the runner's Claude token; CLAUDE_LOGIN_COMMAND names the same wrapper. ${{ runner.temp }}/bin/with-claude-login claude auth status shows it logged in. When the repository has a verify skill under .claude/skills, use it to prove a change in the running app. Never print the token, read its file, or copy it into a file, log, comment or pull request."
           prompt: |
             You keep issue #${{ steps.todo.outputs.issue }} in ${{ github.repository }}, its "Owner checks": every check
             after a merge. Its tool is `python3 .github/agent-runner/owner-checks.py` (read its --help first). Never edit
@@ -220,6 +237,22 @@ jobs:
           path: ${{ runner.temp }}/owner-checks-seen
           key: owner-checks-seen-${{ steps.todo.outputs.fp }}
 
+      # The token the app was handed must not leave the runner: it is replaced with *** in the
+      # transcript before the result check reads it or it is saved (the Kit's docs/adr/0007).
+      - name: Keep the Claude token out of the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/claude-login/token"
+          [[ -s "$f" && -f "$EXECUTION_FILE" ]] || exit 0
+          if grep -qF -f "$f" "$EXECUTION_FILE"; then
+            python3 -c 'import sys; t = open(sys.argv[1]).read(); p = sys.argv[2]; s = open(p).read(); open(p, "w").write(s.replace(t, "***"))' "$f" "$EXECUTION_FILE"
+            echo "::error::The transcript held the Claude token; it is replaced with *** before it is read or saved. Find what printed it."
+          else
+            echo "Claude token: not in the transcript"
+          fi
       # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
       - name: Report the usage
         if: always() && steps.claude.outputs.execution_file != ''
@@ -316,6 +349,23 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # A Claude login for the app the agent runs (the Kit's docs/adr/0007): the runner's token,
+      # in a mode-600 file that with-claude-login hands to the command it runs.
+      - name: Claude login for the app
+        if: vars.AGENT_CLAUDE_LOGIN == 'true'
+        continue-on-error: true
+        env:
+          TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ -n "$TOKEN" ]] || { echo "::warning::CLAUDE_CODE_OAUTH_TOKEN is not set, so the app gets no Claude login"; exit 0; }
+          d="$RUNNER_TEMP/claude-login"; mkdir -p "$d" "$RUNNER_TEMP/bin"; chmod 700 "$d"
+          (umask 077; printf '%s' "$TOKEN" > "$d/token")
+          printf '#!/usr/bin/env bash\nCLAUDE_CODE_OAUTH_TOKEN="$(cat %q)"\nexport CLAUDE_CODE_OAUTH_TOKEN\nexec "$@"\n' "$d/token" > "$RUNNER_TEMP/bin/with-claude-login"
+          chmod +x "$RUNNER_TEMP/bin/with-claude-login"
+          echo "CLAUDE_LOGIN_COMMAND=$RUNNER_TEMP/bin/with-claude-login" >> "$GITHUB_ENV"
+          echo "Claude login for the app: $RUNNER_TEMP/bin/with-claude-login <command>"
+
       - id: start
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 
@@ -329,7 +379,7 @@ jobs:
           claude_args: |
             --model opus
             --allowedTools "Read,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched."
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. The app may call Claude, and you can run it end to end: run the app, its tests, or any command that needs a Claude login (claude itself, the app's dev server, a prototype's scripts) as ${{ runner.temp }}/bin/with-claude-login <command>, which hands that command the runner's Claude token; CLAUDE_LOGIN_COMMAND names the same wrapper. ${{ runner.temp }}/bin/with-claude-login claude auth status shows it logged in. When the repository has a verify skill under .claude/skills, use it to prove a change in the running app. Never print the token, read its file, or copy it into a file, log, comment or pull request."
           prompt: |
             The owner reports a failed check on issue #${{ github.event.issue.number }} ("Owner checks") in
             ${{ github.repository }}. Their comment (${{ github.event.comment.html_url }}):
@@ -347,6 +397,22 @@ jobs:
             3. `set <id> failed --note "#<bug>"`.
             4. Reply to the owner's comment in one line: the bug's number, and whether an agent has started on it.
 
+      # The token the app was handed must not leave the runner: it is replaced with *** in the
+      # transcript before the result check reads it or it is saved (the Kit's docs/adr/0007).
+      - name: Keep the Claude token out of the transcript
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/claude-login/token"
+          [[ -s "$f" && -f "$EXECUTION_FILE" ]] || exit 0
+          if grep -qF -f "$f" "$EXECUTION_FILE"; then
+            python3 -c 'import sys; t = open(sys.argv[1]).read(); p = sys.argv[2]; s = open(p).read(); open(p, "w").write(s.replace(t, "***"))' "$f" "$EXECUTION_FILE"
+            echo "::error::The transcript held the Claude token; it is replaced with *** before it is read or saved. Find what printed it."
+          else
+            echo "Claude token: not in the transcript"
+          fi
       # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
       - name: Report the usage
         if: always() && steps.claude.outputs.execution_file != ''
