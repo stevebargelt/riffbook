@@ -9,12 +9,15 @@ set -euo pipefail
 R=.claude/skills/verify-riffbook/riff.mjs
 
 # Every visible button in each bar ("id@left,top") and how many lines the bar's children sit on.
+# A bar centres its children, so a line is counted from the distance between their centres: one on
+# the first line's centre is within a pixel of it (0 lines away), never on a rounding edge.
 read -r -d '' MEASURE <<'JS' || true
 JSON.stringify([...document.querySelectorAll("#session-screen .mic-bar")].map((bar) => {
   const shown = [...bar.children].filter((el) => el.offsetParent !== null);
+  const centre = (el) => el.offsetTop + el.offsetHeight / 2;
   return {
     buttons: shown.filter((el) => el.tagName === "BUTTON").map((el) => `${el.id}@${el.offsetLeft},${el.offsetTop}`),
-    lines: new Set(shown.map((el) => Math.round((el.offsetTop + el.offsetHeight / 2 - shown[0].offsetTop) / shown[0].offsetHeight))).size,
+    lines: new Set(shown.map((el) => Math.round((centre(el) - centre(shown[0])) / shown[0].offsetHeight))).size,
   };
 }))
 JS
