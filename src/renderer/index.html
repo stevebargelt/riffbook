@@ -111,9 +111,16 @@
         <p class="live" id="live" aria-live="polite"></p>
         <p class="notice" id="notice" role="alert" hidden></p>
         <p class="controls-status" id="controls-status" aria-live="polite"></p>
-        <div class="mic-bar">
+        <!--
+          The mic's state has a line of its own, and each toggle holds both its labels in one cell
+          (the other hidden), so it is as wide as the longer: toggling never moves another button
+          or wraps a bar.
+        -->
+        <div class="mic-bar mic-line">
           <span class="mic-state" id="mic-state">Mic off</span>
           <button type="button" id="mic-start">Start mic</button>
+        </div>
+        <div class="mic-bar">
           <button
             type="button"
             id="pause"
@@ -121,7 +128,8 @@
             aria-pressed="false"
             title="Space: the agent holds everything it would say, and the mic mutes; the Jobs work on"
           >
-            <span class="label">Pause</span> <kbd>Space</kbd>
+            <span class="labels"><span class="off">Pause</span><span class="on">Play</span></span>
+            <kbd>Space</kbd>
           </button>
           <button
             type="button"
@@ -130,7 +138,7 @@
             aria-pressed="false"
             title="Mute the mic, for voices outside the conversation"
           >
-            Mute
+            <span class="labels"><span class="off">Mute</span><span class="on">Unmute</span></span>
           </button>
           <button
             type="button"
@@ -163,16 +171,9 @@
             aria-pressed="false"
             title="Show the agent's lines without speaking them"
           >
-            Mute voice
-          </button>
-          <button
-            type="button"
-            id="pick"
-            class="toggle"
-            aria-pressed="false"
-            title="Pick an element in the prototype, a Spec section or a Ticket to go with what you say next"
-          >
-            Pick
+            <span class="labels"
+              ><span class="off">Mute voice</span><span class="on">Unmute voice</span></span
+            >
           </button>
         </div>
         <div class="mic-bar">
@@ -183,6 +184,15 @@
             aria-controls="voice-settings"
           >
             Voice settings
+          </button>
+          <button
+            type="button"
+            id="pick"
+            class="toggle"
+            aria-pressed="false"
+            title="Pick an element in the prototype, a Spec section or a Ticket to go with what you say next"
+          >
+            <span class="labels"><span class="off">Pick</span><span class="on">Stop picking</span></span>
           </button>
         </div>
         <dialog class="voice-settings" id="voice-settings" aria-labelledby="voice-settings-title">

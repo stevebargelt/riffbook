@@ -567,6 +567,20 @@ body {
   flex: 1 1 0;
 }
 
+/* The mic's state, on a line of its own with Start mic, cut short rather than wrapping. */
+.mic-line + .mic-bar {
+  border-top: none;
+  padding-top: 0;
+}
+
+.mic-state {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mic-state.live {
   color: #7fd18b;
 }
@@ -633,6 +647,27 @@ body {
     background: var(--text);
     color: var(--bg);
   }
+}
+
+/*
+ * A toggle's two labels share one grid cell, so it is as wide as the longer one whichever shows:
+ * the label for a click that turns it on while it is off, and the other while it is on.
+ */
+.toggle .labels {
+  display: inline-grid;
+}
+
+.toggle .labels > span {
+  grid-area: 1 / 1;
+}
+
+.toggle[aria-pressed="true"] .labels .off,
+.toggle:not([aria-pressed="true"]) .labels .on {
+  visibility: hidden;
+}
+
+.mic-bar button {
+  white-space: nowrap;
 }
 
 .mic-bar kbd {

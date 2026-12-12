@@ -446,14 +446,14 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
             ? "Listening"
             : "Hold to talk";
   micState.classList.toggle("live", capturing && hasDeepgramKey && mic.live);
+  micState.title = micState.textContent; // its line cuts a long one short
   micStart.hidden = capturing;
   controlsStatus.textContent = voice.status;
   // Each toggle's label names what a click will do; its fill and `aria-pressed`, whether it is on.
+  // Both labels are in its markup, and `aria-pressed` shows the one that applies (styles.css).
   pauseButton.disabled = screen.session.readOnly;
   pauseButton.setAttribute("aria-pressed", String(voice.speech.paused));
-  byId("pause").querySelector(".label")!.textContent = voice.speech.paused ? "Play" : "Pause";
   micMute.setAttribute("aria-pressed", String(mic.muted));
-  micMute.textContent = mic.muted ? "Unmute mic" : "Mute";
   holdMode.setAttribute("aria-pressed", String(mic.mode === "hold-to-talk"));
   talkButton.hidden = mic.mode !== "hold-to-talk";
   talkButton.setAttribute("aria-pressed", String(mic.holding));
@@ -461,12 +461,10 @@ function renderSession(screen: Extract<Screen, { kind: "session" }>, voice: View
   hushButton.disabled = !voice.speech.speaking;
   skipButton.disabled = screen.session.readOnly || !voice.speech.working;
   voiceMute.setAttribute("aria-pressed", String(voice.speech.muted));
-  voiceMute.textContent = voice.speech.muted ? "Unmute voice" : "Mute voice";
   // Pointing: pick mode, and the chip that goes with the next turn.
   const { picking, chip: picked } = screen.interview.pointing;
   pickButton.disabled = screen.session.readOnly;
   pickButton.setAttribute("aria-pressed", String(picking));
-  pickButton.textContent = picking ? "Picking… (click to stop)" : "Pick";
   sessionScreen.classList.toggle("picking", picking);
   chip.hidden = picked === null;
   byId("chip-label").textContent = picked ? pickLabel(picked) : "";
@@ -694,6 +692,7 @@ async function startMic(): Promise<void> {
     void context?.close();
     micError = `Mic unavailable: ${(error as Error).message}`;
     micState.textContent = micError;
+    micState.title = micError;
   }
   if (current) render(current);
 }
