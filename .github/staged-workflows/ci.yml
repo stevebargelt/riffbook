@@ -1,0 +1,61 @@
+name: CI
+
+# Type-checks, format-checks, tests (the Session engine and the app's wiring) and builds
+# Riffbook on every pull request and push to main. `check` runs `pnpm check`, the same
+# command AGENTS.md names as the pre-push check, on Linux, after `shellcheck` (warnings and
+# errors fail it) over every tracked `*.sh` (#120). `sandbox-macos` runs
+# `src/main/sandbox.test.ts` on macOS, where its real-Seatbelt test (skipped on Linux) runs,
+# and fails if any test in that file was skipped (#116).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Lint the shell scripts (shellcheck)
+        run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=warning
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
+  sandbox-macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run the sandbox tests in the real Seatbelt sandbox
+        run: pnpm exec vitest run src/main/sandbox.test.ts --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/sandbox-tests.json"
+      - name: Fail if any sandbox test was skipped
+        run: |
+          node -e '
+            const r = require(process.argv[1]);
+            const skipped = r.numPendingTests + r.numTodoTests;
+            console.log(`${r.numPassedTests} of ${r.numTotalTests} passed, ${skipped} skipped`);
+            if (skipped > 0 || r.numPassedTests !== r.numTotalTests) process.exit(1);
+          ' "$RUNNER_TEMP/sandbox-tests.json"
