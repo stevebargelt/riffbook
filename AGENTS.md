@@ -8,6 +8,10 @@ Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOS
 - **Pre-push check:** `pnpm check` (typecheck, lint, Prettier check, Vitest, build). It must pass before every push.
 - **Lint** is ESLint (`eslint.config.mjs`, `pnpm lint`, no warnings allowed): typescript-eslint's recommended type-checked rules. typescript-eslint runs on TypeScript 6.0 of its own, given it by `.pnpmfile.cjs`, because TypeScript 7 (what `pnpm typecheck` runs) has no JS API for it.
 
+## Verifying in the agent runner
+
+The `verify-riffbook` skill drives the real app. On a Linux agent runner, run `scripts/runner-verify-setup.sh` once after `pnpm install` (it fetches Electron's binary, fixes its `chrome-sandbox`, starts Xvfb on `:99` and lists this checkout as Riffbook in `~/code/home/AGENTS.md`), then run each `riff.mjs` command with `DISPLAY=:99`. The runner's shell has no Claude login, so journeys that need Jobs (Interview, Spec and Tickets, the prototype) stay the owner's; Projects and Sessions and Voice settings run there.
+
 ## Tests
 
 - The Session engine (`src/engine`) holds every Session rule, and its tests drive it through `createSessionEngine` with the fakes in `src/engine/fakes.ts`; never reach into its internals.

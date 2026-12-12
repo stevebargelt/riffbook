@@ -258,7 +258,11 @@ async function main() {
         execFileSync(bin, argv, { stdio: "ignore" });
         ok(true, what);
       } catch {
-        ok(false, what);
+        // An agent runner's shell is given no Claude credentials (scripts/runner-verify-setup.sh):
+        // there the journeys that need Jobs are the owner's, and the rest still run.
+        if (bin === "claude" && process.env.GITHUB_ACTIONS === "true")
+          out.push(`skip ${what}: none in an agent runner; journeys needing Jobs are the owner's`);
+        else ok(false, what);
       }
     }
     console.log(out.join("\n"));
