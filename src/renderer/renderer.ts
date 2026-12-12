@@ -737,6 +737,15 @@ pickButton.addEventListener("click", () => {
   if (screen?.kind === "session") send({ type: "set-picking", on: !screen.interview.pointing.picking });
 });
 byId<HTMLButtonElement>("chip-drop").addEventListener("click", () => send({ type: "drop-chip" }));
+/** The button a pointer last pressed: it keeps the focus, but Space is still Pause there. */
+let clickedButton: HTMLButtonElement | null = null;
+window.addEventListener(
+  "pointerdown",
+  (event) => {
+    clickedButton = event.target instanceof Element ? event.target.closest("button") : null;
+  },
+  true,
+);
 window.addEventListener("keydown", (event) => {
   // Esc hushes the agent and Shift-Esc skips its turn, wherever the focus is; with Voice
   // settings open, Esc closes them instead (the dialog's own cancel).
@@ -747,16 +756,17 @@ window.addEventListener("keydown", (event) => {
     send({ type: event.shiftKey ? "stop-turn" : "hush" });
     return;
   }
+  if (event.key === "Tab") clickedButton = null;
   // Space pauses and plays outside a text field; in one it types a space. A button the keyboard
-  // focused (Tab) keeps Space to click it; one a mouse click left focused does not, so Space after
-  // clicking Hush or a tab still pauses (preventing the keydown stops that button's click).
+  // focused (Tab) keeps Space to click it; one a click left focused does not, so Space after
+  // clicking Mute voice or a tab still pauses (preventing the keydown stops that button's click).
   if (
     event.key === " " &&
     current?.screen.kind === "session" &&
     !current.screen.session.readOnly &&
     !voiceSettings.open &&
     !inTextField(event.target) &&
-    !(event.target instanceof HTMLButtonElement && event.target.matches(":focus-visible"))
+    !(event.target instanceof HTMLButtonElement && event.target !== clickedButton)
   ) {
     event.preventDefault();
     if (!event.repeat) togglePause();
