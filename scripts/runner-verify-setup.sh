@@ -21,7 +21,8 @@
 # - A throwaway Project for to-prototype.sh: `~/code/riffbook-check`, a repo whose `origin` is a
 #   bare repo beside it (`~/code/riffbook-check-origin.git`), so a prototype's pushes stay on the
 #   runner and never reach GitHub. It gets a git author identity of its own, which a runner's git
-#   lacks and a prototype's commits need. Listed under `## Apps` when that file has no riffbook-check line.
+#   lacks and a prototype's commits need. Added under `## Apps` (even in a file that existed) when
+#   no line there names its folder.
 #
 # It refuses to run outside GitHub Actions: on the owner's machine none of this is wanted.
 set -euo pipefail
@@ -84,7 +85,7 @@ if [[ ! -e "$home_agents" ]]; then
   printf '# Home (agent runner)\n\n## Apps\n\n- Riffbook (this checkout): `%s`\n' "$repo" >"$home_agents"
   echo "ok   wrote $home_agents listing Riffbook at $repo"
 else
-  echo "ok   $home_agents exists; left as it is"
+  echo "ok   $home_agents exists; its Riffbook line left to it"
 fi
 
 check="$HOME/code/riffbook-check"
@@ -102,7 +103,14 @@ if [[ ! -d "$check/.git" ]]; then
   git -C "$check" remote add origin "$check_origin"
   git -C "$check" push -q -u origin main
 fi
-if ! grep -q 'riffbook-check' "$home_agents"; then
-  printf -- '- riffbook-check (throwaway, origin on this runner): `%s`\n' "$check" >>"$home_agents"
+# Into the `## Apps` list, right under its heading: the picker reads only that section, so a line
+# appended at the end of a file with a heading after the list would never show.
+if ! grep -qF "\`$check\`" "$home_agents"; then
+  grep -qE '^##[[:space:]]+Apps[[:space:]]*$' "$home_agents" ||
+    { echo "FAIL $home_agents has no ## Apps list to add riffbook-check to" >&2; exit 1; }
+  line=$(printf -- '- riffbook-check (throwaway, origin on this runner): `%s`' "$check")
+  awk -v line="$line" '{ print } !done && /^##[[:space:]]+Apps[[:space:]]*$/ { print line; done = 1 }' \
+    "$home_agents" >"$home_agents.tmp"
+  mv "$home_agents.tmp" "$home_agents"
 fi
-echo "ok   riffbook-check at $check, its origin $check_origin"
+echo "ok   riffbook-check at $check, its origin $check_origin, listed in $home_agents"
