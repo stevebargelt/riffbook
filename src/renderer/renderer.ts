@@ -747,14 +747,16 @@ window.addEventListener("keydown", (event) => {
     send({ type: event.shiftKey ? "stop-turn" : "hush" });
     return;
   }
-  // Space pauses and plays outside a text field (and off a button, which Space clicks); in one it types a space.
+  // Space pauses and plays outside a text field; in one it types a space. A button the keyboard
+  // focused (Tab) keeps Space to click it; one a mouse click left focused does not, so Space after
+  // clicking Hush or a tab still pauses (preventing the keydown stops that button's click).
   if (
     event.key === " " &&
     current?.screen.kind === "session" &&
     !current.screen.session.readOnly &&
     !voiceSettings.open &&
     !inTextField(event.target) &&
-    !(event.target instanceof HTMLButtonElement)
+    !(event.target instanceof HTMLButtonElement && event.target.matches(":focus-visible"))
   ) {
     event.preventDefault();
     if (!event.repeat) togglePause();
