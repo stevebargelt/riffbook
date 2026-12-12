@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Readies a Linux agent runner (ubuntu-latest) for the verify-riffbook skill, so `riff.mjs launch`
 # and `riff.mjs doctor` work there as on the owner's Mac, but for the Claude login the runner's
-# shell is not given (Doctor's one FAIL there, until it reports it as `skip`). Run it once, from
+# shell is not given (Doctor reports that line as `skip` there). Run it once, from
 # the checkout, after `pnpm install`:
 #
 #   scripts/runner-verify-setup.sh

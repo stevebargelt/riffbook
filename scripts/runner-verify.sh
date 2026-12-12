@@ -8,7 +8,8 @@
 #
 #   scripts/runner-verify.sh
 #
-# The journeys that need Jobs (a Claude login) are not run: the runner's shell has none.
+# The journeys that need Jobs (a Claude login) are not run: the runner's shell has none. That
+# includes this journey's `reopen`, which needs a turn sent first.
 # Screenshots land in the run's evidence folder, which it prints; CI uploads it.
 set -euo pipefail
 
@@ -40,6 +41,7 @@ step "pick: the picker lists Riffbook and opens its Project home"
 step "new-session: New Session opens an empty Session window"
 "$R" click '#new-session'
 "$R" wait '#session-screen'
+# So the run neither speaks nor streams audio (features/README.md).
 "$R" click '#voice-mute'
 "$R" click '#mic-mute'
 crumbs=$("$R" text '#crumbs' | tr '\n' ' ')

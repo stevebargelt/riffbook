@@ -10,7 +10,7 @@ Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOS
 
 ## Verifying in the agent runner
 
-The `verify-riffbook` skill drives the real app. On a Linux agent runner, run `scripts/runner-verify-setup.sh` once after `pnpm install` (it fetches Electron's binary, fixes its `chrome-sandbox`, starts Xvfb on `:99` and lists this checkout as Riffbook in `~/code/home/AGENTS.md`), then run each `riff.mjs` command with `DISPLAY=:99`. The runner's shell has no Claude login, so journeys that need Jobs (Interview, Spec and Tickets, the prototype) stay the owner's; Projects and Sessions and Voice settings run there. `scripts/runner-verify.sh` does all of it in one go (setup, launch, Doctor, the Projects and Sessions journey, stop), printing each step, as CI's `verify-linux` job runs it.
+The `verify-riffbook` skill drives the real app. On a Linux agent runner, run `scripts/runner-verify-setup.sh` once after `pnpm install` (it fetches Electron's binary, fixes its `chrome-sandbox`, starts Xvfb on `:99` and lists this checkout as Riffbook in `~/code/home/AGENTS.md`), then run each `riff.mjs` command with `DISPLAY=:99`. The runner's shell has no Claude login, so journeys that need Jobs (Interview, Spec and Tickets, the prototype) stay the owner's; Projects and Sessions and Voice settings run there. `scripts/runner-verify.sh` does all of it in one go (setup, launch, Doctor, the Projects and Sessions journey but for `reopen`, which needs a turn, stop), printing each step, as CI's `verify-linux` job runs it.
 
 ## Tests
 
