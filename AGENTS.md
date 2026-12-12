@@ -4,13 +4,13 @@ Read [README.md](README.md) (how to run, test, and how the processes fit), [GLOS
 
 ## Checks
 
-- **CI** runs `pnpm check` (typecheck, lint, Prettier check, Vitest, build) in the `check` job of `.github/workflows/ci.yml`, on Linux, and `src/main/sandbox.test.ts` on macOS in its `sandbox-macos` job, which fails if any test in that file is skipped.
+- **CI** runs `pnpm check` (typecheck, lint, Prettier check, Vitest, build) in the `check` job of `.github/workflows/ci.yml`, on Linux, and `src/main/sandbox.test.ts` on macOS in its `sandbox-macos` job, which fails if any test in that file is skipped. Its `bars-hold-still` job, on macOS and on Linux under Xvfb, runs `scripts/ci-verify-bars.sh`: it readies the runner, launches the built app, opens a Session in Riffbook and runs `scripts/verify-bars-hold-still.sh`, failing if an Interview pane toggle moves a button or wraps a bar. The window's screenshots and `app.log` are uploaded as the `bars-hold-still-<os>` artifact.
 - **Pre-push check:** `pnpm check` (typecheck, lint, Prettier check, Vitest, build). It must pass before every push.
 - **Lint** is ESLint (`eslint.config.mjs`, `pnpm lint`, no warnings allowed): typescript-eslint's recommended type-checked rules. typescript-eslint runs on TypeScript 6.0 of its own, given it by `.pnpmfile.cjs`, because TypeScript 7 (what `pnpm typecheck` runs) has no JS API for it.
 
 ## Verifying in the agent runner
 
-The `verify-riffbook` skill drives the real app. On a Linux agent runner, run `scripts/runner-verify-setup.sh` once after `pnpm install` (it fetches Electron's binary, fixes its `chrome-sandbox`, starts Xvfb on `:99` and lists this checkout as Riffbook in `~/code/home/AGENTS.md`), then run each `riff.mjs` command with `DISPLAY=:99`. The runner's shell has no Claude login, so journeys that need Jobs (Interview, Spec and Tickets, the prototype) stay the owner's; Projects and Sessions and Voice settings run there. `scripts/verify-bars-hold-still.sh`, run the same way in an open, empty Session window, clicks every combination of the Interview pane's toggles and fails if a button moves or a bar wraps.
+The `verify-riffbook` skill drives the real app. On a Linux agent runner, run `scripts/runner-verify-setup.sh` once after `pnpm install` (it fetches Electron's binary, fixes its `chrome-sandbox`, starts Xvfb on `:99` and lists this checkout as Riffbook in `~/code/home/AGENTS.md`), then run each `riff.mjs` command with `DISPLAY=:99`. The runner's shell has no Claude login, so journeys that need Jobs (Interview, Spec and Tickets, the prototype) stay the owner's; Projects and Sessions and Voice settings run there. `scripts/verify-bars-hold-still.sh`, run the same way in an open, empty Session window, clicks every combination of the Interview pane's toggles and fails if a button moves or a bar wraps. `scripts/runner-verify-setup.sh` also readies a macOS GitHub Actions runner (Electron's binary and home's `AGENTS.md`; no `chrome-sandbox` or Xvfb there), which is how CI's `bars-hold-still` job runs on macOS.
 
 ## Tests
 
