@@ -46,7 +46,7 @@ What launch does not isolate (they are the real thing):
 - `~/code/home/AGENTS.md` (the picker's source), the Project folders, and `gh` and `claude` logins.
 - `~/.config/riffbook/.env`: if it holds keys, voice in streams the fake mic's tone to Deepgram and voice out calls Azure. Click `#mic-mute` and `#voice-mute` on entering a Session unless voice is what you are proving.
 
-**In the agent runner** (Linux): run `scripts/runner-verify-setup.sh` once after `pnpm install` (Electron's binary, its `chrome-sandbox`, Xvfb on `:99`, and Riffbook in `~/code/home/AGENTS.md`), then prefix each command with `DISPLAY=:99`. Its shell has no Claude login: Doctor reports that line as `skip`, and journeys that need Jobs are left to the owner.
+**In the agent runner** (Linux): run `scripts/runner-verify-setup.sh` once after `pnpm install` (Electron's binary, its `chrome-sandbox`, the prototype sandbox's needs, Xvfb on `:99`, and Riffbook and a throwaway `riffbook-check` in `~/code/home/AGENTS.md`), then prefix each command with `DISPLAY=:99` and launch through `$CLAUDE_LOGIN_COMMAND` (`$CLAUDE_LOGIN_COMMAND $R launch`, or `$CLAUDE_LOGIN_COMMAND .claude/skills/verify-riffbook/to-prototype.sh`), so Jobs have a Claude login and Doctor shows `ok Claude login`. The Interview journey runs there. A prototype's page does not show in the Web view on Linux yet: the sandbox gives its dev server a network namespace of its own (#127).
 
 ## Doctor
 
