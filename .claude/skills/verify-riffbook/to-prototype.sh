@@ -27,13 +27,15 @@ done
 
 # Waits up to $1 minutes for the Web view's page to show a match of the rest (riff.mjs wait args).
 # Short waits in a loop: `wait --web` fails at once while there is no Web view page, and a Job's
-# edit can reload or replace the page under a long one.
+# edit can reload or replace the page under a long one. The page must be the prototype's (http):
+# Chromium's error page for a dev server that does not answer has a body too.
 wait_web() {
   local minutes=$1
   shift
   local deadline=$((SECONDS + minutes * 60))
   while ((SECONDS < deadline)); do
-    $R wait "$@" --web --timeout 2000 >/dev/null 2>&1 && return 0
+    $R wait "$@" --web --timeout 2000 >/dev/null 2>&1 &&
+      [[ "$($R eval --web 'location.protocol' 2>/dev/null)" == '"http:"' ]] && return 0
     sleep 3
   done
   return 1
