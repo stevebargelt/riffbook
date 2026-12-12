@@ -35,15 +35,19 @@ step "pick: the picker lists Riffbook and opens its Project home"
 "$R" click '#project-list button' --text Riffbook
 "$R" wait '#project-screen'
 [[ "$("$R" text '#project-name')" == Riffbook ]] || { echo "FAIL #project-name is not Riffbook" >&2; exit 1; }
-"$R" text '#no-sessions'
+# `wait`, not `text`: `text` prints a hidden element's text too, and the list hides this one.
+"$R" wait '#no-sessions' --timeout 3000
 "$R" shot 02-project-home
 
 step "new-session: New Session opens an empty Session window"
 "$R" click '#new-session'
 "$R" wait '#session-screen'
 # So the run neither speaks nor streams audio (features/README.md).
+# Each is a toggle, so check that the click left it on.
 "$R" click '#voice-mute'
+"$R" wait '#voice-mute[aria-pressed="true"]' --timeout 3000
 "$R" click '#mic-mute'
+"$R" wait '#mic-mute[aria-pressed="true"]' --timeout 3000
 crumbs=$("$R" text '#crumbs' | tr '\n' ' ')
 echo "$crumbs"
 [[ "$crumbs" == "Projects › Riffbook › Session "* ]] || { echo "FAIL #crumbs reads: $crumbs" >&2; exit 1; }
