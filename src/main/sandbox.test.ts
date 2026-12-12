@@ -223,33 +223,39 @@ describe("the sandbox a prototype's commands run in", () => {
 });
 
 describe("the watch on a prototype's folder", () => {
-  it("names each file that changes in it, in a folder within it too, relative to it", async () => {
-    const folder = tempDir("riffbook-watched-");
-    mkdirSync(path.join(folder, "src"));
-    const world = sandboxWorld({ srt, temp: tmpdir() });
-    const changed: Array<string | null> = [];
-    const watcher = world.watch(folder, (file) => changed.push(file));
-    try {
-      // macOS's FSEvents starts a watch some time after `fs.watch` returns, and drops what changes
-      // before then (#124). Riffbook's own first `tsc` runs after the watch starts, so it sees such
-      // a change; this test waits instead until the watch names a change of its own before writing.
-      const probe = path.join(folder, "ready");
-      let probes = 0;
-      await vi.waitFor(
-        () => {
-          writeFileSync(probe, String(++probes));
-          expect(changed).toContain("ready");
-        },
-        { timeout: 30_000, interval: 100 },
-      );
-      changed.length = 0;
-      writeFileSync(path.join(folder, "src", "App.tsx"), 'const n: number = "x";\n');
-      await vi.waitFor(() => expect(changed).toContain(path.join("src", "App.tsx")), {
-        timeout: 30_000,
-        interval: 50,
-      });
-    } finally {
-      watcher.close();
-    }
-  }, 70_000);
+  // TEMPORARY (#124): 20 runs in a row on CI's macOS runner; reverted in the next commit.
+  it(
+    "names each file that changes in it, in a folder within it too, relative to it",
+    { repeats: 19 },
+    async () => {
+      const folder = tempDir("riffbook-watched-");
+      mkdirSync(path.join(folder, "src"));
+      const world = sandboxWorld({ srt, temp: tmpdir() });
+      const changed: Array<string | null> = [];
+      const watcher = world.watch(folder, (file) => changed.push(file));
+      try {
+        // macOS's FSEvents starts a watch some time after `fs.watch` returns, and drops what changes
+        // before then (#124). Riffbook's own first `tsc` runs after the watch starts, so it sees such
+        // a change; this test waits instead until the watch names a change of its own before writing.
+        const probe = path.join(folder, "ready");
+        let probes = 0;
+        await vi.waitFor(
+          () => {
+            writeFileSync(probe, String(++probes));
+            expect(changed).toContain("ready");
+          },
+          { timeout: 30_000, interval: 100 },
+        );
+        changed.length = 0;
+        writeFileSync(path.join(folder, "src", "App.tsx"), 'const n: number = "x";\n');
+        await vi.waitFor(() => expect(changed).toContain(path.join("src", "App.tsx")), {
+          timeout: 30_000,
+          interval: 50,
+        });
+      } finally {
+        watcher.close();
+      }
+    },
+    70_000,
+  );
 });
