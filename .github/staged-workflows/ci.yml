@@ -2,7 +2,8 @@ name: CI
 
 # Type-checks, format-checks, tests (the Session engine and the app's wiring) and builds
 # Riffbook on every pull request and push to main. `check` runs `pnpm check`, the same
-# command AGENTS.md names as the pre-push check, on Linux. `sandbox-macos` runs
+# command AGENTS.md names as the pre-push check, on Linux, after `shellcheck` (warnings and
+# errors fail it) over every tracked `*.sh` (#120). `sandbox-macos` runs
 # `src/main/sandbox.test.ts` on macOS, where its real-Seatbelt test (skipped on Linux) runs,
 # and fails if any test in that file was skipped (#116). `verify-linux` runs the verify-riffbook
 # skill against the real app under Xvfb (`scripts/runner-verify.sh`: its Doctor and the Projects
@@ -33,6 +34,8 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Lint the shell scripts (shellcheck)
+        run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck --severity=warning
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
