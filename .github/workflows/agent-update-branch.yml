@@ -5,9 +5,23 @@ name: Agent update branch
 # one and resolve the conflicts. Tickets can't reliably predict which files they will
 # share, so collisions are fixed when they happen instead.
 #
+# A pull request that is only behind the default branch (mergeStateStatus BEHIND: it merges
+# cleanly, but branch rules require it to be up to date) gets a plain `gh pr update-branch`
+# instead, no agent: the update job. Each merge puts every pull request held for the owner
+# behind, and without this the owner updates each one by hand before merging it. The update
+# is made with the owner's WORKFLOW_INSTALL_TOKEN, because a push made with the built-in token
+# starts no checks, and the required checks must run on the new head. It adds no label and
+# removes none: a held pull request stays held, and agent-review, which runs only when a pull
+# request opens or gets the agent-review label, does not run again, because a clean merge brings
+# in only what was already reviewed on the default branch.
+#
 # A pull request that had already passed review goes back through it: the agent turns
 # auto-merge off and adds agent-review, so a fresh reviewer checks the resolution
 # before anything merges. "Run workflow" with a pull request number does one by hand.
+#
+# agent-review.yml also starts one, with review=true, when a review skipped because the pull
+# request's branch predates a change to the agent workflows on the default branch: the agent
+# merges the default branch in, even without a conflict, and adds agent-review to review it again.
 # Installed by the Kit's runners/github-actions/bin/install-agent-action; change the template there.
 on:
   push:
@@ -17,14 +31,26 @@ on:
       pr:
         description: Pull request number
         required: true
+      review:
+        description: Add agent-review once the merge is pushed (its review skipped because the branch was behind)
+        required: false
+        default: 'false'
+      update:
+        description: Only merge the default branch in, with no agent (the pull request is behind, not conflicting)
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
   pull-requests: write
   issues: write
   id-token: write
-  # write: a push run dispatches one run per conflicting pull request (see find).
+  # write: a push run dispatches one run per conflicting or behind pull request (see find).
   actions: write
+  # wait-checks.sh reads checks with this token (CHECKS_TOKEN): the Claude App's gets 403 on a private repository.
+  # `gh pr checks` reads check runs and commit statuses, so it needs both.
+  checks: read
+  statuses: read
 
 jobs:
   find:
@@ -39,7 +65,7 @@ jobs:
       REPO: ${{ github.repository }}
       ONE: ${{ github.event.inputs.pr }}
       # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (the Kit's docs/adr/0002).
-      MACOS_RUNNER: ''
+      MACOS_RUNNER: 'macos-26'
       MACOS_PATHS: ''
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
@@ -61,29 +87,75 @@ jobs:
                 runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
               fi
             fi
+            runner=$MACOS_RUNNER   # AGENT_RUNNER=macos: all of this app's agent work runs on macOS (the Kit's docs/adr/0002).
             echo "runner=$runner" >> "$GITHUB_OUTPUT"
             echo "Runner for #$PR: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # GitHub computes mergeability lazily after a push; ask until it answers.
           for _ in $(seq 1 12); do
-            list=$(gh pr list --repo "$REPO" --state open --author "app/claude" --limit 100 --json number,mergeable)
-            jq -e 'all(.mergeable != "UNKNOWN")' <<<"$list" >/dev/null && break
+            list=$(gh pr list --repo "$REPO" --state open --author "app/claude" --limit 100 --json number,mergeable,mergeStateStatus)
+            jq -e 'all(.mergeable != "UNKNOWN" and .mergeStateStatus != "UNKNOWN")' <<<"$list" >/dev/null && break
             sleep 15
           done
+          # Still not computed after 3 minutes: say which, so a pull request left behind is not skipped
+          # silently. The next push to the default branch asks again.
+          unknown=$(jq -c '[.[] | select(.mergeable == "UNKNOWN" or .mergeStateStatus == "UNKNOWN") | .number]' <<<"$list")
+          [[ "$unknown" == "[]" ]] || echo "::warning::GitHub had not computed the merge state of $unknown after 3 minutes, so they are neither resolved nor updated this time" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Conflicting: the agent resolves it. Behind (merges cleanly, but the branch rules want it
+          # up to date): a plain update, no agent. A draft reads DRAFT, never BEHIND, so a pull
+          # request an agent is still working on is left alone.
           prs=$(jq -c '[.[] | select(.mergeable == "CONFLICTING") | .number]' <<<"$list")
+          behind=$(jq -c '[.[] | select(.mergeable != "CONFLICTING" and .mergeStateStatus == "BEHIND") | .number]' <<<"$list")
           echo "Conflicting agent pull requests: $prs" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Behind agent pull requests: $behind" | tee -a "$GITHUB_STEP_SUMMARY"
           # claude-code-action refuses a push event ("Unsupported event type: push"), so a
-          # push only finds the pull requests and starts one dispatched run for each.
+          # push only finds the pull requests and starts one dispatched run for each. A behind one's
+          # run is dispatched too, so it waits its turn on the pull request's lock.
           for n in $(jq -r '.[]' <<<"$prs"); do
             gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$n"
             echo "Dispatched a run for #$n" | tee -a "$GITHUB_STEP_SUMMARY"
           done
+          for n in $(jq -r '.[]' <<<"$behind"); do
+            gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$n" -f update=true
+            echo "Dispatched an update for #$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
           echo "prs=[]" >> "$GITHUB_OUTPUT"
+
+  # A behind pull request: merge the default branch in, no agent (see the top of this file).
+  update:
+    needs: find
+    if: github.event.inputs.update == 'true' && needs.find.outputs.prs != '[]' && needs.find.outputs.prs != ''
+    concurrency:
+      group: agent-pr-${{ github.event.inputs.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.inputs.pr }}
+    steps:
+      # The only step given the owner's token.
+      - name: Merge the default branch in
+        env:
+          GH_TOKEN: ${{ secrets.WORKFLOW_INSTALL_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::warning::the WORKFLOW_INSTALL_TOKEN secret is not set, so #$PR is left behind: an update made with the built-in token would start none of its checks"
+            exit 0
+          fi
+          state=$(gh pr view "$PR" --repo "$REPO" --json state --jq .state)
+          [[ "$state" == OPEN ]] || { echo "#$PR is $state: nothing to update"; exit 0; }
+          if ! gh pr update-branch "$PR" --repo "$REPO"; then
+            echo "::error::GitHub refused to update #$PR's branch; the next push to the default branch finds it again (conflicting, it goes to the agent)"
+            exit 1
+          fi
+          echo "Merged the default branch into #$PR; its checks run on the new head" | tee -a "$GITHUB_STEP_SUMMARY"
 
   resolve:
     needs: find
-    if: needs.find.outputs.prs != '[]' && needs.find.outputs.prs != ''
+    if: github.event.inputs.update != 'true' && needs.find.outputs.prs != '[]' && needs.find.outputs.prs != ''
     strategy:
       fail-fast: false
       matrix:
@@ -145,6 +217,8 @@ jobs:
 
       - id: claude
         uses: anthropics/claude-code-action@v1
+        env:
+          CHECKS_TOKEN: ${{ github.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: "claude,claude[bot],github-actions,github-actions[bot]"
@@ -155,18 +229,18 @@ jobs:
           claude_args: |
             --model opus
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. The app may call Claude, and you can run it end to end: run the app, its tests, or any command that needs a Claude login (claude itself, the app's dev server, a prototype's scripts) as ${{ runner.temp }}/bin/with-claude-login <command>, which hands that command the runner's Claude token; CLAUDE_LOGIN_COMMAND names the same wrapper. ${{ runner.temp }}/bin/with-claude-login claude auth status shows it logged in. When the repository has a verify skill under .claude/skills, use it to prove a change in the running app. Never print the token, read its file, or copy it into a file, log, comment or pull request."
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. This runner is macOS (AGENT_RUNNER=macos) when this is a build, review, branch update, @claude or verify Doctor run; the scheduled check, docs and architecture runs are Linux. On macOS, where the app ships, run the app end to end as its verify skill says. There is no timeout command, sed is BSD sed (sed -i needs a suffix argument: sed -i ''), and stat, date, readlink and xargs take BSD flags. The app may call Claude, and you can run it end to end: run the app, its tests, or any command that needs a Claude login (claude itself, the app's dev server, a prototype's scripts) as ${{ runner.temp }}/bin/with-claude-login <command>, which hands that command the runner's Claude token; CLAUDE_LOGIN_COMMAND names the same wrapper. ${{ runner.temp }}/bin/with-claude-login claude auth status shows it logged in. When the repository has a verify skill under .claude/skills, use it to prove a change in the running app. Never print the token, read its file, or copy it into a file, log, comment or pull request."
 
           prompt: |
-            Pull request #${{ matrix.pr }} in ${{ github.repository }} no longer merges cleanly with
-            `${{ github.event.repository.default_branch }}`. This checkout is its branch. Read AGENTS.md first.
+            Pull request #${{ matrix.pr }} in ${{ github.repository }} ${{ github.event.inputs.review == 'true' && 'needs' || 'no longer merges cleanly with' }}
+            `${{ github.event.repository.default_branch }}`${{ github.event.inputs.review == 'true' && ' merged in: its review skipped because the agent workflows changed there after its branch was made' || '' }}. This checkout is its branch. Read AGENTS.md first.
 
             1. `git fetch origin` and merge `origin/${{ github.event.repository.default_branch }}` into this branch.
             2. Resolve every conflict so both sides keep working: what the default branch gained, and what this
                pull request adds (`gh pr view ${{ matrix.pr }}` says what that is). Never drop either side's change.
             3. Run the checks AGENTS.md lists for CI and fix what fails. Commit the merge and push.
             4. Comment on the pull request: which files conflicted and how you resolved each.
-            5. ${{ steps.pr.outputs.draft == 'false' && format('It had already passed review, so send it back: run `gh pr merge {0} --disable-auto` (ignore an error if auto-merge was off), then `gh pr edit {0} --add-label agent-review`.', matrix.pr) || 'It is still a draft; the review that is due will see the merge.' }}
+            5. ${{ github.event.inputs.review == 'true' && format('Its review is due again. Only once the merge is pushed, run `gh pr merge {0} --disable-auto` (ignore an error if auto-merge was off), then `gh pr edit {0} --add-label agent-review`.', matrix.pr) || steps.pr.outputs.draft == 'false' && format('It had already passed review, so send it back: run `gh pr merge {0} --disable-auto` (ignore an error if auto-merge was off), then `gh pr edit {0} --add-label agent-review`.', matrix.pr) || 'It is still a draft; the review that is due will see the merge.' }}
 
             If you cannot resolve it with the checks passing, push nothing and comment on the pull request with
             what conflicts and why.
