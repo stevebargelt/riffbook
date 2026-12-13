@@ -62,7 +62,7 @@ Read-only. It checks that the process we started is alive, CDP answers on our po
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `$R click <css> [--text s]`                        | Real mouse click at the centre of the first visible match (containing `s`). Fails on missing, hidden or disabled. |
 | `$R type <css> <text>`                             | Clicks the field, then inserts the text as typing would.                                                          |
-| `$R key Enter\|Escape\|Tab [--shift]`              | Presses a key in the focused element.                                                                             |
+| `$R key Enter\|Escape\|Tab\|Space [--shift]`       | Presses a key in the focused element.                                                                             |
 | `$R wait <css> [--text s] [--gone] [--timeout ms]` | Waits (default 15 s) for a visible match, or for none. Prints the last text on failure.                           |
 | `$R text <css> [--text s]`                         | Prints a match's `innerText`.                                                                                     |
 | `$R eval '<js>'`                                   | Prints an expression's JSON value. Read-only use: never call app internals to make something happen.              |
@@ -74,7 +74,7 @@ Stable handles are the renderer's `id`s and `aria-label`s (`src/renderer/index.h
 - Picker: `#project-list button` (pick by `--text <name>`), `#new-project`, `#adopt-repo`. Breadcrumb `#crumbs`.
 - Project home: `#project-name`, `#new-session`, `#session-list`.
 - Session: `#turn-text` + Enter (or `#turn-form button`) sends a turn; `#transcript`; tabs `#tab-questions`, `#tab-decisions`, `#tab-activity`, `#tab-spec`, `#tab-build`; panels `#asked`, `#queued`, `#decision-list`, `#job-list`, `#spec-title`, `#spec-body`, `#ticket-list`, `#build-list`; confirms `#send-offs` (buttons "Create Spec", "File and release", "Not now").
-- Voice: `#mic-state`, `#mic-mute`, `#mic-hold-mode`, `#voice-hush`, `#voice-stop`, `#voice-mute`; settings `#voice-settings-open` opens `dialog#voice-settings` (`#voice-settings-close` or Esc closes it) with `#key-label`/`#deepgram-key`/`#key-form`, `#azure-label`/`#azure-key`/`#azure-region`/`#azure-form`, `#hold`, `#threshold`, `#keyterms`.
+- Voice: `#controls-status` (the line over the controls, e.g. "Paused · mic muted"), `#pause` (Pause/Play; `key Space` with focus outside a text field), `#mic-state`, `#mic-mute`, `#mic-hold-mode`, `#voice-hush` (Esc), `#voice-skip` (Shift-Esc; was Stop), `#voice-mute`. Hush and Skip are disabled when idle and get the `flash` class for a moment when clicked; settings `#voice-settings-open` opens `dialog#voice-settings` (`#voice-settings-close` or Esc closes it) with `#key-label`/`#deepgram-key`/`#key-form`, `#azure-label`/`#azure-key`/`#azure-region`/`#azure-form`, `#hold`, `#threshold`, `#keyterms`.
 
 The feature recipes are in [features/README.md](features/README.md). Read the matching file before driving.
 
