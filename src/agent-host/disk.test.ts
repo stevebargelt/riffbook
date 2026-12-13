@@ -19,6 +19,7 @@ import { parsePlaybook } from "../engine/playbook";
 import { createSessionEngine } from "../engine/session-engine";
 import discovery from "../playbooks/discovery.json";
 import { createFakeAdapters } from "../engine/fakes";
+import { promised } from "../shared/promised";
 import { githubRemote, githubRepoUrl, kitClone, repoAdopter, type RunTool } from "./adopt-repo";
 import { fileAppData } from "./app-data";
 import { listApps } from "./home-apps";
@@ -310,17 +311,18 @@ describe("Projects on disk: home's AGENTS.md", () => {
 function standInGh(options: { fail?: string; made?: boolean; clone?: boolean } = {}) {
   const calls: Array<{ args: string[]; cwd: string }> = [];
   const repos = new Set<string>();
-  const gh: RunGh = async (args, cwd) => {
-    calls.push({ args, cwd });
-    if (args[1] === "view") {
-      if (!repos.has(args[2]!)) throw new Error("GraphQL: Could not resolve to a Repository");
-      return "{}";
-    }
-    if (options.fail === undefined || options.made) repos.add(args[2]!);
-    if (options.fail) throw new Error(options.fail);
-    if (options.clone !== false) mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
-    return `https://github.com/owner/${args[2]}\n`;
-  };
+  const gh: RunGh = (args, cwd) =>
+    promised(() => {
+      calls.push({ args, cwd });
+      if (args[1] === "view") {
+        if (!repos.has(args[2]!)) throw new Error("GraphQL: Could not resolve to a Repository");
+        return "{}";
+      }
+      if (options.fail === undefined || options.made) repos.add(args[2]!);
+      if (options.fail) throw new Error(options.fail);
+      if (options.clone !== false) mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+      return `https://github.com/owner/${args[2]}\n`;
+    });
   return { gh, calls };
 }
 
@@ -531,12 +533,13 @@ describe('"New project…" on disk', () => {
 
   it("says the repo and clone are made, and gives the line, when home's AGENTS.md cannot be written", async () => {
     const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
-    const gh: RunGh = async (args, cwd) => {
-      mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
-      rmSync(agentsFile, { force: true, recursive: true });
-      mkdirSync(agentsFile);
-      return `https://github.com/owner/${args[2]}\n`;
-    };
+    const gh: RunGh = (args, cwd) =>
+      promised(() => {
+        mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+        rmSync(agentsFile, { force: true, recursive: true });
+        mkdirSync(agentsFile);
+        return `https://github.com/owner/${args[2]}\n`;
+      });
 
     const failure = newProjectCreator({ codeDir, homeDir: home, homeRepo, gh })("plants", "A plant log");
 
@@ -552,10 +555,11 @@ describe('"New project…" on disk', () => {
 
   it("says the repo and clone are made, and adds no line, when gh prints no URL for the remote", async () => {
     const { home, codeDir, homeRepo, agentsFile } = homeWithRepo();
-    const quiet: RunGh = async (args, cwd) => {
-      mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
-      return "";
-    };
+    const quiet: RunGh = (args, cwd) =>
+      promised(() => {
+        mkdirSync(path.join(cwd, args[2]!, ".git"), { recursive: true });
+        return "";
+      });
 
     await expect(
       newProjectCreator({ codeDir, homeDir: home, homeRepo, gh: quiet })("plants", "A plant log"),
@@ -591,10 +595,11 @@ describe('"Adopt repo…" on disk', () => {
     const calls: Array<{ file: string; args: string[] }> = [];
     const run =
       (answer: () => string): RunTool =>
-      async (file, args) => {
-        calls.push({ file, args });
-        return answer();
-      };
+      (file, args) =>
+        promised(() => {
+          calls.push({ file, args });
+          return answer();
+        });
     const origin = run(() => "git@github.com:owner/side.git\n");
 
     expect(await githubRemote(clone, origin)).toBe(REMOTE);
@@ -660,17 +665,19 @@ describe('"Adopt repo…" on disk', () => {
    */
   function standInRun(options: { output?: string; fail?: string; about?: string; ghFail?: string } = {}) {
     const runs: Array<{ file: string; args: string[]; cwd: string; env: Record<string, string> }> = [];
-    const run: RunTool = async (file, args, { cwd, env }) => {
-      runs.push({ file, args, cwd, env });
-      if (file === "gh") {
-        if (options.ghFail) throw new Error(options.ghFail);
-        return options.about ?? '{"description":"A side\\nproject ","visibility":"PRIVATE"}\n';
-      }
-      if (options.fail) throw new Error(options.fail);
-      return (
-        options.output ?? "workflows: https://github.com/owner/side/pull/7\nlabel ready-for-agent: created\n"
-      );
-    };
+    const run: RunTool = (file, args, { cwd, env }) =>
+      promised(() => {
+        runs.push({ file, args, cwd, env });
+        if (file === "gh") {
+          if (options.ghFail) throw new Error(options.ghFail);
+          return options.about ?? '{"description":"A side\\nproject ","visibility":"PRIVATE"}\n';
+        }
+        if (options.fail) throw new Error(options.fail);
+        return (
+          options.output ??
+          "workflows: https://github.com/owner/side/pull/7\nlabel ready-for-agent: created\n"
+        );
+      });
     return { run, runs };
   }
 
@@ -1500,7 +1507,7 @@ describe("saving a Session's prototype", () => {
   it("goes on with a worktree's next git work after one fails", async () => {
     const inTurn = worktreeQueue();
     const failed = inTurn("/w", () => Promise.reject(new Error("push rejected")));
-    const next = inTurn("/w", async () => "saved");
+    const next = inTurn("/w", () => Promise.resolve("saved"));
 
     await expect(failed).rejects.toThrow("push rejected");
     expect(await next).toBe("saved");

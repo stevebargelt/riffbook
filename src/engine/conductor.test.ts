@@ -264,7 +264,7 @@ describe("pins and the owner's overrides", () => {
       ok: false,
       error: expect.stringContaining(
         `The owner pinned ${GRILLING}; it is not switched until they release it.`,
-      ),
+      ) as unknown,
     });
 
     expect(interviewers().map((job) => job.spec.skill)).toEqual([GRILLING]);
@@ -278,12 +278,15 @@ describe("pins and the owner's overrides", () => {
     conductor().pin({ skill: null, line: "" });
 
     const refused = conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false });
-    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("queued for the owner") });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("queued for the owner") as unknown,
+    });
     expect(
       conductor().switchInterviewer({ skill: PROTOTYPE, line: "Sketching.", byOwner: false }),
     ).toMatchObject({
       ok: false,
-      error: expect.stringContaining("already suggested"),
+      error: expect.stringContaining("already suggested") as unknown,
     });
     const suggestion = "You pinned grilling; switch to wayfinder for this? I'd switch.";
     expect(session(engine).work.questions.queued).toEqual([
@@ -382,7 +385,7 @@ describe("pins and the owner's overrides", () => {
     expect(
       conductor().switchInterviewer({ skill: PROTOTYPE, line: "Sketching.", byOwner: false }),
     ).toMatchObject({
-      error: expect.stringContaining("queued for the owner"),
+      error: expect.stringContaining("queued for the owner") as unknown,
     });
     expect(session(engine).work.questions.queued.map((q) => q.spoken)).toEqual([
       "You pinned grilling; switch to prototype for this? I'd switch.",
@@ -925,7 +928,7 @@ describe("status and finished Jobs", () => {
 
     expect(
       conductor().switchInterviewer({ skill: WAYFINDER, line: "Mapping.", byOwner: false }),
-    ).toMatchObject({ error: expect.stringContaining("queued for the owner") });
+    ).toMatchObject({ error: expect.stringContaining("queued for the owner") as unknown });
     expect(session(engine).work.questions.queued).toHaveLength(1);
   });
 

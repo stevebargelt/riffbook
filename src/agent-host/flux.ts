@@ -48,7 +48,7 @@ export function toTurnEvent(data: unknown): TurnEvent | undefined {
   if (typeof data !== "string") return undefined;
   let message: { type?: unknown; event?: unknown; transcript?: unknown };
   try {
-    message = JSON.parse(data);
+    message = JSON.parse(data) as typeof message;
   } catch {
     return undefined;
   }
