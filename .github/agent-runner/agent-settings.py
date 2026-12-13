@@ -10,14 +10,15 @@
         --dry-run prints the issue instead of filing it. With no drift, it closes that issue.
 
 The settings: auto-merge allowed, the default branch protected, the CI checks required on it (the
-job names of the app's .github/workflows/ci.yml), the runner's labels, and the verify variables
-when the repository has them (AZURE_AGENT_VERIFY_CLIENT_ID wants its tenant and scope beside it).
+job names of the app's .github/workflows/ci.yml), the runner's labels (promotion's too, with --promote or
+.github/workflows/agent-promote.yml), and the verify variables when the repository has them (AZURE_AGENT_VERIFY_CLIENT_ID wants its tenant and scope beside it).
 --vars-json is the repository's variables as a JSON object (a workflow's toJSON(vars)); without
 it they come from `gh variable list`. A setting the token cannot read is reported as unreadable,
 never as drift, and a run with an unreadable setting leaves an open drift issue open. Installed by the Kit's runners/github-actions/bin/install-agent-action.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,10 +30,17 @@ LABELS = [
     ("ready-for-human", "d93f0b", "Requires human implementation"),
     ("agent-working", "fbca04", "The agent is working on this now"),
     ("agent-review", "5319e7", "Run the review agent on this pull request"),
-    ("needs-owner", "b60205", "Reviewed by the agent, but merging needs the owner"),
+    ("needs-owner", "b60205", "Waits on the owner: a reviewed PR that needs them to merge, or an issue past the partial-PR cap"),
     ("owner-checks", "c5def5", "The one issue that lists every check after a merge"),
     ("grill-ready", "bfd4f2", "Discovery written down: grill it with /grill-with-docs before anyone builds it"),
     ("source:architecture-review", "5319e7", "Proposed by the weekday architecture review (agent-architecture.yml)"),
+]
+
+# Promotion's labels (the Kit's ADR 0006), wanted only in an app that has promotion: --promote, or
+# a .github/workflows/agent-promote.yml in the checkout it runs from.
+PROMOTE_LABELS = [
+    ("promotion-hold", "d93f0b", "Promotion waits for the owner's approve on a one-way door (agent-promote.yml)"),
+    ("promotion-frozen", "b60205", "Dev's proof failed, so promotion to prod is frozen (agent-promote.yml)"),
 ]
 
 # How a setting the token could not read is described: such a note keeps an open drift issue open.
@@ -77,9 +85,10 @@ def ci_checks(path):
     return [name for name in jobs.values() if name]
 
 
-def want(ci, variables):
+def want(ci, variables, promote=False):
     w = {"allow_auto_merge": True, "branch_protected": True,
-         "required_checks": sorted(ci_checks(ci)), "labels": [name for name, _, _ in LABELS],
+         "required_checks": sorted(ci_checks(ci)),
+         "labels": [name for name, _, _ in LABELS + (PROMOTE_LABELS if promote else [])],
          "variables": []}
     for var, beside in VERIFY_VARS.items():
         if variables and variables.get(var):
@@ -179,8 +188,8 @@ def differences(repo, w, h):
     if h["labels"] is None:
         out.append((f"labels: {UNREAD}", None))
     else:
-        for name, color, desc in LABELS:
-            if name not in h["labels"]:
+        for name, color, desc in LABELS + PROMOTE_LABELS:
+            if name in w["labels"] and name not in h["labels"]:
                 out.append((f"label {name} is missing", f"gh label create {name} --repo {repo} --color {color} --description \"{desc}\""))
     if h["variables"] is None:
         out.append((f"variables: {UNREAD}", None))
@@ -246,7 +255,9 @@ def main():
     ap.add_argument("--vars-json")
     ap.add_argument("--have")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--promote", action="store_true", help="the app has promotion (agent-promote.yml): want its labels")
     a = ap.parse_args()
+    promote = a.promote or os.path.isfile(".github/workflows/agent-promote.yml")
     variables = json.loads(a.vars_json) if a.vars_json else None
     if a.have:
         desc = json.load(open(a.have))
@@ -254,7 +265,7 @@ def main():
         desc = {"variables": variables}
     else:
         desc = describe(a.repo, variables)
-    w = want(a.ci, desc.get("variables"))
+    w = want(a.ci, desc.get("variables"), promote)
     if a.command == "want":
         print(json.dumps(w, indent=2))
         return 0
