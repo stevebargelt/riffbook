@@ -29,6 +29,7 @@ import {
   PROTOTYPE_CONTRACT,
   VOICE_CONTRACT,
 } from "./job-setup";
+import { promised } from "../shared/promised";
 import { prototypeWorktreeOf } from "./prototype-worktree";
 
 /** What the adapter reads from the world, given to it by world.ts. */
@@ -243,44 +244,48 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
         recommended: z.string(),
         long_form: z.string(),
       },
-      async (args) => {
-        const { id } = calls.ask({
-          spoken: args.spoken,
-          tag: args.tag,
-          recommended: args.recommended,
-          longForm: args.long_form,
-        });
-        return said(`queued as ${id}`);
-      },
+      (args) =>
+        promised(() => {
+          const { id } = calls.ask({
+            spoken: args.spoken,
+            tag: args.tag,
+            recommended: args.recommended,
+            longForm: args.long_form,
+          });
+          return said(`queued as ${id}`);
+        }),
     ),
     tool(
       "drop",
       "Resolve or withdraw one of your own questions, asked or waiting: answered, stale (moot), or rewritten (then ask the new one).",
       { id: z.string(), reason: z.enum(["answered", "stale", "rewritten"]) },
-      async (args) => {
-        const result = calls.drop(args.id, args.reason);
-        return result.ok ? said("dropped") : { ...said(result.error), isError: true };
-      },
+      (args) =>
+        promised(() => {
+          const result = calls.drop(args.id, args.reason);
+          return result.ok ? said("dropped") : { ...said(result.error), isError: true };
+        }),
     ),
     tool(
       "course",
       "Call this when you change course because of something the owner said: one short line saying what you now do instead and why. It is shown in the Activity tab.",
       { why: z.string() },
-      async (args) => {
-        calls.changedCourse(args.why);
-        return said("noted");
-      },
+      (args) =>
+        promised(() => {
+          calls.changedCourse(args.why);
+          return said("noted");
+        }),
     ),
     tool(
       "spec",
       "Write the Session's Spec, the GitHub issue saying what should be built, as soon as there is something spec-like: its title and its WHOLE body in Markdown, each time. The first call asks the owner to confirm creating it on screen; after that each call rewrites it in place. One Spec per Session: never write a second one. A spoken yes never files anything.",
       { title: z.string(), body: z.string() },
-      async (args) => {
-        const result = calls.writeSpec(args);
-        return result.ok
-          ? said("written; the owner confirms creating the Spec on screen if it is not filed yet")
-          : { ...said(result.error), isError: true };
-      },
+      (args) =>
+        promised(() => {
+          const result = calls.writeSpec(args);
+          return result.ok
+            ? said("written; the owner confirms creating the Spec on screen if it is not filed yet")
+            : { ...said(result.error), isError: true };
+        }),
     ),
     tool(
       "ticket",
@@ -295,12 +300,13 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
             "The purpose of the running prototype whose area this Ticket is in (refused, naming them, if none runs with that purpose), or null. While that prototype runs, the Ticket is filed held, without ready-for-agent, until it stops or the owner releases it.",
           ),
       },
-      async (args) => {
-        const result = calls.fileTicket(args);
-        return result.ok
-          ? said("waiting on the owner's on-screen confirm")
-          : { ...said(result.error), isError: true };
-      },
+      (args) =>
+        promised(() => {
+          const result = calls.fileTicket(args);
+          return result.ok
+            ? said("waiting on the owner's on-screen confirm")
+            : { ...said(result.error), isError: true };
+        }),
     ),
   ];
   if (spec.writesPrototypeOf) {
@@ -324,19 +330,21 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
         "thinking",
         "Call this at once when the owner's turn is a direct question to you: the owner hears a soft thinking cue until your reply.",
         {},
-        async () => {
-          calls.thinking();
-          return said("cue playing");
-        },
+        () =>
+          promised(() => {
+            calls.thinking();
+            return said("cue playing");
+          }),
       ) as unknown as (typeof tools)[number],
       tool(
         "reply",
         "Answer the owner's direct question now, aloud, in at most two sentences.",
         { spoken: z.string() },
-        async (args) => {
-          calls.reply(args.spoken);
-          return said("said");
-        },
+        (args) =>
+          promised(() => {
+            calls.reply(args.spoken);
+            return said("said");
+          }),
       ) as unknown as (typeof tools)[number],
     );
   } else {
@@ -345,10 +353,11 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
         "done",
         "Call this once, when your stated purpose is done: `spoken` is ONE sentence of at most 25 words telling the owner what you found or made. It is said aloud at the next gap, and your Job then ends.",
         { spoken: z.string() },
-        async (args) => {
-          calls.finished(args.spoken);
-          return said("announced at the next gap");
-        },
+        (args) =>
+          promised(() => {
+            calls.finished(args.spoken);
+            return said("announced at the next gap");
+          }),
       ) as unknown as (typeof tools)[number],
     );
   }
@@ -356,10 +365,13 @@ function riffServer(spec: JobSpec, calls: JobCalls) {
 }
 
 function conductorServer(calls: ConductorCalls) {
-  const answer = (result: RouteResult) =>
-    result.ok
-      ? { content: [{ type: "text" as const, text: "done" }] }
-      : { content: [{ type: "text" as const, text: result.error }], isError: true };
+  const answer = (route: () => RouteResult) =>
+    promised(() => {
+      const result = route();
+      return result.ok
+        ? { content: [{ type: "text" as const, text: "done" }] }
+        : { content: [{ type: "text" as const, text: result.error }], isError: true };
+    });
   const byOwner = z
     .boolean()
     .describe("true only when the owner asked for this in so many words; it is recorded as their Decision");
@@ -368,52 +380,52 @@ function conductorServer(calls: ConductorCalls) {
       "start_job",
       'Start a background Job on one Skill the Playbook allows, with a short stated purpose that names what, not the Skill ("Deepgram end-of-turn latency", "settings screen"): Riffbook already says the Skill beside it. Refused if a running Job has the same purpose. A prototype Job with a running prototype\'s purpose works on that prototype again, in its folder.',
       { skill: z.string(), purpose: z.string(), by_owner: byOwner },
-      async (args) =>
-        answer(calls.startJob({ skill: args.skill, purpose: args.purpose, byOwner: args.by_owner })),
+      (args) =>
+        answer(() => calls.startJob({ skill: args.skill, purpose: args.purpose, byOwner: args.by_owner })),
     ),
     tool(
       "stop_job",
       "Stop the running background Job with this purpose. With by_owner true, also stop the prototype with this purpose, which runs on after its Job finishes until the owner stops it.",
       { purpose: z.string(), by_owner: byOwner },
-      async (args) => answer(calls.stopJob({ purpose: args.purpose, byOwner: args.by_owner })),
+      (args) => answer(() => calls.stopJob({ purpose: args.purpose, byOwner: args.by_owner })),
     ),
     tool(
       "switch_interviewer",
       'Make another Playbook interviewer Skill the Interviewer. `line` is the one spoken line that announces it, said before its first question ("Switching to prototype; I\'ll sketch that while we talk"); restarting the same Skill after it stopped says no line, so leave `line` empty then. Refused while the Interviewer is pinned, unless the owner asked.',
       { skill: z.string(), line: z.string(), by_owner: byOwner },
-      async (args) =>
-        answer(calls.switchInterviewer({ skill: args.skill, line: args.line, byOwner: args.by_owner })),
+      (args) =>
+        answer(() => calls.switchInterviewer({ skill: args.skill, line: args.line, byOwner: args.by_owner })),
     ),
     tool(
       "pin",
       'The owner pins the Interviewer ("stay in grilling", "don\'t switch"). Give `skill` only when they name a different interviewer Skill, with `line` announcing the switch.',
       { skill: z.string().nullable(), line: z.string() },
-      async (args) => answer(calls.pin({ skill: args.skill, line: args.line })),
+      (args) => answer(() => calls.pin({ skill: args.skill, line: args.line })),
     ),
-    tool("unpin", "The owner releases the pin on the Interviewer.", {}, async () => answer(calls.unpin())),
+    tool("unpin", "The owner releases the pin on the Interviewer.", {}, () => answer(() => calls.unpin())),
     tool(
       "status",
       'The owner asked how it\'s going ("how\'s it going?", "where are we?"): Riffbook tells them aloud where the Interviewer and each background Job stand.',
       {},
-      async () => answer(calls.status()),
+      () => answer(() => calls.status()),
     ),
     tool(
       "show_prototype",
       'The owner asked to see another running prototype ("show me the settings one"): the Web view shows the one whose Job has this purpose, one of those your turn lists under "Web view". It never switches on its own.',
       { purpose: z.string() },
-      async (args) => answer(calls.showPrototype({ purpose: args.purpose })),
+      (args) => answer(() => calls.showPrototype({ purpose: args.purpose })),
     ),
     tool(
       "release_ticket",
       'The owner releases a held Ticket ("release ticket 12", "let the agent build the watering one"): it gets ready-for-agent now, though its prototype still runs.',
       { number: z.number().int() },
-      async (args) => answer(calls.releaseTicket({ number: args.number })),
+      (args) => answer(() => calls.releaseTicket({ number: args.number })),
     ),
     tool(
       "pull_in_main",
       'The owner said to pull in main ("pull in main", "rebase on main"): Riffbook rebases each running prototype\'s branch onto `main` as it is now and tells the owner how it went. Refused while no prototype runs.',
       {},
-      async () => answer(calls.pullInMain()),
+      () => answer(() => calls.pullInMain()),
     ),
   ];
   return createSdkMcpServer({ name: "riff", version: "1.0.0", tools });

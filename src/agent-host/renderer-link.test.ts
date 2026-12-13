@@ -117,8 +117,8 @@ describe("agent host ↔ renderer link", () => {
       hasDeepgramKey: false,
       hasAzureSpeechKey: false,
       keys: {
-        deepgram: expect.objectContaining({ source: undefined, editable: true }),
-        azureSpeech: expect.objectContaining({ source: undefined, editable: true }),
+        deepgram: expect.objectContaining({ source: undefined, editable: true }) as unknown,
+        azureSpeech: expect.objectContaining({ source: undefined, editable: true }) as unknown,
       },
       speech: { muted: false, speaking: false, paused: false, working: false },
       status: "Listening · agent quiet",
@@ -320,7 +320,9 @@ describe("agent host ↔ renderer link", () => {
       expect.objectContaining({ kind: "adopt", adopting: true }),
       expect.objectContaining({
         kind: "adopt",
-        adopted: expect.objectContaining({ prUrl: "https://github.com/owner/side-project/pull/1" }),
+        adopted: expect.objectContaining({
+          prUrl: "https://github.com/owner/side-project/pull/1",
+        }) as unknown,
       }),
     ]);
     expect(fakes.projects.adopted).toHaveLength(1);

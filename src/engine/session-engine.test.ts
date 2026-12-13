@@ -225,7 +225,10 @@ describe('Session engine: "Adopt repo…"', () => {
     await engine.confirmAdopt();
 
     expect(fakes.projects.adopted).toHaveLength(2);
-    expect(screen(engine, "adopt")).toMatchObject({ error: null, adopted: { prUrl: expect.any(String) } });
+    expect(screen(engine, "adopt")).toMatchObject({
+      error: null,
+      adopted: { prUrl: expect.any(String) as unknown },
+    });
   });
 
   it("stays on the picker when the owner cancels the dialog or picks something that is not a folder", async () => {

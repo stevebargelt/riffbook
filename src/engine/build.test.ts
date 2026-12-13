@@ -334,7 +334,7 @@ describe("the Build rows", () => {
     ]);
   });
 
-  it("come with the Project's dev URL when its line in home's AGENTS.md names one", async () => {
+  it("come with the Project's dev URL when its line in home's AGENTS.md names one", () => {
     const fakes = createFakeAdapters({ startAt: START });
     fakes.projects.listed = [PLANTS, "/Users/owner/code/ledger"];
     fakes.projects.devUrls = {
