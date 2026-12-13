@@ -13,7 +13,7 @@
 //   riff.mjs doctor                    is the instance up, ours, on this checkout (or --app), and logged in?
 //   riff.mjs click <css> [--text s]    real mouse click at the centre of the first match (containing s)
 //   riff.mjs type <css> <text>         click the element, then insert text
-//   riff.mjs key <Enter|Escape|Tab>    press a key (add --shift for Shift)
+//   riff.mjs key <Enter|Escape|Tab|Space> press a key (add --shift for Shift)
 //   riff.mjs wait <css> [--text s] [--gone] [--timeout ms]   wait until a match (containing s) shows, or none does
 //   riff.mjs text <css> [--text s]     print the first match's innerText
 //   riff.mjs eval <js>                 print a JSON-able expression's value (read-only use)
@@ -138,7 +138,13 @@ async function click(send, css, text) {
     await send("Input.dispatchMouseEvent", { type, x: p.x, y: p.y, button: "left", clickCount: 1 });
 }
 
-const KEYS = { Enter: [13, "\r"], Escape: [27, ""], Tab: [9, ""] };
+// name: [windowsVirtualKeyCode, text, DOM key]. Space's DOM key is " ", not its name.
+const KEYS = {
+  Enter: [13, "\r", "Enter"],
+  Escape: [27, "", "Escape"],
+  Tab: [9, "", "Tab"],
+  Space: [32, " ", " "],
+};
 
 async function main() {
   if (cmd === "launch") {
@@ -294,12 +300,12 @@ async function main() {
       return send("Input.insertText", { text: args[1] ?? "" });
     }
     if (cmd === "key") {
-      const [code, text] = KEYS[args[0]] ?? die(`key: one of ${Object.keys(KEYS).join(", ")}`);
+      const [code, text, key] = KEYS[args[0]] ?? die(`key: one of ${Object.keys(KEYS).join(", ")}`);
       const modifiers = has("shift") ? 8 : 0;
       for (const type of ["keyDown", "keyUp"])
         await send("Input.dispatchKeyEvent", {
           type,
-          key: args[0],
+          key,
           code: args[0],
           windowsVirtualKeyCode: code,
           text: type === "keyDown" ? text : undefined,

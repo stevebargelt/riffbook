@@ -35,6 +35,10 @@ permissions:
   pull-requests: write
   issues: write
   id-token: write
+  # wait-checks.sh reads checks with this token (CHECKS_TOKEN): the Claude App's gets 403 on a private repository.
+  # `gh pr checks` reads check runs and commit statuses, so it needs both.
+  checks: read
+  statuses: read
 
 # One run per issue; a second start while one is going waits, then re-checks.
 concurrency:
@@ -118,7 +122,7 @@ jobs:
       REPO: ${{ github.repository }}
       ISSUE: ${{ github.event.inputs.issue || github.event.issue.number }}
       # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (the Kit's docs/adr/0002).
-      MACOS_RUNNER: ''
+      MACOS_RUNNER: 'macos-26'
       MACOS_PATHS: ''
       # Swift work by name. Not a bare "ios": infra and CI issues name ios.yml or iOS alerts
       # (meatgeekv2 #740, #718 got macOS for that). A miss is caught by the app's iOS CI.
@@ -166,6 +170,7 @@ jobs:
             text+=$'\n'$(gh api "repos/$REPO/issues/$ISSUE/comments" --paginate --jq '.[].body')
             grep -qiE "${MACOS_PATHS//^/}|$MACOS_WORDS" <<<"$text" && runner=$MACOS_RUNNER || true
           fi
+          runner=$MACOS_RUNNER   # AGENT_RUNNER=macos: all of this app's agent work runs on macOS (the Kit's docs/adr/0002).
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
           echo "Runner: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
           # Visible while the agent works: the label (in lists, searches, and on hover in a
@@ -218,6 +223,8 @@ jobs:
       # and the runner is thrown away after the run. A narrow list only made runs fail.
       - id: claude
         uses: anthropics/claude-code-action@v1
+        env:
+          CHECKS_TOKEN: ${{ github.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The release job starts runs with the workflow token, so their actor is the
@@ -232,7 +239,7 @@ jobs:
             --model opus
             --permission-mode acceptEdits
             --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,WebSearch,Bash"
-            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out. A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. The app may call Claude, and you can run it end to end: run the app, its tests, or any command that needs a Claude login (claude itself, the app's dev server, a prototype's scripts) as ${{ runner.temp }}/bin/with-claude-login <command>, which hands that command the runner's Claude token; CLAUDE_LOGIN_COMMAND names the same wrapper. ${{ runner.temp }}/bin/with-claude-login claude auth status shows it logged in. When the repository has a verify skill under .claude/skills, use it to prove a change in the running app. Never print the token, read its file, or copy it into a file, log, comment or pull request."
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background and writes to a log; wait for it in the foreground with an until loop on that log's last line (Bash timeout 600000), and run the wait again if it times out. Wait for a pull request's checks with .github/agent-runner/wait-checks.sh <n> (Bash timeout 1800000): it waits for the required checks only, including an aggregate check that does not exist until the jobs it gathers finish, and exits 0 when they passed, 1 when one failed (it lists the failing checks), 2 when its 45 minutes ran out or at once when it cannot read the checks (it prints why). A required check that passes in seconds is normal when it only gathers the other jobs' results. Stop waiting once the required checks are green: never wait on an optional workflow (an iOS build, a deploy preview) and never wait after a merge. Your own local build and test runs are the evidence for what only an optional workflow builds; say so in the pull request. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run. To add or change a workflow, write the complete file at .github/staged-workflows/<its file name> and make this the owner step, word for word: Read the staged workflow in the diff, then merge. The merge moves it into .github/workflows/ on main; until then the staged file has not run, so the pull request's Checks after merge say the change first runs on main once the merge installs it. Start a staged file from main's current copy of that workflow. When you merge a main that changed that workflow, write the staged file again from main's new copy with your change made to it: a staged file written before main's change fails the pull request's stale check and is never installed, because installing it would undo the change. Write docs and comments about the workflow as it will be once installed. Edit files with the Edit tool; a scripted replace asserts that its text matched. This runner is macOS (AGENT_RUNNER=macos) when this is a build, review, branch update, @claude or verify Doctor run; the scheduled check, docs and architecture runs are Linux. On macOS, where the app ships, run the app end to end as its verify skill says. There is no timeout command, sed is BSD sed (sed -i needs a suffix argument: sed -i ''), and stat, date, readlink and xargs take BSD flags. The app may call Claude, and you can run it end to end: run the app, its tests, or any command that needs a Claude login (claude itself, the app's dev server, a prototype's scripts) as ${{ runner.temp }}/bin/with-claude-login <command>, which hands that command the runner's Claude token; CLAUDE_LOGIN_COMMAND names the same wrapper. ${{ runner.temp }}/bin/with-claude-login claude auth status shows it logged in. When the repository has a verify skill under .claude/skills, use it to prove a change in the running app. Never print the token, read its file, or copy it into a file, log, comment or pull request."
           prompt: |
             You are working on issue #${{ needs.gate.outputs.issue }} in ${{ github.repository }}, with no one watching.
             Nothing blocks it: every issue it was blocked by is closed as completed.
@@ -298,6 +305,76 @@ jobs:
             worth pushing), comment on the issue with what you tried and where it stuck, and run
             `gh issue edit ${{ needs.gate.outputs.issue }} --remove-label ready-for-agent --add-label ready-for-human`.
 
+      # Did Claude run? The action passes without running it when this run's copy of the workflow
+      # differs from the default branch's (workflow validation). The Kit's agent-ran.sh, inlined.
+      - name: Check that Claude ran
+        id: ran
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR: ''
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          bash -s > "$RUNNER_TEMP/ran.txt" <<'SH'
+          # Did claude-code-action run Claude? It ends its step green without running it when this run's
+          # copy of the workflow differs from the default branch's ("workflow validation"): a pull request
+          # whose branch was made before a runner update runs the older copy from its merge ref (Kit #103).
+          # Inlined by install-agent-action into every workflow that must not pass without Claude, as the
+          # step with id `ran`; the steps after it read what it prints, as lines for $GITHUB_OUTPUT:
+          #
+          #   cause=ran               the transcript holds a result: Claude ran
+          #   cause=behind            the action skipped (no transcript): this run's workflow is not the default branch's,
+          #                           and the pull request (when there is one) does not change it, so a run
+          #                           from the default branch's copy (or after merging it in) will work
+          #   cause=changes-workflow  the action skipped: the pull request itself changes the workflow,
+          #                           so merging the default branch in does not help
+          #   cause=no-result         no transcript, or one without a result, for any other reason
+          #   why=<one sentence>      what happened, for a comment and the job summary (not for ran)
+          #
+          # Reads EXECUTION_FILE (the action's execution_file output, empty when it skipped), REPO,
+          # DEFAULT_BRANCH, PR (empty when the run is not for a pull request), and GitHub's
+          # GITHUB_WORKFLOW_REF and GITHUB_WORKFLOW_SHA. It never fails: a lookup that fails reads as no-result.
+          set -uo pipefail
+
+          if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]] &&
+             jq -e 'any(.[]?; .type? == "result")' "$EXECUTION_FILE" >/dev/null 2>&1; then
+            echo "cause=ran"
+            exit 0
+          fi
+
+          # A transcript means the action got past workflow validation and ran Claude, which then did not
+          # finish: the default branch changing the workflow during a long run is not why, so nothing here
+          # may read as a skip (that would re-dispatch work Claude may already have pushed).
+          if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]]; then
+            echo "cause=no-result"
+            echo "why=claude-code-action ended without a result in its transcript, so Claude did not finish."
+            exit 0
+          fi
+
+          # GITHUB_WORKFLOW_REF is owner/repo/<path>@<ref>.
+          path="${GITHUB_WORKFLOW_REF:-}"; path="${path#"$REPO"/}"; path="${path%%@*}"
+          here=$(gh api "repos/$REPO/contents/$path?ref=${GITHUB_WORKFLOW_SHA:-}" --jq .sha 2>/dev/null) || here=""
+          main=$(gh api "repos/$REPO/contents/$path?ref=$DEFAULT_BRANCH" --jq .sha 2>/dev/null) || main=""
+
+          if [[ -n "$path" && -n "$here" && -n "$main" && "$here" != "$main" ]]; then
+            if [[ -n "${PR:-}" ]] && gh pr view "$PR" --repo "$REPO" --json files --jq '.files[].path' 2>/dev/null | grep -qxF "$path"; then
+              echo "cause=changes-workflow"
+              echo "why=claude-code-action skipped without running Claude: this pull request changes $path, and the action runs only a workflow identical to $DEFAULT_BRANCH's (workflow validation)."
+            else
+              echo "cause=behind"
+              echo "why=claude-code-action skipped without running Claude: this run's copy of $path differs from $DEFAULT_BRANCH's, which changed it after this run's commit was made (workflow validation)."
+            fi
+            exit 0
+          fi
+
+          echo "cause=no-result"
+          echo "why=claude-code-action ended without a transcript, so Claude did not run."
+          SH
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/ran.txt"
+          sed -n "s/^why=/Claude did not run: /p" "$RUNNER_TEMP/ran.txt" >> "$GITHUB_STEP_SUMMARY"
+
       # The token the app was handed must not leave the runner: it is replaced with *** in the
       # transcript before the result check reads it or it is saved (the Kit's docs/adr/0007).
       - name: Keep the Claude token out of the transcript
@@ -315,7 +392,8 @@ jobs:
             echo "Claude token: not in the transcript"
           fi
       # The prompt tells the agent to open a pull request or park the issue. This makes
-      # sure one of the two happened, so a run never ends silently.
+      # sure one of the two happened, so a run never ends silently. A run in which Claude did
+      # not run or did not finish (step ran) fails, whatever it finds.
       - name: Check the result
         if: always()
         env:
@@ -324,16 +402,31 @@ jobs:
           ISSUE: ${{ needs.gate.outputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          CAUSE: ${{ steps.ran.outputs.cause }}
+          WHY: ${{ steps.ran.outputs.why }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           gh issue edit "$ISSUE" --repo "$REPO" --remove-label agent-working >/dev/null || true
+          # Claude did not run or did not finish: the run ends red. Its copy of this workflow
+          # differing from the default branch's (main changed it as the run started) is fixed by a
+          # run from the default branch's copy (Kit #103).
+          status=0
+          if [[ "${CAUSE:-}" != ran ]]; then
+            status=1; why=${WHY:-The check that Claude ran did not finish, so Claude may not have run.}
+            echo "::error title=Claude did not run::$why"
+            if [[ "${CAUSE:-}" == behind ]] && gh workflow run agent.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f issue="$ISSUE"; then
+              gh issue comment "$ISSUE" --repo "$REPO" --body "The agent did not run: $why ($RUN_URL) Started it again from \`$DEFAULT_BRANCH\`'s copy."
+              exit 1
+            fi
+          fi
           # Closed already: its pull request merged during the run (auto-merge after a fast review).
           state=$(gh api "repos/$REPO/issues/$ISSUE" --jq .state)
-          if [[ "$state" == closed ]]; then echo "#$ISSUE: closed during the run" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [[ "$state" == closed ]]; then echo "#$ISSUE: closed during the run" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
           # Not --search: the search index lags the pull request the agent just opened.
           pr=$(gh pr list --repo "$REPO" --state open --limit 200 --json url,body \
             --jq "[.[] | select(.body // \"\" | test(\"(?i)\\\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #$ISSUE\\\\b\"))][0].url // empty")
-          if [[ -n "$pr" ]]; then echo "#$ISSUE: $pr" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [[ -n "$pr" ]]; then echo "#$ISSUE: $pr" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
           # A pull request that does only part of the issue says "Part of #N" (AGENTS.md), so it is
           # a pull request too, not a run that ended without one. It counts open, or merged since this
           # run started: a partial pull request can auto-merge before this step runs, leaving the
@@ -342,9 +435,9 @@ jobs:
           pr=$(gh pr list --repo "$REPO" --state all --limit 200 --json url,body,state,mergedAt \
             --jq "[.[] | select(.state == \"OPEN\" or (.state == \"MERGED\" and .mergedAt >= \"$started\"))
                    | select(.body // \"\" | test(\"(?i)\\\\bpart of #$ISSUE\\\\b\"))][0].url // empty")
-          if [[ -n "$pr" ]]; then echo "#$ISSUE: part of it in $pr" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [[ -n "$pr" ]]; then echo "#$ISSUE: part of it in $pr" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
           labels=$(gh api "repos/$REPO/issues/$ISSUE" --jq '[.labels[].name] | join(",")')
-          if [[ ",$labels," != *",ready-for-agent,"* ]]; then echo "#$ISSUE: parked by the agent" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          if [[ ",$labels," != *",ready-for-agent,"* ]]; then echo "#$ISSUE: parked by the agent" | tee -a "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
           # What the agent last said, and what it was stopped from running, from its transcript.
           said="(no transcript)"; denied=""
           if [[ -n "${EXECUTION_FILE:-}" && -f "$EXECUTION_FILE" ]]; then
@@ -354,12 +447,14 @@ jobs:
           fi
           {
             echo "The agent run ended without a pull request: $RUN_URL. Moved to ready-for-human."
+            if (( status )); then echo; echo "Claude did not run or did not finish: $why"; fi
             echo; echo "**Its last message:**"; echo; echo "$said" | sed 's/^/> /'
             if [[ -n "$denied" ]]; then echo; echo "**Tool calls it was not allowed to make:**"; echo "$denied"; fi
           } > "$RUNNER_TEMP/parked.md"
           gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/parked.md"
           gh issue edit "$ISSUE" --repo "$REPO" --remove-label ready-for-agent --add-label ready-for-human
           echo "#$ISSUE: no pull request; moved to ready-for-human" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       # What the run cost, as an agent-usage annotation on the job; the Kit's pulse reads it.
       - name: Report the usage

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { promised } from "../shared/promised";
 import { AZURE_VOICE, azureSpeech, type AzureKey, type SpeechMessage } from "./azure-speech";
 
 /** A response body the test feeds piece by piece, as Azure streams it. */
@@ -37,12 +38,13 @@ function setUp(key: AzureKey | null = { key: "az-key", region: "eastus" }) {
   let time = 0;
   let status = 200;
   const speech = azureSpeech({
-    fetch: async (url, init) => {
-      requests.push({ url, ...init });
-      const body = new StubBody();
-      bodies.push(body);
-      return { ok: status === 200, status, body };
-    },
+    fetch: (url, init) =>
+      promised(() => {
+        requests.push({ url, ...init });
+        const body = new StubBody();
+        bodies.push(body);
+        return { ok: status === 200, status, body };
+      }),
     azureKey: () => key ?? undefined,
     now: () => time,
     log: (message) => logs.push(message),
@@ -121,7 +123,7 @@ describe("Azure AI Speech", () => {
     expect(done).toBe(0);
   });
 
-  it("plays the thinking cue, and a new line stops it", async () => {
+  it("plays the thinking cue, and a new line stops it", () => {
     const { speech, played } = setUp();
 
     speech.thinkingCue();

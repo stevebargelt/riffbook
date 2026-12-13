@@ -30,6 +30,7 @@ import type {
   TurnEvents,
 } from "./adapters";
 import { MERGED_PULLS } from "./adapters";
+import { promised } from "../shared/promised";
 import { voiceKeys } from "./keys";
 import { BAD_REPO_NAME, isRepoName, NO_WHAT_IT_IS, oneLine } from "./repo-name";
 
@@ -325,67 +326,83 @@ export class FakeIssueTracker implements IssueTracker {
   readonly issues: FakeIssue[] = [];
   failing: string | null = null;
 
-  async createIssue(repo: string, issue: NewIssue): Promise<{ number: number }> {
-    this.check();
-    const number = this.issues.filter((i) => i.repo === repo).length + 1;
-    this.issues.push({
-      repo,
-      number,
-      ...issue,
-      labels: [...issue.labels],
-      comments: [],
-      subIssues: [],
-      closedAs: null,
-      pulls: [],
+  createIssue(repo: string, issue: NewIssue): Promise<{ number: number }> {
+    return promised(() => {
+      this.check();
+      const number = this.issues.filter((i) => i.repo === repo).length + 1;
+      this.issues.push({
+        repo,
+        number,
+        ...issue,
+        labels: [...issue.labels],
+        comments: [],
+        subIssues: [],
+        closedAs: null,
+        pulls: [],
+      });
+      return { number };
     });
-    return { number };
   }
 
-  async editIssue(repo: string, number: number, change: { title: string; body: string }): Promise<void> {
-    Object.assign(this.issue(repo, number), change);
+  editIssue(repo: string, number: number, change: { title: string; body: string }): Promise<void> {
+    return promised(() => {
+      Object.assign(this.issue(repo, number), change);
+    });
   }
 
-  async comment(repo: string, number: number, body: string): Promise<void> {
-    this.issue(repo, number).comments.push(body);
+  comment(repo: string, number: number, body: string): Promise<void> {
+    return promised(() => {
+      this.issue(repo, number).comments.push(body);
+    });
   }
 
-  async addSubIssue(repo: string, parent: number, child: number): Promise<void> {
-    const of = this.issue(repo, parent);
-    this.issue(repo, child);
-    if (parent === child || this.issues.some((i) => i.repo === repo && i.subIssues.includes(child)))
-      throw new Error(`#${child} cannot be a sub-issue of #${parent}`);
-    of.subIssues.push(child);
+  addSubIssue(repo: string, parent: number, child: number): Promise<void> {
+    return promised(() => {
+      const of = this.issue(repo, parent);
+      this.issue(repo, child);
+      if (parent === child || this.issues.some((i) => i.repo === repo && i.subIssues.includes(child)))
+        throw new Error(`#${child} cannot be a sub-issue of #${parent}`);
+      of.subIssues.push(child);
+    });
   }
 
-  async addLabels(repo: string, number: number, labels: string[]): Promise<void> {
-    const issue = this.issue(repo, number);
-    issue.labels = [...new Set([...issue.labels, ...labels])];
+  addLabels(repo: string, number: number, labels: string[]): Promise<void> {
+    return promised(() => {
+      const issue = this.issue(repo, number);
+      issue.labels = [...new Set([...issue.labels, ...labels])];
+    });
   }
 
-  async readIssue(repo: string, number: number): Promise<IssueOnGitHub> {
-    const { closedAs, labels, pulls } = this.issue(repo, number);
-    const name = repo.split("/").filter(Boolean).at(-1);
-    return {
-      url: `https://github.com/owner/${name}/issues/${number}`,
-      closedAs,
-      labels: [...labels],
-      pulls: pulls.map((p) => ({ ...p })),
-    };
+  readIssue(repo: string, number: number): Promise<IssueOnGitHub> {
+    return promised(() => {
+      const { closedAs, labels, pulls } = this.issue(repo, number);
+      const name = repo.split("/").filter(Boolean).at(-1);
+      return {
+        url: `https://github.com/owner/${name}/issues/${number}`,
+        closedAs,
+        labels: [...labels],
+        pulls: pulls.map((p) => ({ ...p })),
+      };
+    });
   }
 
   /** The issues `closeIssue` closed, in order. */
   readonly closed: number[] = [];
 
-  async closeIssue(repo: string, number: number): Promise<void> {
-    this.issue(repo, number).closedAs = "completed";
-    this.closed.push(number);
+  closeIssue(repo: string, number: number): Promise<void> {
+    return promised(() => {
+      this.issue(repo, number).closedAs = "completed";
+      this.closed.push(number);
+    });
   }
 
   /** Like `gh browse --no-browser --branch`, in the repo named for the folder's last segment. */
-  async branchUrl(repo: string, branch: string): Promise<string> {
-    this.check();
-    const name = repo.split("/").filter(Boolean).at(-1);
-    return `https://github.com/owner/${name}/tree/${branch}`;
+  branchUrl(repo: string, branch: string): Promise<string> {
+    return promised(() => {
+      this.check();
+      const name = repo.split("/").filter(Boolean).at(-1);
+      return `https://github.com/owner/${name}/tree/${branch}`;
+    });
   }
 
   /**
@@ -394,12 +411,14 @@ export class FakeIssueTracker implements IssueTracker {
    */
   readonly merged: Record<string, MergedPull[]> = {};
 
-  async mergedPulls(repo: string): Promise<MergedPull[]> {
-    this.check();
-    return (this.merged[repo] ?? [])
-      .slice(-MERGED_PULLS)
-      .reverse()
-      .map((p) => ({ ...p }));
+  mergedPulls(repo: string): Promise<MergedPull[]> {
+    return promised(() => {
+      this.check();
+      return (this.merged[repo] ?? [])
+        .slice(-MERGED_PULLS)
+        .reverse()
+        .map((p) => ({ ...p }));
+    });
   }
 
   private check(): void {
@@ -436,20 +455,26 @@ export class FakePrototype implements Prototype {
     readonly calls: PrototypeCalls,
   ) {}
 
-  async save(): Promise<void> {
-    this.saved.push({ stopped: this.stopped });
-    if (this.saveFailing !== null) throw new Error(this.saveFailing);
+  save(): Promise<void> {
+    return promised(() => {
+      this.saved.push({ stopped: this.stopped });
+      if (this.saveFailing !== null) throw new Error(this.saveFailing);
+    });
   }
 
-  async screenshot(): Promise<string> {
-    if (this.shown === null) throw new Error("the Web view is not showing this prototype");
-    return this.shown;
+  screenshot(): Promise<string> {
+    return promised(() => {
+      if (this.shown === null) throw new Error("the Web view is not showing this prototype");
+      return this.shown;
+    });
   }
 
-  async pullInMain(): Promise<string[]> {
-    this.pulledIn++;
-    if (this.pullFailing !== null) throw new Error(this.pullFailing);
-    return [...this.newOnMain];
+  pullInMain(): Promise<string[]> {
+    return promised(() => {
+      this.pulledIn++;
+      if (this.pullFailing !== null) throw new Error(this.pullFailing);
+      return [...this.newOnMain];
+    });
   }
 
   stop(): void {
@@ -512,12 +537,16 @@ export class FakeProjectSource implements ProjectSource {
     return this.listed.includes(folder) || this.folders.includes(folder) ? asProject(folder) : undefined;
   }
 
-  async chooseFolder(): Promise<string | undefined> {
-    return this.choices.shift();
+  chooseFolder(): Promise<string | undefined> {
+    return promised(() => {
+      return this.choices.shift();
+    });
   }
 
-  async githubRemote(path: string): Promise<string | undefined> {
-    return this.remotes[path];
+  githubRemote(path: string): Promise<string | undefined> {
+    return promised(() => {
+      return this.remotes[path];
+    });
   }
 
   /** Each `adopt`, in order. */
@@ -532,12 +561,14 @@ export class FakeProjectSource implements ProjectSource {
    * Like the real one (`repoAdopter`): the pointer line is added (once) before the installer
    * runs, so a failing installer still leaves the repo listed.
    */
-  async adopt(project: ProjectRef, remote: string): Promise<Installed> {
-    this.adopted.push({ project: { ...project }, remote });
-    if (!this.listed.includes(project.path)) this.listed.push(project.path);
-    if (this.adoptFailure !== undefined) throw new Error(this.adoptFailure);
-    const prUrl = this.installerOutput.match(/https:\/\/github\.com\/\S+?\/pull\/\d+/)?.[0];
-    return { prUrl, output: this.installerOutput };
+  adopt(project: ProjectRef, remote: string): Promise<Installed> {
+    return promised(() => {
+      this.adopted.push({ project: { ...project }, remote });
+      if (!this.listed.includes(project.path)) this.listed.push(project.path);
+      if (this.adoptFailure !== undefined) throw new Error(this.adoptFailure);
+      const prUrl = this.installerOutput.match(/https:\/\/github\.com\/\S+?\/pull\/\d+/)?.[0];
+      return { prUrl, output: this.installerOutput };
+    });
   }
 
   /** The repos `create` made, in order. */
@@ -554,18 +585,20 @@ export class FakeProjectSource implements ProjectSource {
    * `oneLine(whatItIs)` and a path already taken, with the same messages; else the clone is
    * listed in home's `AGENTS.md`.
    */
-  async create(name: string, whatItIsText: string): Promise<ProjectRef> {
-    if (!isRepoName(name)) throw new Error(`${JSON.stringify(name)}: ${BAD_REPO_NAME}`);
-    const whatItIs = oneLine(whatItIsText);
-    if (whatItIs === "") throw new Error(NO_WHAT_IT_IS);
-    const folder = this.newProjectPath(name);
-    if (this.listed.includes(folder) || this.folders.includes(folder)) {
-      throw new Error(`~/code/${name} already exists`);
-    }
-    if (this.createFailure !== undefined) throw new Error(this.createFailure);
-    this.created.push({ name, whatItIs });
-    this.listed.push(folder);
-    return asProject(folder);
+  create(name: string, whatItIsText: string): Promise<ProjectRef> {
+    return promised(() => {
+      if (!isRepoName(name)) throw new Error(`${JSON.stringify(name)}: ${BAD_REPO_NAME}`);
+      const whatItIs = oneLine(whatItIsText);
+      if (whatItIs === "") throw new Error(NO_WHAT_IT_IS);
+      const folder = this.newProjectPath(name);
+      if (this.listed.includes(folder) || this.folders.includes(folder)) {
+        throw new Error(`~/code/${name} already exists`);
+      }
+      if (this.createFailure !== undefined) throw new Error(this.createFailure);
+      this.created.push({ name, whatItIs });
+      this.listed.push(folder);
+      return asProject(folder);
+    });
   }
 }
 

@@ -372,7 +372,11 @@ describe("the pick overlay", () => {
 
     click(page.skip);
 
-    const pick = JSON.parse(deliver()[0]!.slice(PICK_LINE.length + 1));
+    const pick = JSON.parse(deliver()[0]!.slice(PICK_LINE.length + 1)) as {
+      loc: unknown;
+      selector: string;
+      html: string;
+    };
     expect(pick.loc).toBeNull();
     expect(pick.selector).toBe("main.app.plants > button.water:nth-of-type(2)");
     expect(pick.html).toHaveLength(PICK_HTML_LIMIT + 1);
@@ -428,7 +432,9 @@ describe("the pick overlay", () => {
 
     click(page.body);
 
-    expect(JSON.parse(deliver()[0]!.slice(PICK_LINE.length + 1)).html).toBe("<body><main></body>");
+    expect((JSON.parse(deliver()[0]!.slice(PICK_LINE.length + 1)) as { html: string }).html).toBe(
+      "<body><main></body>",
+    );
     expect(page.body.children).toHaveLength(2);
   });
 

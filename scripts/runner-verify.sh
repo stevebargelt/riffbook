@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs verify-riffbook in a Linux GitHub Actions runner, printing each step to the job's log:
+# Runs verify-riffbook in a GitHub Actions runner (Linux, as CI's verify-linux job runs it, or the
+# macOS agent runner), printing each step to the job's log:
 # readies the runner (scripts/runner-verify-setup.sh), launches the app from this checkout, runs
 # the Doctor, then drives the Projects and Sessions journey
 # (.claude/skills/verify-riffbook/features/projects-and-sessions.md: pick, New Session, the
@@ -17,7 +18,8 @@ repo=$(git rev-parse --show-toplevel)
 cd "$repo"
 
 scripts/runner-verify-setup.sh
-export DISPLAY=:99
+# Linux draws on the setup's Xvfb; macOS has a desktop session of its own.
+if [[ "$(uname -s)" == Linux ]]; then export DISPLAY=:99; fi
 R=.claude/skills/verify-riffbook/riff.mjs
 
 step() { echo "== $*"; }

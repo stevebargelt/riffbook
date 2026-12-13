@@ -23,14 +23,6 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
-    rules: {
-      // Each fired more than 20 times on the code lint arrived to (#102), mostly in fakes and
-      // stand-ins that keep a real interface's async shape or read untyped JSON.
-      // Turning them back on is #103.
-      "@typescript-eslint/require-await": "off",
-      "@typescript-eslint/no-unsafe-assignment": "off",
-      "@typescript-eslint/no-unsafe-member-access": "off",
-    },
   },
   {
     files: ["**/*.{js,mjs,mts}"],
