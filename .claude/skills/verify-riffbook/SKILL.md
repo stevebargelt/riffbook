@@ -62,7 +62,7 @@ Read-only. It checks that the process we started is alive, CDP answers on our po
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `$R click <css> [--text s]`                        | Real mouse click at the centre of the first visible match (containing `s`). Fails on missing, hidden or disabled. |
 | `$R type <css> <text>`                             | Clicks the field, then inserts the text as typing would.                                                          |
-| `$R key Enter\|Escape\|Tab [--shift]`              | Presses a key in the focused element.                                                                             |
+| `$R key Enter\|Escape\|Tab\|Space [--shift]`       | Presses a key in the focused element.                                                                             |
 | `$R wait <css> [--text s] [--gone] [--timeout ms]` | Waits (default 15 s) for a visible match, or for none. Prints the last text on failure.                           |
 | `$R text <css> [--text s]`                         | Prints a match's `innerText`.                                                                                     |
 | `$R eval '<js>'`                                   | Prints an expression's JSON value. Read-only use: never call app internals to make something happen.              |
