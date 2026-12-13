@@ -8,7 +8,7 @@ name: CI
 # and fails if any test in that file was skipped (#116). `verify-linux` runs the verify-riffbook
 # skill against the real app under Xvfb (`scripts/runner-verify.sh`: its Doctor and the Projects
 # and Sessions journey), so the job's log shows them passing at each head, and uploads the
-# screenshots (#118).
+# screenshots and the app's log (#118).
 on:
   pull_request:
   push:
