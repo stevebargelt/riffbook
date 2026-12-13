@@ -45,7 +45,8 @@ electron_installed || { echo "FAIL Electron's binary is missing after its instal
 if [[ "$os" == Darwin ]]; then
   echo "ok   Electron at $(node -p 'require("electron")')"
   command -v sandbox-exec >/dev/null || { echo "FAIL no sandbox-exec for the prototype's sandbox" >&2; exit 1; }
-  command -v rg >/dev/null || brew install --quiet ripgrep >/dev/null 2>&1
+  # `|| true`: under `set -e` a failed brew would end the script here, silently, before the FAIL line.
+  command -v rg >/dev/null || brew install --quiet ripgrep >/dev/null || true
   command -v rg >/dev/null || { echo "FAIL no rg, and brew install ripgrep did not give one" >&2; exit 1; }
   echo "ok   sandbox-exec and rg for the prototype's sandbox"
 else
