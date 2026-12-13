@@ -16,6 +16,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { Readable } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PATH_MARKER } from "../src/agent-host/job-setup";
@@ -43,6 +44,7 @@ import {
   SAVED_KEYS,
   WEB_VIEW,
 } from "../src/shared/ports";
+import { promised } from "../src/shared/promised";
 import { build } from "./build.mjs";
 
 const root = path.resolve(__dirname, "..");
@@ -53,8 +55,8 @@ const startingVoice = {
   hasDeepgramKey: false,
   hasAzureSpeechKey: false,
   keys: {
-    deepgram: expect.objectContaining({ source: undefined, editable: true }),
-    azureSpeech: expect.objectContaining({ source: undefined, editable: true }),
+    deepgram: expect.objectContaining({ source: undefined, editable: true }) as unknown,
+    azureSpeech: expect.objectContaining({ source: undefined, editable: true }) as unknown,
   },
   speech: { muted: false, speaking: false, paused: false, working: false },
   status: "",
@@ -93,7 +95,10 @@ const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("the app's wiring", () => {
   it("starts Electron from the bundled main process", () => {
-    const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+      main: string;
+      scripts: Record<string, string>;
+    };
     expect(pkg.main).toBe("dist/main.js");
     expect(pkg.scripts.start).toContain("electron .");
   });
@@ -371,13 +376,11 @@ describe("handing the renderer's port from process to process", () => {
       "DEEPGRAM_API_KEY=dg-file\nAZURE_SPEECH_KEY=az-file\nAZURE_SPEECH_REGION=westeurope\n",
     );
     const requests: string[] = [];
-    const fetch = async (url: string) => {
-      requests.push(url);
-      async function* body() {
-        yield new Uint8Array([1, 0]);
-      }
-      return { ok: true, status: 200, body: body() };
-    };
+    const fetch = (url: string) =>
+      promised(() => {
+        requests.push(url);
+        return { ok: true, status: 200, body: Readable.from([new Uint8Array([1, 0])]) };
+      });
     const sdk = standInAgentSdk();
     const { typeTurn, port, host } = sessionHost(
       sdk,
@@ -434,13 +437,11 @@ describe("handing the renderer's port from process to process", () => {
   it("the agent host stores the Azure Speech key, speaks the Interviewer's questions through Azure and streams them to the renderer", async () => {
     const appData = tempDir("riffbook-appdata-");
     const requests: Array<{ url: string; body: string }> = [];
-    const fetch = async (url: string, init: { body: string }) => {
-      requests.push({ url, body: init.body });
-      async function* body() {
-        yield new Uint8Array([1, 0, 2, 0]);
-      }
-      return { ok: true, status: 200, body: body() };
-    };
+    const fetch = (url: string, init: { body: string }) =>
+      promised(() => {
+        requests.push({ url, body: init.body });
+        return { ok: true, status: 200, body: Readable.from([new Uint8Array([1, 0, 2, 0])]) };
+      });
     const sdk = standInAgentSdk();
     const { typeTurn, port, host } = sessionHost(
       sdk,
@@ -473,7 +474,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(requests[0]!.body).toContain("Who waters them?");
     const voice = port.sent.filter((m) => (m as { type: string }).type.startsWith("speech-"));
     expect(voice).toEqual([
-      { type: "speech-audio", line: 1, pcm: expect.any(ArrayBuffer) },
+      { type: "speech-audio", line: 1, pcm: expect.any(ArrayBuffer) as unknown },
       { type: "speech-end", line: 1 },
     ]);
     expect(JSON.stringify(port.sent)).not.toContain("az-secret");
@@ -666,10 +667,10 @@ describe("handing the renderer's port from process to process", () => {
       "pull_in_main",
     ]);
     expect(await conductor.nextInput()).toMatchObject({
-      message: { content: expect.stringContaining("The Discovery Playbook.") },
+      message: { content: expect.stringContaining("The Discovery Playbook.") as unknown },
     });
     expect(await conductor.nextInput()).toMatchObject({
-      message: { content: expect.stringContaining("The owner's turn: A tiny plant-watering app") },
+      message: { content: expect.stringContaining("The owner's turn: A tiny plant-watering app") as unknown },
     });
 
     const started = await conductor.tools.start_job!({
@@ -867,20 +868,22 @@ describe("handing the renderer's port from process to process", () => {
     const told = await builder.nextInput();
     expect(told).toMatchObject({
       message: {
-        content: expect.stringMatching(/^\/mattpocock-skills:prototype the watering screen\n/),
+        content: expect.stringMatching(/^\/mattpocock-skills:prototype the watering screen\n/) as unknown,
       },
     });
     expect(told).toMatchObject({
       message: {
         content: expect.stringContaining(
           `\n\nRiffbook: write the prototype in ${prototype}, its own folder in the Session's worktree ${worktree}, on branch riffbook/${sessionId}`,
-        ),
+        ) as unknown,
       },
     });
     // With what has merged into main, read with the owner's gh (#37).
     expect(told).toMatchObject({
       message: {
-        content: expect.stringContaining("- #8 feat: reminders (https://github.com/owner/plants/pull/8)"),
+        content: expect.stringContaining(
+          "- #8 feat: reminders (https://github.com/owner/plants/pull/8)",
+        ) as unknown,
       },
     });
     // The Interviewer only reads.
@@ -982,7 +985,9 @@ describe("handing the renderer's port from process to process", () => {
     );
     expect(await builder.nextInput()).toMatchObject({
       message: {
-        content: expect.stringContaining("The commits it brought in, newest first:\n- chore: later merge\n"),
+        content: expect.stringContaining(
+          "The commits it brought in, newest first:\n- chore: later merge\n",
+        ) as unknown,
       },
     });
     // The owner stopping it stops its dev server.
@@ -1030,13 +1035,15 @@ describe("handing the renderer's port from process to process", () => {
     // than wait in silence or search for a folder (#109).
     const first = await builder.nextInput();
     expect(first).toMatchObject({
-      message: { content: expect.stringMatching(/^\/mattpocock-skills:prototype the watering screen\n/) },
+      message: {
+        content: expect.stringMatching(/^\/mattpocock-skills:prototype the watering screen\n/) as unknown,
+      },
     });
     expect(first).toMatchObject({
       message: {
         content: expect.stringContaining(
           `origin already has the branch riffbook/${sessionId}, from an earlier Session, so Riffbook leaves it alone: start a new Session for this prototype`,
-        ),
+        ) as unknown,
       },
     });
     const log = readFileSync(path.join(home, "git.log"), "utf8");
@@ -1078,7 +1085,7 @@ describe("handing the renderer's port from process to process", () => {
     expect(host.toParent.filter((m) => (m as { type: string }).type === PROTOTYPE_START)).toEqual([]);
   });
 
-  it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", async () => {
+  it("the agent host gives Jobs the PATH of the owner's interactive login shell, whatever else it prints", () => {
     const sdk = standInAgentSdk();
     const shell = path.join(ownerHome(), "fake-zsh");
     // Stands in for the owner's shell: greets, then sets the PATH their startup files would.
@@ -1149,7 +1156,16 @@ describe("handing the renderer's port from process to process", () => {
 });
 
 describe("packaging the Mac app", () => {
-  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+    scripts: Record<string, string>;
+    build: {
+      productName: string;
+      files: string[];
+      mac: { target: unknown };
+      asar: boolean;
+      asarUnpack: string[];
+    };
+  };
 
   it("builds the bundles first, then an arm64 Riffbook.app from them", () => {
     expect(pkg.scripts.package).toBe("pnpm build && electron-builder --mac --arm64 --publish never");
@@ -1279,7 +1295,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     expect(forks[0]!.savedKeys).toEqual([{}, {}]);
   });
 
-  it("the agent host keeps Sessions where the main process says, so they outlive a restart", async () => {
+  it("the agent host keeps Sessions where the main process says, so they outlive a restart", () => {
     const appData = tempDir("riffbook-appdata-");
     const home = tempDir("riffbook-home-");
     const repo = path.join(home, "code", "recipes");
@@ -1410,7 +1426,7 @@ describe("Projects and Sessions: app data, home's AGENTS.md and the folder dialo
     typeTurn("A tiny plant-watering app");
     const interviewer = sdk.queries[0]!;
     expect(await interviewer.tools.spec!({ title: "Plant reminders", body: "Plants die." })).toMatchObject({
-      content: [{ text: expect.stringContaining("written") }],
+      content: [{ text: expect.stringContaining("written") as unknown }],
     });
     typeTurn("yes");
     await settle();
@@ -1658,7 +1674,7 @@ describe("following the build", () => {
     expect(readFileSync(path.join(home, "gh.log"), "utf8")).toBe(`issue view 2 in ${plants}\n`);
   });
 
-  it("the agent host gives the Build tab the Project's dev URL from home's AGENTS.md, and tells the main process each dev URL named there", async () => {
+  it("the agent host gives the Build tab the Project's dev URL from home's AGENTS.md, and tells the main process each dev URL named there", () => {
     const home = tempDir("riffbook-home-");
     const plants = path.join(home, "code", "plants");
     mkdirSync(path.join(plants, ".git"), { recursive: true });
@@ -1762,7 +1778,7 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
         args,
         options,
         // The sandbox's rules, read now: the file goes when the command exits.
-        settings: JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")),
+        settings: JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")) as unknown,
         print: (text: string) => out.forEach((handler) => handler(text)),
         exit: (code: number) => exits.forEach((handler) => handler(code)),
         signals: [] as string[],
@@ -1836,7 +1852,7 @@ describe("the main process runs each prototype's dev server, sandboxed", () => {
         filesystem: {
           allowWrite: [folder, CLAUDE_CODE_TMPDIR],
           denyWrite: [],
-          denyRead: expect.arrayContaining(["/userData"]),
+          denyRead: expect.arrayContaining(["/userData"]) as unknown,
         },
         network: { allowedDomains: [], allowLocalBinding: true },
       });
@@ -2225,10 +2241,11 @@ async function runMain(
           this.record.closed = true;
         },
         // The page as drawn: a PNG of the URL it loaded.
-        capturePage: async () => ({
-          isEmpty: () => false,
-          toPNG: () => Buffer.from(`PNG of ${this.record.loaded.at(-1)}`),
-        }),
+        capturePage: () =>
+          promised(() => ({
+            isEmpty: () => false,
+            toPNG: () => Buffer.from(`PNG of ${this.record.loaded.at(-1)}`),
+          })),
       };
     },
     Notification: class {

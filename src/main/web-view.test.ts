@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PICK_MODE } from "../prototype-template/riffbook-plugin.js";
+import { promised } from "../shared/promised";
 import { PROTOTYPE_PARTITION, webView, webViewOptions, type ViewLike } from "./web-view";
 
 /** Stands in for Electron's WebContentsView: records what is done to it. */
@@ -45,7 +46,7 @@ function standInView(loads: Promise<void> = Promise.resolve()) {
         return Promise.resolve();
       },
       close: () => (record.closed = true),
-      capturePage: async () => ({ toPNG: () => drawn, isEmpty: () => drawn.length === 0 }),
+      capturePage: () => promised(() => ({ toPNG: () => drawn, isEmpty: () => drawn.length === 0 })),
     },
   };
   return { view, record };

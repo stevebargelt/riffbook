@@ -112,7 +112,9 @@ describe("the sandbox a prototype's commands run in", () => {
     const { output, code } = await finished(child);
 
     expect(code).toBe(0);
-    const settings = JSON.parse(/^settings=(.*)$/m.exec(output)![1]!);
+    const settings = JSON.parse(/^settings=(.*)$/m.exec(output)![1]!) as {
+      filesystem: { allowWrite: string[]; denyRead: string[]; denyWrite: string[] };
+    };
     const tmp = /^TMPDIR=(.*)$/m.exec(output)![1]!;
     expect(folder).not.toBe(realpathSync(folder));
     expect(settings.filesystem.allowWrite).toEqual([realpathSync(folder), path.join(tmp, "tmp")]);

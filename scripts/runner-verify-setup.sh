@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# Readies a GitHub Actions runner (ubuntu-latest or macos-latest) for the verify-riffbook skill, so
+# Readies an agent runner (macOS, or Linux ubuntu-latest) for the verify-riffbook skill, so
 # `riff.mjs launch` and `riff.mjs doctor` work there as on the owner's Mac. Run it once, from the
 # checkout, after `pnpm install`:
 #
 #   scripts/runner-verify-setup.sh
-#   export DISPLAY=:99   # Linux only; or prefix each riff.mjs command with DISPLAY=:99
+#   export DISPLAY=:99   # Linux only, or prefix each riff.mjs command with DISPLAY=:99
 #   $CLAUDE_LOGIN_COMMAND .claude/skills/verify-riffbook/riff.mjs launch   # Jobs get a Claude login
 #
 # What a fresh runner lacks, and what this does about it:
 # - Electron's binary: pnpm does not run Electron's install script (not in pnpm-workspace.yaml's
 #   allowBuilds), so `node_modules/electron/dist` is missing. Runs that install script.
-# - Linux only: Chromium's setuid sandbox helper. `chrome-sandbox` must be owned by root with mode
+# - Linux only: Chromium's setuid sandbox helper: `chrome-sandbox` must be owned by root with mode
 #   4755, or Electron aborts at start. Fixes it with passwordless sudo, which the runner has.
-# - Linux only: what a prototype's sandbox needs (@anthropic-ai/sandbox-runtime on Linux):
-#   `bubblewrap`, `socat` and `ripgrep`. Installs whichever is missing with apt. And user
-#   namespaces that keep their capabilities, which Ubuntu 24.04's AppArmor takes away (see below).
-# - Linux only: a display. Starts Xvfb on :99 (1440x900), left running for the run's later
-#   commands. A macOS runner has a logged-in desktop of its own.
+# - Linux only: a display: starts Xvfb on :99 (1440x900), left running for the run's later
+#   commands. A macOS runner has a logged-in desktop session of its own.
+# - What a prototype's sandbox needs (@anthropic-ai/sandbox-runtime). On Linux: `bubblewrap`,
+#   `socat` and `ripgrep`, installed with apt when missing, and user namespaces that keep their
+#   capabilities, which Ubuntu 24.04's AppArmor takes away (see below). On macOS the sandbox is
+#   the system's Seatbelt (`sandbox-exec`), so it only checks that `sandbox-exec` and `rg` are
+#   there, installing ripgrep with Homebrew when it is not.
 # - The picker's apps: `~/code/home/AGENTS.md` with Riffbook under `## Apps`, pointing at this
 #   checkout, when the file does not exist (a runner has no home repo). An existing file is left.
 # - A throwaway Project for to-prototype.sh: `~/code/riffbook-check`, a repo whose `origin` is a
@@ -35,20 +37,22 @@ os=$(uname -s)
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
 
-# path.txt names the binary inside dist/ (electron, or Electron.app/Contents/MacOS/Electron); the
-# install script writes it along with dist/.
-pkg=$(node -p 'require("path").dirname(require.resolve("electron/package.json"))')
-if [[ ! -f "$pkg/path.txt" || ! -x "$pkg/dist/$(cat "$pkg/path.txt")" ]]; then
-  node "$pkg/install.js"
-fi
-electron="$pkg/dist/$(cat "$pkg/path.txt")"
-[[ -x "$electron" ]] || { echo "FAIL no Electron binary at $electron" >&2; exit 1; }
-echo "ok   Electron at $electron"
+dist=$(node -p 'require("path").join(require("path").dirname(require.resolve("electron/package.json")), "dist")')
+electron_installed() { [[ -f "$(dirname "$dist")/path.txt" && -x "$(node -p 'require("electron")' 2>/dev/null)" ]]; }
+electron_installed || node "$(dirname "$dist")/install.js"
+electron_installed || { echo "FAIL Electron's binary is missing after its install script" >&2; exit 1; }
 
-if [[ "$os" == Linux ]]; then
-  sudo -n chown root:root "$pkg/dist/chrome-sandbox"
-  sudo -n chmod 4755 "$pkg/dist/chrome-sandbox"
-  echo "ok   its chrome-sandbox root-owned 4755"
+if [[ "$os" == Darwin ]]; then
+  echo "ok   Electron at $(node -p 'require("electron")')"
+  command -v sandbox-exec >/dev/null || { echo "FAIL no sandbox-exec for the prototype's sandbox" >&2; exit 1; }
+  # `|| true`: under `set -e` a failed brew would end the script here, silently, before the FAIL line.
+  command -v rg >/dev/null || brew install --quiet ripgrep >/dev/null || true
+  command -v rg >/dev/null || { echo "FAIL no rg, and brew install ripgrep did not give one" >&2; exit 1; }
+  echo "ok   sandbox-exec and rg for the prototype's sandbox"
+else
+  sudo -n chown root:root "$dist/chrome-sandbox"
+  sudo -n chmod 4755 "$dist/chrome-sandbox"
+  echo "ok   Electron at $dist/electron, its chrome-sandbox root-owned 4755"
 
   missing=()
   command -v bwrap >/dev/null || missing+=(bubblewrap)
@@ -68,8 +72,8 @@ if [[ "$os" == Linux ]]; then
   fi
   echo "ok   bwrap, socat and rg for the prototype's sandbox, with capable user namespaces"
 
-  # An Xvfb on :99 is running and has made its socket. A socket a dead Xvfb left behind is not
-  # one: it is removed and a new Xvfb started.
+  # An Xvfb on :99 is running and has made its socket. A socket a dead Xvfb left behind is not one:
+  # it is removed and a new Xvfb started.
   x99=/tmp/.X11-unix/X99
   xvfb_running() { pgrep -f '(^|/)Xvfb :99( |$)' >/dev/null; }
   xvfb_up() { xvfb_running && [[ -S "$x99" ]]; }

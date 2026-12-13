@@ -52,7 +52,9 @@ describe("the Spec", () => {
 
     expect(interviewer().calls.writeSpec(SPEC)).toEqual({ ok: true });
     expect(issues()).toEqual([]);
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC, prototype: null }]);
+    expect(confirms()).toEqual([
+      { id: expect.any(String) as unknown, kind: "spec", ...SPEC, prototype: null },
+    ]);
 
     await click("spec");
 
@@ -112,7 +114,7 @@ describe("the Spec", () => {
 
     expect(confirms()).toEqual([
       {
-        id: expect.any(String),
+        id: expect.any(String) as unknown,
         kind: "spec",
         ...SPEC,
         body: "## Problem\n\nPlants die. Often.",
@@ -244,7 +246,9 @@ describe("the Spec", () => {
     await click("spec");
     expect(issues()).toEqual([]);
     expect(session(engine).interview.notice).toBe("Could not create the Spec: HTTP 404: Not Found");
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "spec", ...SPEC, prototype: null }]);
+    expect(confirms()).toEqual([
+      { id: expect.any(String) as unknown, kind: "spec", ...SPEC, prototype: null },
+    ]);
 
     fakes.issues.failing = null;
     await click("spec");
@@ -267,7 +271,7 @@ describe("Tickets", () => {
     expect(interviewer().calls.fileTicket(PROPOSED)).toMatchObject({
       ok: false,
       // It names the Job's real tool for writing the Spec (`spec`), so the Job can do as it says.
-      error: expect.stringContaining("with the spec tool"),
+      error: expect.stringContaining("with the spec tool") as unknown,
     });
     expect(confirms().map((c) => c.kind)).toEqual(["spec"]);
   });
@@ -279,7 +283,9 @@ describe("Tickets", () => {
     engine.typedTurn("yes");
     await settle();
     expect(issues()).toHaveLength(1);
-    expect(confirms()).toEqual([{ id: expect.any(String), kind: "ticket", ...TICKET, prototype: null }]);
+    expect(confirms()).toEqual([
+      { id: expect.any(String) as unknown, kind: "ticket", ...TICKET, prototype: null },
+    ]);
 
     await click("ticket");
 

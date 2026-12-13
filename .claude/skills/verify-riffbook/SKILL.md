@@ -46,7 +46,7 @@ What launch does not isolate (they are the real thing):
 - `~/code/home/AGENTS.md` (the picker's source), the Project folders, and `gh` and `claude` logins.
 - `~/.config/riffbook/.env`: if it holds keys, voice in streams the fake mic's tone to Deepgram and voice out calls Azure. Click `#mic-mute` and `#voice-mute` on entering a Session unless voice is what you are proving.
 
-**In the agent runner** (Linux): run `scripts/runner-verify-setup.sh` once after `pnpm install` (Electron's binary, its `chrome-sandbox`, the prototype sandbox's needs, Xvfb on `:99`, and Riffbook and a throwaway `riffbook-check` in `~/code/home/AGENTS.md`), then prefix each command with `DISPLAY=:99` and launch through `$CLAUDE_LOGIN_COMMAND` (`$CLAUDE_LOGIN_COMMAND $R launch`, or `$CLAUDE_LOGIN_COMMAND .claude/skills/verify-riffbook/to-prototype.sh`), so Jobs have a Claude login and Doctor shows `ok Claude login`. The Interview journey runs there. A prototype's page does not show in the Web view on Linux yet: the sandbox gives its dev server a network namespace of its own (#127). On a macOS GitHub Actions runner the same script fetches Electron's binary and lists Riffbook and `riffbook-check`, and no `DISPLAY` is needed.
+**In the agent runner** (macOS): run `scripts/runner-verify-setup.sh` once after `pnpm install` (Electron's binary, `sandbox-exec` and `ripgrep` for the prototype's Seatbelt sandbox, and Riffbook and a throwaway `riffbook-check` in `~/code/home/AGENTS.md`), then launch through `$CLAUDE_LOGIN_COMMAND` (`$CLAUDE_LOGIN_COMMAND $R launch`, or `$CLAUDE_LOGIN_COMMAND .claude/skills/verify-riffbook/to-prototype.sh --water`), so Jobs have a Claude login and Doctor shows `ok Claude login`. The Interview and prototype journeys both run there. On a Linux runner the script also fixes `chrome-sandbox`, installs the sandbox's `bubblewrap`, `socat` and `ripgrep` and starts Xvfb on `:99` (prefix each command with `DISPLAY=:99`); the prototype's page does not show in the Web view there, as the sandbox gives its dev server a network namespace of its own (#127).
 
 ## Doctor
 
@@ -62,7 +62,7 @@ Read-only. It checks that the process we started is alive, CDP answers on our po
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `$R click <css> [--text s]`                        | Real mouse click at the centre of the first visible match (containing `s`). Fails on missing, hidden or disabled. |
 | `$R type <css> <text>`                             | Clicks the field, then inserts the text as typing would.                                                          |
-| `$R key Enter\|Escape\|Tab [--shift]`              | Presses a key in the focused element.                                                                             |
+| `$R key Enter\|Escape\|Tab\|Space [--shift]`       | Presses a key in the focused element.                                                                             |
 | `$R wait <css> [--text s] [--gone] [--timeout ms]` | Waits (default 15 s) for a visible match, or for none. Prints the last text on failure.                           |
 | `$R text <css> [--text s]`                         | Prints a match's `innerText`.                                                                                     |
 | `$R eval '<js>'`                                   | Prints an expression's JSON value. Read-only use: never call app internals to make something happen.              |
@@ -74,7 +74,7 @@ Stable handles are the renderer's `id`s and `aria-label`s (`src/renderer/index.h
 - Picker: `#project-list button` (pick by `--text <name>`), `#new-project`, `#adopt-repo`. Breadcrumb `#crumbs`.
 - Project home: `#project-name`, `#new-session`, `#session-list`.
 - Session: `#turn-text` + Enter (or `#turn-form button`) sends a turn; `#transcript`; tabs `#tab-questions`, `#tab-decisions`, `#tab-activity`, `#tab-spec`, `#tab-build`; panels `#asked`, `#queued`, `#decision-list`, `#job-list`, `#spec-title`, `#spec-body`, `#ticket-list`, `#build-list`; confirms `#send-offs` (buttons "Create Spec", "File and release", "Not now").
-- Voice: `#mic-state`, `#mic-mute`, `#mic-hold-mode`, `#voice-hush`, `#voice-stop`, `#voice-mute`; settings `#voice-settings-open` opens `dialog#voice-settings` (`#voice-settings-close` or Esc closes it) with `#key-label`/`#deepgram-key`/`#key-form`, `#azure-label`/`#azure-key`/`#azure-region`/`#azure-form`, `#hold`, `#threshold`, `#keyterms`.
+- Voice: `#controls-status` (the line over the controls, e.g. "Paused · mic muted"), `#pause` (Pause/Play; `key Space` with focus outside a text field), `#mic-state`, `#mic-mute`, `#mic-hold-mode`, `#voice-hush` (Esc), `#voice-skip` (Shift-Esc; was Stop), `#voice-mute`. Hush and Skip are disabled when idle and get the `flash` class for a moment when clicked; settings `#voice-settings-open` opens `dialog#voice-settings` (`#voice-settings-close` or Esc closes it) with `#key-label`/`#deepgram-key`/`#key-form`, `#azure-label`/`#azure-key`/`#azure-region`/`#azure-form`, `#hold`, `#threshold`, `#keyterms`.
 
 The feature recipes are in [features/README.md](features/README.md). Read the matching file before driving.
 

@@ -4,18 +4,20 @@
 import { describe, expect, it } from "vitest";
 import { ghIssueTracker } from "./gh-issues";
 import type { RunGh } from "./new-project";
+import { promised } from "../shared/promised";
 
 const REPO = "/Users/owner/code/plants";
 
 /** A stand-in `gh`: records each call and answers with the next of `answers` (an Error rejects). */
 function standInGh(answers: Array<string | Error>) {
   const calls: Array<{ args: string[]; cwd: string }> = [];
-  const gh: RunGh = async (args, cwd) => {
-    calls.push({ args, cwd });
-    const answer = answers.shift() ?? "";
-    if (answer instanceof Error) throw answer;
-    return answer;
-  };
+  const gh: RunGh = (args, cwd) =>
+    promised(() => {
+      calls.push({ args, cwd });
+      const answer = answers.shift() ?? "";
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
   return { gh, calls };
 }
 
