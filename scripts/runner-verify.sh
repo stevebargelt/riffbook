@@ -8,7 +8,7 @@
 #
 #   scripts/runner-verify.sh
 #
-# The journeys that need Jobs (a Claude login) are not run: the runner's shell has none. That
+# The journeys that need Jobs (a Claude login) are not run: CI's verify-linux job has none. That
 # includes this journey's `reopen`, which needs a turn sent first.
 # Screenshots land in the run's evidence folder, which it prints; CI uploads it.
 set -euo pipefail
