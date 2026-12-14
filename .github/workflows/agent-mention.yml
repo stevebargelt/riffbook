@@ -38,13 +38,13 @@ jobs:
       group: agent-pr-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -74,7 +74,7 @@ jobs:
         run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
 
       - id: claude
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CHECKS_TOKEN: ${{ github.token }}
         with:
@@ -164,6 +164,21 @@ jobs:
           tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/ran.txt"
           sed -n "s/^why=/Claude did not run: /p" "$RUNNER_TEMP/ran.txt" >> "$GITHUB_STEP_SUMMARY"
 
+      # The result check's script, read from the default branch on GitHub once the agent has run, into
+      # a folder of its own: the branch checked out may predate it, and the agent can change the
+      # checkout, its .git and anything written before it ran. Needs no checkout, so it runs when the
+      # checkout failed too.
+      - name: The runner's scripts after the agent
+        if: always() && steps.ran.outputs.cause != 'ran'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/after-agent"; mkdir "$RUNNER_TEMP/after-agent"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/.github/agent-runner/mention-not-run.sh?ref=refs/heads/$DEFAULT_BRANCH" \
+            > "$RUNNER_TEMP/after-agent/mention-not-run.sh"
       # Claude did not answer: the run fails and says so where it was asked. A review on a pull
       # request whose branch predates a change to this workflow on the default branch runs the
       # older copy, which the action refuses (Kit #103): agent-update-branch merges the default
@@ -182,29 +197,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           UPDATE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/agent-update-branch.yml
-        run: |
-          set -euo pipefail
-          why=${WHY:-The check that Claude ran did not finish, so Claude may not have run.}
-          {
-            echo "Claude did not answer this: $why ($RUN_URL)"; echo
-            case "$CAUSE" in
-              behind)
-                if [[ -z "$PR" ]]; then
-                  echo "Ask again: the next run uses \`$DEFAULT_BRANCH\`'s copy."
-                elif gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$PR"; then
-                  echo "An agent is merging \`$DEFAULT_BRANCH\` into this branch ($UPDATE_URL). Ask again once that merge is pushed. If the branch conflicts and the agent cannot resolve it, it says so here."
-                else
-                  echo "Merge \`$DEFAULT_BRANCH\` into this branch (\`gh pr update-branch $PR\`, or resolve its conflicts), then ask again."
-                fi ;;
-              changes-workflow)
-                echo "This pull request changes the workflow itself. Stage the change as the whole file under \`.github/staged-workflows/\` instead (the merge installs it), then ask again." ;;
-              *)
-                echo "Ask again. If it ends the same way, read the run's log." ;;
-            esac
-          } > "$RUNNER_TEMP/not-run.md"
-          gh issue comment "$NUMBER" --repo "$REPO" --body-file "$RUNNER_TEMP/not-run.md"
-          echo "::error title=Claude did not run::$why"
-          exit 1
+        run: bash "$RUNNER_TEMP/after-agent/mention-not-run.sh"
 
       # The token the app was handed must not leave the runner: it is replaced with *** in the
       # transcript before the result check reads it or it is saved (the Kit's docs/adr/0007).
@@ -281,7 +274,7 @@ jobs:
           esac
           curl -fsSL "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-$p.tar.gz" | tar -xz -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/age/age" -r "$KEY" -o "$RUNNER_TEMP/transcript.json.age" "$EXECUTION_FILE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.claude.outputs.execution_file != ''
         with:
           name: agent-transcript-${{ github.event.issue.number || github.event.pull_request.number }}-mention-${{ github.run_id }}-${{ github.run_attempt }}
