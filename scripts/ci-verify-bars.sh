@@ -19,19 +19,21 @@ scripts/runner-verify-setup.sh
 if [[ "$(uname -s)" == Linux ]]; then export DISPLAY=:99; fi
 
 echo "== launch"
-trap '$R stop || true' EXIT
-$R launch
+trap '"$R" stop || true' EXIT
+"$R" launch
 
 echo "== a new Session in Riffbook"
-$R click '#project-list button' --text Riffbook
-$R wait '#project-screen'
-$R click '#new-session'
-$R wait '#session-screen'
-$R text '#crumbs'
-$R shot session
+"$R" click '#project-list button' --text Riffbook
+"$R" wait '#project-screen'
+"$R" click '#new-session'
+"$R" wait '#session-screen'
+crumbs=$("$R" text '#crumbs' | tr '\n' ' ')
+echo "$crumbs"
+[[ "$crumbs" == "Projects › Riffbook › Session "* ]] || { echo "FAIL #crumbs reads: $crumbs" >&2; exit 1; }
+"$R" shot session
 
 echo "== scripts/verify-bars-hold-still.sh"
 status=0
 scripts/verify-bars-hold-still.sh || status=$?
-$R shot after-bars
+"$R" shot after-bars
 exit "$status"
