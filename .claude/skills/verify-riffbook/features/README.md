@@ -13,7 +13,7 @@ The maintained source for verifying Riffbook's user-facing behaviour. Read this 
 
 - Start each recipe at the Project picker unless it says otherwise. Return there with `$R click '#crumbs button' --text Projects`.
 - Pick Projects with `--text <name>`, never by list position.
-- On entering a Session, click `#voice-mute` (and `#mic-mute` unless the recipe proves voice in), so a run neither speaks nor streams audio.
+- On entering a Session, mute voice out with `#voice-mute` (and voice in with `#mic-mute` unless the recipe proves voice in), so a run neither speaks nor streams audio. Both are toggles that keep their state across Sessions in one run, so click each only while its `aria-pressed` is `"false"`: `$R eval '["mic-mute","voice-mute"].map((i) => document.getElementById(i).getAttribute("aria-pressed"))'`. On a reopened Session they are already muted, and clicking them again turns them back on.
 - Agent replies take seconds: `wait` with `--timeout 90000` for anything a Job produces.
 
 ## Proof and skip reporting
@@ -29,6 +29,8 @@ Each file: an H1, one paragraph, then `Sub-features`, `How to get to it (user PO
 ## Features
 
 - [Projects and Sessions](./projects-and-sessions.md): picker, Project home, new and reopened Sessions, breadcrumb.
-- [Interview](./interview.md): typed turns, the Interviewer's questions, Conductor switches and pins, "How's it going?". Proven 2026-12-09.
+- [Interview](./interview.md): typed turns, the Interviewer's questions, Conductor switches and pins, "How's it going?". Proven 2026-12-20.
 - [Voice settings](./voice-settings.md): key sources, read-only overrides, saving encrypted keys, hold and threshold.
 - [Spec and Tickets](./spec-and-tickets.md): the on-screen confirms that create GitHub issues.
+
+Not mapped yet: the Build tab (`#tab-build`, `#build-list`, `#build-dev`), the Web view (`aside#web-view`, `#prototype-list`, `#web-frame`; reached with `to-prototype.sh`, see `../SKILL.md`), and Project home's "Building now" (`#building-now`).
