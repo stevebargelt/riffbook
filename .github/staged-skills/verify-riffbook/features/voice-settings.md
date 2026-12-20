@@ -6,7 +6,7 @@ Voice settings, at the foot of the Interview pane, shows where each voice key co
 
 - `source` each label names its key's source; an overridden field and its **Save** are disabled.
 - `save` a key saved here lands encrypted in `keys.enc` with mode 600, never as plain text.
-- `missing` a missing key's label names both ways to set it, and "or enter it here" when Riffbook can encrypt; where it cannot (no keyring), the label ends "Riffbook cannot encrypt a key entered here." and every key field and **Save** is disabled.
+- `missing` a missing key's label names both ways to set it, and "or enter it here" (Azure's: "or enter them here") when Riffbook can encrypt; where it cannot (no keyring), the label ends "Riffbook cannot encrypt a key entered here." and every key field and **Save** is disabled.
 - `tuning` hold, threshold and keyterms apply on `change` (Enter or leaving the field), not on each keystroke.
 
 ## How to get to it (user POV)

@@ -24,7 +24,7 @@ Preconditions:
 - **Pick.** `$R text '#project-list'` lists each app with its folder. `$R click '#project-list button' --text Riffbook`, `$R wait '#project-screen'`; `$R text '#project-name'` prints `Riffbook` and `$R text '#no-sessions'` shows (fresh userData).
 - **New Session.** `$R click '#new-session'`, `$R wait '#session-screen'`. `$R text '#crumbs'` prints `Projects`, `›`, `Riffbook`, `›`, `Session <date>` one per line (each is its own flex item; the date is in the locale's format).
 - **Reopen.** Send one turn (see interview.md), then `$R click '#crumbs button' --text Riffbook`, `$R wait '#session-list li'`. The row reads the Session's title (its first turn), then `Session <date>`, then its state (`Talking · Continue`). `$R click '#session-list li button' --text '<your turn>'` and `$R wait '#transcript' --text '<your turn>'`.
-- **Proof.** Shots at each screen; the Session record exists as `<run>/user-data/projects/<URI-encoded Project path>/<Session id>.json` (the first Session is `1.json`).
+- **Proof.** Shots at each screen; the Session record exists as `<run>/user-data/projects/<URI-encoded Project path>/<Session id>.json` (the first Session is `1.json`, unless an earlier Session's prototype worktree folder or `riffbook/<id>` branch has taken that id, which a new Session skips).
 
 ## Gotchas
 
